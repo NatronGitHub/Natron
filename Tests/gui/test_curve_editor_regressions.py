@@ -1,6 +1,7 @@
 # Regression tests of the Curve Editor bugs fixed by https://github.com/NatronGitHub/Natron/pull/2326 and by the later
 # pull requests of https://github.com/NatronGitHub/Natron/issues/2316 (the GUI test suite). Each check names the bug
 # it guards; the functional tests of the Curve Editor are test_curve_editor_*.py.
+# NatronGuiTest: timeout 300 (95 to 100 s on a 4-core Linux host under Xvfb, Debug -O1: 17 checks)
 import NatronEngine
 import NatronGuiTest
 from natrontest import *

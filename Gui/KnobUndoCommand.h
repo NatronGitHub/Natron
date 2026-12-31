@@ -54,11 +54,13 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/ViewIdx.h"
 
 #include "Gui/KnobGui.h"
+#include "Gui/KnobGuiContainerHelper.h"
 #include "Gui/Gui.h"
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveWidget.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiFwd.h"
+#include "Gui/NodeUndoHistory.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -133,6 +135,7 @@ public:
 private:
     virtual void undo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running;
         bool modifiedKeyFrame = false;
         int i = 0;
         KnobGuiPtr knobUI = _knob.lock();
@@ -218,6 +221,7 @@ private:
 
     virtual void redo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running(_firstRedoCalled);
         double time = 0;
         KnobGuiPtr knobUI = _knob.lock();
 
@@ -374,8 +378,11 @@ private:
  * @brief This class is used by the internal knob when it wants to group multiple edits into a single undo/redo action.
  * It is not used by the GUI
  **/
+// NodeUndoCommandI: an edit block that a plug-in makes during the first redo of an edit of the Curve Editor or of the
+// Dope Sheet is kept in that editor's step (EditorUndoStepCommand), which outlives the node's panel
 class MultipleKnobEditsUndoCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(MultipleKnobEditsUndoCommand)
 
@@ -428,6 +435,7 @@ public:
     virtual void redo() OVERRIDE FINAL;
     virtual int id() const OVERRIDE FINAL;
     virtual bool mergeWith(const QUndoCommand *command) OVERRIDE FINAL;
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
     static KnobIPtr createCopyForKnob(const KnobIPtr & originalKnob);
 };
 
@@ -454,6 +462,9 @@ public:
     virtual void redo() OVERRIDE FINAL;
 
     void copyFrom(const KnobIPtr& fromKnob, bool isRedo);
+
+private:
+    bool _redone = false; // redo() was called
 };
 
 
@@ -486,6 +497,7 @@ private:
     };
     std::list<KnobState> _states;
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the reset
+    bool _redone = false; // redo() was called
 };
 
 class SetExpressionCommand
@@ -512,6 +524,7 @@ private:
     bool _hasRetVar;
     int _dimension;
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value and expression before the change
+    bool _redone = false; // redo() was called
 };
 
 // Unlink, or Remove Alias link (the right-click menu of a linked parameter or of an alias): its undo links the
@@ -547,6 +560,7 @@ private:
     KnobIWPtr _alias; // for Remove Alias link: the alias, and what it is an alias of
     KnobIWPtr _aliasMaster;
     std::vector<Link> _links;
+    bool _redone = false; // redo() was called
 };
 
 NATRON_NAMESPACE_EXIT

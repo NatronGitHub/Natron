@@ -1,6 +1,7 @@
 # Regression tests of the Dope Sheet bugs fixed by https://github.com/NatronGitHub/Natron/pull/2326 (part of
 # https://github.com/NatronGitHub/Natron/issues/2316, the GUI test suite). Each check names the bug it guards;
 # the functional tests of the Dope Sheet are test_dope_sheet_*.py.
+# NatronGuiTest: timeout 300 (80 to 90 s on a 4-core Linux host under Xvfb, Debug -O1: 11 checks)
 import os
 import shutil
 import tempfile

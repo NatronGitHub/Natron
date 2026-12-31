@@ -55,6 +55,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveWidgetDialogs.h"
 #include "Gui/CurveWidgetPrivate.h"
+#include "Gui/EditorUndoStep.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiApplicationManager.h"
@@ -110,7 +111,11 @@ void
 CurveWidget::pushUndoCommand(QUndoCommand* cmd)
 {
     _imp->_undoStack->setActive();
-    _imp->_undoStack->push(cmd);
+    // with what the edit makes the panels push, e.g. a plug-in's edit block in kOfxActionInstanceChanged
+    _imp->_undoStack->push( new EditorUndoStepCommand(cmd, _imp->_gui) );
+    // the undo group of a Python callback that the edit ran is a step of the node graph, whose push made its stack the
+    // active one: Edit > Undo after the edit undoes the edit
+    _imp->_undoStack->setActive();
 }
 
 QUndoStack*

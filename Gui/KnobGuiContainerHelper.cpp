@@ -27,6 +27,7 @@
 
 #include <algorithm> // max
 #include <iterator>
+#include <memory>
 #include <unordered_map>
 
 CLANG_DIAG_OFF(deprecated)
@@ -38,6 +39,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QMessageBox>
 #include <QPixmap>
 #include <QApplication>
+#include <QThread>
 #include <QUndoStack>
 #include <QUndoCommand>
 CLANG_DIAG_ON(deprecated)
@@ -52,6 +54,8 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/KnobGui.h"
 #include "Gui/ClickableLabel.h"
 #include "Gui/KnobGuiGroup.h"
+#include "Gui/EditorUndoStep.h"
+#include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeSettingsPanel.h"
 #include "Gui/GuiApplicationManager.h"
@@ -1340,6 +1344,33 @@ KnobGuiContainerHelper::getLastUndoCommand() const
     return _imp->undoStack->command(_imp->undoStack->index() - 1);
 }
 
+namespace {
+// the UndoCommandRunning_RAII objects that are active
+int gUndoCommandsRunning = 0;
+}
+
+UndoCommandRunning_RAII::UndoCommandRunning_RAII(bool active)
+    : _active(active)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    if (_active) {
+        ++gUndoCommandsRunning;
+    }
+}
+
+UndoCommandRunning_RAII::~UndoCommandRunning_RAII()
+{
+    if (_active) {
+        --gUndoCommandsRunning;
+    }
+}
+
+bool
+UndoCommandRunning_RAII::isRunning()
+{
+    return gUndoCommandsRunning > 0;
+}
+
 void
 KnobGuiContainerHelper::pushUndoCommand(QUndoCommand* cmd)
 {
@@ -1348,10 +1379,41 @@ KnobGuiContainerHelper::pushUndoCommand(QUndoCommand* cmd)
 
         return;
     }
+    if ( UndoCommandRunning_RAII::isRunning() ) {
+        // an edit made by the undo or the redo of a command: not a step of its own
+        const std::unique_ptr<QUndoCommand> applied(cmd);
+        applied->redo();
+
+        return;
+    }
+    // An edit made during the first redo of an edit of a panel, of the Curve Editor, of the Dope Sheet or of the curve
+    // view of a parametric parameter, e.g. a plug-in's answer to a preset pick or to a moved key in
+    // kOfxActionInstanceChanged, is part of that step (EditorUndoStepCommand)
+    EditorUndoStepCommand* step = EditorUndoStepCommand::getPushing( getGui() );
+    if (step) {
+        step->addEdit(cmd);
+
+        return;
+    }
+    // An edit made while a node graph of this project pushes a step, e.g. a plug-in's answer to a new input in
+    // kOfxActionInstanceChanged during the first redo of a connection, is part of that step (NodeGraph::UndoStep_RAII):
+    // the step's undo undoes the connection, then the edit, and its redo redoes them in the reverse order
+    NodeGraph* graph = NodeGraph::getGraphPushingUndoCommand();
+    if ( graph && (graph->getGui() == getGui()) ) {
+        graph->pushUndoCommand(cmd);
+
+        return;
+    }
+    // with what its first redo makes the panels push (EditorUndoStepCommand), e.g. the plug-in's answer to the edit.
+    // The undo group of a Python callback that it runs stays a step of the node graph, as App.undo() documents.
+    EditorUndoStepCommand* const newStep = new EditorUndoStepCommand( cmd, getGui() );
     _imp->undoStack->setActive();
-    _imp->cmdBeingPushed = cmd;
+    _imp->cmdBeingPushed = newStep;
     _imp->clearedStackDuringPush = false;
-    _imp->undoStack->push(cmd);
+    _imp->undoStack->push(newStep);
+    // the undo group of a Python callback that the edit ran is a step of the node graph, whose push made its stack the
+    // active one: Edit > Undo after the edit undoes the edit
+    _imp->undoStack->setActive();
 
     //We may be in a situation where the command was not pushed because the stack was cleared
     if (!_imp->clearedStackDuringPush) {

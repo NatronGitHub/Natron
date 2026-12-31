@@ -59,6 +59,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/GuiAppInstance.h"
 #include "Gui/Edge.h"
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/KnobGuiContainerHelper.h"
 #include "Gui/MultiInstancePanel.h"
 
 #define MINIMUM_VERTICAL_SPACE_BETWEEN_NODES 10
@@ -75,6 +76,7 @@ void
 NodeGraphUndoCommand::undo()
 {
     const AppInstance::UndoGroupsDisabler noUndoGroups;
+    const UndoCommandRunning_RAII running;
 
     undoEdit();
 }
@@ -89,6 +91,7 @@ NodeGraphUndoCommand::redo()
         return;
     }
     const AppInstance::UndoGroupsDisabler noUndoGroups;
+    const UndoCommandRunning_RAII running;
 
     redoEdit();
 }

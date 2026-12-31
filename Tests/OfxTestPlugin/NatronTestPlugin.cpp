@@ -44,6 +44,9 @@
 //   - it counts its kOfxActionInstanceChanged actions per parameter ("Params.instanceChanged.<name>") and per
 //     parameter and reason ("Params.instanceChanged.<name>.<kOfxPropChangeReason>");
 //   - writing "chainSource" makes the plug-in write "chainTarget" in kOfxActionInstanceChanged;
+//   - a user edit of "blockSource" (kOfxChangeUserEdited, which includes its undos and redos) makes the plug-in
+//     write twice its value at the time of the change to "blockTarget", in an edit block
+//     (Tests/gui/test_undo_plugin_edit_block.py);
 //   - "preset" (kOfxParamPropCanUndo=0) is the "preset" example of the parameter suite documentation:
 //     choosing a preset sets "presetA", "presetB" and "presetC" in a paramEditBegin/paramEditEnd block,
 //     and sets "preset" back to 0;
@@ -750,7 +753,9 @@ paramsDescribeInContext(OfxImageEffectHandle effect)
         }
     }
     if ( (paramsDefine(paramSet, kOfxParamTypeInteger, "chainSource", &props) != kOfxStatOK) ||
-         (paramsDefine(paramSet, kOfxParamTypeInteger, "chainTarget", &props) != kOfxStatOK) ) {
+         (paramsDefine(paramSet, kOfxParamTypeInteger, "chainTarget", &props) != kOfxStatOK) ||
+         (paramsDefine(paramSet, kOfxParamTypeDouble, "blockSource", &props) != kOfxStatOK) ||
+         (paramsDefine(paramSet, kOfxParamTypeDouble, "blockTarget", &props) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
     if (paramsDefine(paramSet, kOfxParamTypeChoice, "preset", &props) != kOfxStatOK) {
@@ -961,6 +966,21 @@ paramsInstanceChanged(OfxImageEffectHandle effect,
         }
 
         return paramsSetInt(paramSet, "chainTarget", value + 1);
+    }
+    if ( (std::strcmp(name, "blockSource") == 0) && (std::strcmp(reason, kOfxChangeUserEdited) == 0) ) {
+        OfxParamHandle param;
+        double time = 0.;
+        double value = 0.;
+        if ( (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+             (gParamSuite->paramGetHandle(paramSet, name, &param, 0) != kOfxStatOK) ||
+             (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        gParamSuite->paramEditBegin(paramSet, "blockTarget");
+        const OfxStatus stat = paramsSetDouble(paramSet, "blockTarget", 2. * value);
+        gParamSuite->paramEditEnd(paramSet);
+
+        return stat;
     }
     if (std::strcmp(name, "preset") == 0) {
         OfxParamHandle param;

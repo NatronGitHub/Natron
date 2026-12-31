@@ -783,8 +783,8 @@ def click_page(node, label):
     check(bar.currentIndex() == labels.index(label), "the click did not show the page %r" % label)
 
 
-def undo_action_text():
-    """The text of Edit > Undo (the name of the undo step of the active undo stack, e.g. "Undo Move node(s)")."""
+def undo_action():
+    """The Edit > Undo action (that of the active undo stack): trigger() undoes, with the focus where it is."""
     QtCore, QtGui, QtWidgets = qt_modules()
     undo_keys = QtGui.QKeySequence(QtGui.QKeySequence.Undo)
     windows = find_widgets(lambda w: w.metaObject().className() == "Natron::Gui")
@@ -795,8 +795,13 @@ def undo_action_text():
         if a.menu() is not None:
             actions += a.menu().actions()
         elif undo_keys in a.shortcuts() or a.shortcut() == undo_keys:
-            return a.text().replace("&", "")
+            return a
     raise AssertionError("no Edit > Undo action")
+
+
+def undo_action_text():
+    """The text of Edit > Undo (the name of the undo step of the active undo stack, e.g. "Undo Move node(s)")."""
+    return undo_action().text().replace("&", "")
 
 
 def find_widget(name):

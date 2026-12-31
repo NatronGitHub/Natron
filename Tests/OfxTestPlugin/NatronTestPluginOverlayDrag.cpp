@@ -16,11 +16,13 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// net.natron.test.OverlayDrag (Tests/gui/test_overlay_drag_undo.py): a filter whose overlay interact captures
-// every drag and, at each pen motion, sets its double parameters "y" then "x" in one edit block, as the Transform
-// overlay sets all its parameters: y is the number of pen motions of the drag divided by 2, so that it changes only
-// at every other motion, and x is the pen x. The keys E and T add 1 to x and to y, each in its own edit block, outside
-// any drag (Tests/gui/test_overlay_key_undo.py). The pen up that ends a drag is counted ("OverlayDrag.penUp",
+// net.natron.test.OverlayDrag (Tests/gui/test_overlay_drag_undo.py): a filter whose overlay interact captures every
+// drag and, at each pen motion, sets its double parameters "y" then "x" in one edit block, as the Transform overlay
+// sets all its parameters: y is the number of pen motions of the drag divided by 2, so that it changes only at every
+// other motion, and x is the pen x. The keys E and T add 1 to x and to y, each in its own edit block, outside any drag
+// (Tests/gui/test_overlay_key_undo.py); the key R sets a key of x, at the time of the overlay, to its value plus 1, in
+// an edit block, and the key Q sets x to its value plus 1, then a key of x to its value plus 2, in one edit block
+// (Tests/gui/test_undo_first_key_edit.py). The pen up that ends a drag is counted ("OverlayDrag.penUp",
 // Tests/gui/test_overlay_time.py). It is an identity, unless its parameter "delay" is set: then its render takes that
 // many milliseconds (and leaves the output as the host gives it), so that the viewer renders while the overlay sets the
 // parameters, which queues them (#1955). When its parameter "rodDelay" is set, its region of definition is the
@@ -99,6 +101,56 @@ incrementParam(OfxPropertySetHandle inArgs,
     return kOfxStatOK;
 }
 
+// sets a key of x at the time of the overlay action, to its value there plus 1, in an edit block
+OfxStatus
+keyParam(OfxPropertySetHandle inArgs)
+{
+    OfxImageEffectHandle effect = 0;
+    OfxParamSetHandle paramSet = 0;
+    OfxParamHandle param = 0;
+    double time = 0.;
+    double value = 0.;
+
+    if ( (gPropSuite->propGetPointer(inArgs, kOfxPropEffectInstance, 0, (void**)&effect) != kOfxStatOK) || !effect ||
+         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "x", &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    gParamSuite->paramEditBegin(paramSet, "key");
+    gParamSuite->paramSetValueAtTime(param, time, value + 1.);
+    gParamSuite->paramEditEnd(paramSet);
+
+    return kOfxStatOK;
+}
+
+// sets x to its value at the time of the overlay action plus 1, then a key of x there to that value plus 2, in one edit
+// block: a static value set before the first key
+OfxStatus
+staticThenKeyParam(OfxPropertySetHandle inArgs)
+{
+    OfxImageEffectHandle effect = 0;
+    OfxParamSetHandle paramSet = 0;
+    OfxParamHandle param = 0;
+    double time = 0.;
+    double value = 0.;
+
+    if ( (gPropSuite->propGetPointer(inArgs, kOfxPropEffectInstance, 0, (void**)&effect) != kOfxStatOK) || !effect ||
+         (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "x", &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    gParamSuite->paramEditBegin(paramSet, "staticThenKey");
+    gParamSuite->paramSetValue(param, value + 1.);
+    gParamSuite->paramSetValueAtTime(param, time, value + 2.);
+    gParamSuite->paramEditEnd(paramSet);
+
+    return kOfxStatOK;
+}
+
 OfxStatus
 overlayMain(const char* action,
             const void* /*handle*/,
@@ -141,6 +193,12 @@ overlayMain(const char* action,
         }
         if ( (key == kOfxKey_t) || (key == kOfxKey_T) ) {
             return incrementParam(inArgs, "y");
+        }
+        if ( (key == kOfxKey_r) || (key == kOfxKey_R) ) {
+            return keyParam(inArgs);
+        }
+        if ( (key == kOfxKey_q) || (key == kOfxKey_Q) ) {
+            return staticThenKeyParam(inArgs);
         }
 
         return kOfxStatReplyDefault;

@@ -1,7 +1,8 @@
 # Properties panel (#2316, https://github.com/NatronGitHub/Natron/issues/2316): several settings panels in the
 # Properties bin: the last opened one on top, at most "Maximum number of open settings panels" of them (the
 # oldest closes), and the buttons of a panel's header: rename the node in its name field, the panel's undo and
-# redo, restore the defaults, centre the node graph on the node, minimize and close the panel.
+# redo, restore the defaults, centre the node graph on the node, minimize and close the panel. A name that Natron
+# refuses in the name field renames nothing and adds no undo step.
 import NatronGuiTest
 from natrontest import *
 
@@ -68,6 +69,17 @@ fields = [w for w in find_widgets(lambda w: w.metaObject().className() == "Natro
 check(len(fields) == 1, "the name field of the panel of %s: %d" % (names[3], len(fields)))
 set_field(fields[0], "Renamed")
 check(node.getLabel() == "Renamed", "the name field did not rename the node: %r" % node.getLabel())
+# a name that Natron refuses (the script name of another node) shows why, renames nothing and adds no undo step to the
+# panel (its step passes on the obsolete flag of the refused rename)
+stack0 = NatronGuiTest.getUndoStack(node)
+NatronGuiTest.clearDialogLog()
+NatronGuiTest.setDialogAnswers(["ok"])
+set_field(fields[0], names[2])
+log = NatronGuiTest.getDialogLog()
+check(len(log) == 1 and log[0]["type"] == "dialog", "the name of %s: the dialogs shown %r" % (names[2], log))
+check(node.getLabel() == "Renamed", "the name of %s renamed the node: %r" % (names[2], node.getLabel()))
+check(NatronGuiTest.getUndoStack(node) == stack0, "the name of %s, refused: the undo stack of the panel went from %r "
+      "to %r" % (names[2], stack0, NatronGuiTest.getUndoStack(node)))
 
 # the undo and redo buttons of the panel
 param.set(1.0)
