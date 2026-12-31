@@ -27,6 +27,8 @@
 #include <algorithm>
 #include <functional>
 #include <list>
+#include <map>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -39,6 +41,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeSerialization.h"
 #include "Engine/PythonUndoGroup.h"
 
 #include "OfxTestPlugin.h"
@@ -1097,4 +1100,40 @@ TEST(NodeInputs, ChangeDuringARenderIsToldAsTheUsersOrNot)
         EXPECT_EQ( -1, x->disconnectInput(0) );
     }) ) << "a disconnection refused";
     EXPECT_FALSE( x->getInput(0) );
+}
+
+// A project saved, nodes copied or a PyPlug exported while a node renders have the connections that the graph shows, not
+// those that the render still reads: here X, in a Group, was disconnected from A and connected to B.
+TEST(NodeInputs, ConnectionsMadeDuringARenderAreSaved)
+{
+    NatronTest::NodeScope nodes;
+    const NodePtr groupNode = nodes.add( NatronTest::createNode( PLUGINID_NATRON_GROUP, NodeCollectionPtr(), NatronTest::GroupInitialNodes::eNone ) );
+    ASSERT_TRUE( bool(groupNode) );
+    const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    const NodePtr a = NatronTest::createNode(PLUGINID_NATRON_DOT, group);
+    const NodePtr b = NatronTest::createNode(PLUGINID_NATRON_DOT, group);
+    const NodePtr x = NatronTest::createNode(PLUGINID_NATRON_DOT, group);
+    ASSERT_TRUE( a && b && x );
+    ASSERT_TRUE( x->connectInput(a, 0) );
+
+    std::map<std::string, std::string> saved;
+    QString exported;
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->replaceInput(b, 0) );
+        ASSERT_EQ( a, x->getInput(0) );
+        saved = NodeSerialization(x).getInputs();
+        group->exportGroupToPython( QString::fromUtf8("fr.inria.test.DuringARender"), QString::fromUtf8("DuringARender"), QString(),
+                                    QString(), QString::fromUtf8("Other"), 1, exported );
+    }
+    x->dequeueActions();
+
+    ASSERT_EQ( 1u, saved.size() );
+    EXPECT_EQ( b->getScriptName_mt_safe(), saved.begin()->second );
+    const auto connection = [&x](const NodePtr& input) {
+        return QString::fromUtf8( ( x->getScriptName_mt_safe() + ".connectInput(0, group" + input->getScriptName_mt_safe() + ")" ).c_str() );
+    };
+    EXPECT_TRUE( exported.contains( connection(b) ) ) << exported.toStdString();
+    EXPECT_FALSE( exported.contains( connection(a) ) );
 }

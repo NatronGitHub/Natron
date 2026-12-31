@@ -1743,10 +1743,15 @@ Node::getInputNames(std::map<std::string, std::string> & inputNames) const
         return;
     }
 
+    // one lock after the other: the main thread may change the inputs meanwhile
+    InputsV inputs;
+    {
+        QMutexLocker l(&_imp->inputsMutex);
+        inputs = _imp->guiInputs;
+    }
     QMutexLocker l(&_imp->inputsLabelsMutex);
-    assert( _imp->inputs.size() == _imp->inputLabels.size() );
-    for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
-        NodePtr input = _imp->inputs[i].lock();
+    for (std::size_t i = 0; i < std::min( inputs.size(), _imp->inputLabels.size() ); ++i) {
+        const NodePtr input = inputs[i].lock();
         if (input) {
             inputNames.insert( std::make_pair( _imp->inputLabels[i], input->getScriptName_mt_safe() ) );
         }

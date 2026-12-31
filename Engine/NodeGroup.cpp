@@ -3477,7 +3477,7 @@ exportMaskCheckboxes(int indentLevel,
             continue;
         }
         const QString param = nodeName + QString::fromUtf8(".getParam(") + ESC( checkbox->getName() ) + QLatin1Char(')');
-        exportKnobValues(indentLevel, checkbox, param, true, ts, node->getRealInput(i) ? eExportedValuesAll : eExportedValuesModified);
+        exportKnobValues(indentLevel, checkbox, param, true, ts, node->getRealGuiInput(i) ? eExportedValuesAll : eExportedValuesModified);
     }
 }
 
@@ -4350,7 +4350,7 @@ exportGroupInternal(int indentLevel,
         // a Viewer is None in NatronRenderer: see below
         if ( !(*it)->getParentMultiInstance() && !(*it)->isEffectViewer() ) {
             for (int i = 0; i < (*it)->getNInputs(); ++i) {
-                NodePtr inputNode = (*it)->getRealInput(i);
+                NodePtr inputNode = (*it)->getRealGuiInput(i);
                 if (inputNode) {
                     hasConnected = true;
                     QString inputQualifiedName( groupName  + QString::fromUtf8( inputNode->getScriptName_mt_safe().c_str() ) );
@@ -4376,7 +4376,7 @@ exportGroupInternal(int indentLevel,
         }
         std::map<int, std::string> inputs;
         for (int i = 0; i < (*it)->getNInputs(); ++i) {
-            NodePtr inputNode = (*it)->getRealInput(i);
+            NodePtr inputNode = (*it)->getRealGuiInput(i);
             if (inputNode) {
                 inputs[i] = inputNode->getScriptName_mt_safe();
             }
