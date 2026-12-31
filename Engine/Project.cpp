@@ -4769,6 +4769,15 @@ Project::expandVariable(const std::string& varName,
         str.erase(str.begin() + varName.size() + 1);
         str.erase( str.begin() );
         str.replace(0, varName.size(), varValue);
+        // a root value has its separator ("/", "D:/"): [Project]/a.exr is /a.exr, not //a.exr, also in a project
+        // saved by 2.5, whose [Project] was "D:" for a project in the root of drive D, and through a path defined as
+        // "[Project]/" ([Disk]/a.exr gives [Project]//a.exr, which is D:/a.exr too); no path is made relative to a
+        // root with a separator after it (makeRelativeToVariable(), findReplaceVariable()), so none is lost here
+        if ( StrUtils::isRootFolder(varValue) ) {
+            while ( ( str.size() > varValue.size() ) && StrUtils::isPathSeparator(str[varValue.size()]) ) {
+                str.erase(varValue.size(), 1);
+            }
+        }
 
         return true;
     }
@@ -4945,6 +4954,17 @@ fromSharedFolderResolved(const QString& folder,
 }
 #endif
 
+// Whether a path through the project path of value has a separator after the variable: when value doesn't end with
+// one ([Project]/a.exr), or is a root, whose separator is its own ([Project]/a.exr for "/" or "D:/", which
+// expandVariable() reads as /a.exr or D:/a.exr, as a project saved by 2.5 has it); not [Shots]a.exr for "/p/shots/"
+static bool
+takesSeparatorAfterVariable(const std::string& value)
+{
+    const char last = value.empty() ? 0 : value[value.size() - 1];
+
+    return ( (last != '/') && (last != '\\') ) || StrUtils::isRootFolder(value);
+}
+
 // The rest of path (in folder, both in the same form) after folder, without its first separator (empty for the folder)
 static std::string
 pathAfterFolder(const std::string& path,
@@ -4976,7 +4996,13 @@ Project::findReplaceVariable(const std::map<std::string, std::string>& env,
         replaceStr += '[';
         replaceStr += longestName;
         replaceStr += ']';
-        str.replace(0, longestVar.size(), replaceStr);
+        // (the separator of a root stays after the variable; a path with another separator after the root, such as
+        // "//server/share" in "/" or "D://a.exr" in "D:/", stays as it is: expandVariable() would drop it)
+        const bool keepSeparator = StrUtils::isRootFolder(longestVar) && ( str.size() > longestVar.size() );
+        if ( keepSeparator && StrUtils::isPathSeparator(str[longestVar.size()]) ) {
+            return;
+        }
+        str.replace(0, longestVar.size() - (keepSeparator ? 1 : 0), replaceStr);
 
         return;
     }
@@ -5015,8 +5041,7 @@ Project::findReplaceVariable(const std::map<std::string, std::string>& env,
     const std::string& value = values[longest];
     str = '[' + names[longest] + ']';
     if ( !rest.empty() ) {
-        const char last = value[value.size() - 1];
-        if ( (last != '/') && (last != '\\') ) {
+        if ( takesSeparatorAfterVariable(value) ) {
             str += '/'; // unless the folder as written ends with the separator ([Shots]a.exr)
         }
         str += rest;
@@ -5038,6 +5063,8 @@ Project::makeRelativeToVariable(const std::string& varName,
         relative = str.substr( varValue.size() );
         if ( !hasTrailingSep && !relative.empty() ) {
             relative.erase(0, 1); // the separator
+        } else if ( StrUtils::isRootFolder(varValue) && !relative.empty() && StrUtils::isPathSeparator(relative[0]) ) {
+            return; // another separator after the root stays as it is (see findReplaceVariable())
         }
     } else {
         QString folder = QString::fromUtf8( varValue.c_str() );
@@ -5087,7 +5114,7 @@ Project::makeRelativeToVariable(const std::string& varName,
     // the folder itself is the bare variable
     str = '[' + varName + ']';
     if ( !relative.empty() ) {
-        if (!hasTrailingSep) {
+        if ( takesSeparatorAfterVariable(varValue) ) {
             str += '/';
         }
         str += relative;

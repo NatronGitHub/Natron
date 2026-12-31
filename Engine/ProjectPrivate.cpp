@@ -46,6 +46,7 @@
 #include <QStringList>
 
 #include "Global/PythonUtils.h"
+#include "Global/StrUtils.h"
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -785,11 +786,9 @@ ProjectPrivate::findFormat(int index,
 void
 ProjectPrivate::autoSetProjectDirectory(const QString& path)
 {
-    std::string pathCpy = path.toStdString();
-
-    if ( !pathCpy.empty() && (pathCpy[pathCpy.size() - 1] == '/') ) {
-        pathCpy.erase(pathCpy.size() - 1, 1);
-    }
+    // a root keeps its separator: without it, "/" would leave [Project] empty, as in an unsaved project, and "D:/"
+    // would be the current folder of drive D
+    const std::string pathCpy = StrUtils::withoutTrailingSeparators( path.toStdString() );
     std::string env;
     try {
         env = envVars->getValue();

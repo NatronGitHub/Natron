@@ -426,6 +426,33 @@ namespace StrUtils {
         return pathName;
     }
 
+    bool isPathSeparator(char c)
+    {
+#if defined(__NATRON_WIN32__)
+        return (c == '/') || (c == '\\');
+#else
+        return c == '/'; // a backslash is a character of file names
+#endif
+    }
+
+    bool isRootFolder(const std::string &path)
+    {
+        const std::size_t n = path.size();
+
+        return n && isPathSeparator(path[n - 1]) && ( (n == 1) || ( (n == 3) && (path[1] == ':') ) );
+    }
+
+    std::string withoutTrailingSeparators(const std::string &folder)
+    {
+        std::string result = folder;
+
+        while ( (result.size() > 1) && isPathSeparator(result[result.size() - 1]) && !isRootFolder(result) ) {
+            result.erase(result.size() - 1);
+        }
+
+        return result;
+    }
+
     std::string fromNativeSeparators(const std::string &pathName)
     {
 #if defined(__NATRON_WIN32__)

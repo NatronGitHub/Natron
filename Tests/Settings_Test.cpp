@@ -59,6 +59,7 @@
 #include "Engine/SavedPaths.h"
 #include "Engine/Settings.h"
 #include "Engine/StandardPaths.h"
+#include "Global/StrUtils.h"
 
 #include "TestUtils.h"
 
@@ -921,6 +922,113 @@ TEST(ProjectPaths, RelativeToVariableTakesWholeFolderNames)
         EXPECT_EQ(other, str);
     }
 #endif
+}
+
+// A project saved in a root folder: [Project] keeps the root's separator ("/" was "", as in an unsaved project,
+// whose [Project] paths are refused; "D:/" was "D:", the current folder of drive D), and a value through it names the
+// file in the root: [Project]/a.exr is /a.exr or D:/a.exr, not //a.exr or D://a.exr, also in a project saved by 2.5,
+// whose [Project] was "D:" for the root of drive D
+TEST(ProjectPaths, ProjectInARootFolder)
+{
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+
+    for (const std::string& root : { std::string("/"), std::string("D:/") }) {
+        // the expansion, with a separator after the variable (as 2.5 wrote it) or without
+        for (const std::string& value : { bare + "/a.exr", bare + "a.exr" }) {
+            std::string str = value;
+            EXPECT_TRUE( Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, root, str) );
+            EXPECT_EQ(root + "a.exr", str) << root << " " << value;
+        }
+        std::string str = bare;
+        EXPECT_TRUE( Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, root, str) );
+        EXPECT_EQ(root, str);
+        // and back: a file in the root is [Project]/a.exr, as 2.5 wrote it
+        str = root + "a.exr";
+        Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, root, str);
+        EXPECT_EQ(bare + "/a.exr", str) << root;
+        std::map<std::string, std::string> env;
+        env[NATRON_PROJECT_ENV_VAR_NAME] = root;
+        str = root + "s/a.exr";
+        Project::findReplaceVariable(env, str);
+        EXPECT_EQ(bare + "/s/a.exr", str) << root;
+        str = root;
+        Project::findReplaceVariable(env, str);
+        EXPECT_EQ(bare, str) << root;
+        // a project path defined as "[Project]/" (as a save writes a path of the project's folder): [Disk]/a.exr
+        // and [Disk]a.exr are root + "a.exr", not root + "/a.exr"
+        env["Disk"] = bare + "/";
+        for (const std::string& value : { std::string("[Disk]/a.exr"), std::string("[Disk]a.exr") }) {
+            str = value;
+            Project::expandVariable(env, str);
+            EXPECT_EQ(root + "a.exr", str) << root << " " << value;
+        }
+    }
+    // "//server/share" is not a path in "/": it stays as it is, which expandVariable() would not give back
+    // ([Project]//server/share is /server/share)
+    std::map<std::string, std::string> inRootEnv;
+    inRootEnv[NATRON_PROJECT_ENV_VAR_NAME] = "/";
+    std::string unc = "//server/share/a.exr";
+    Project::makeRelativeToVariable(NATRON_PROJECT_ENV_VAR_NAME, "/", unc);
+    EXPECT_EQ("//server/share/a.exr", unc);
+    Project::findReplaceVariable(inRootEnv, unc);
+    EXPECT_EQ("//server/share/a.exr", unc);
+    // a project saved by 2.5 in the root of drive D: its values name the same files with [Project] = "D:/"
+    std::string from25 = bare + "/a.exr";
+    std::string from26 = from25;
+    Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, "D:", from25);
+    Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, "D:/", from26);
+    EXPECT_EQ(from25, from26);
+
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+#ifndef __NATRON_WIN32__
+    // "/" is not a folder that values are saved through (as before): a file in it is saved as it is (on Windows, "/"
+    // is the root of the current drive, below)
+    const SavedPathFolders inRoot = savedPathFolders( *project, std::string("/") );
+    EXPECT_EQ( std::string("/a.exr"), filePathToSave(inRoot, "/a.exr") );
+#else
+    // a drive's root is (as "D:" was): a file in it is saved through [Project], and named again from it
+    const std::string drive = QDir::rootPath().toStdString(); // e.g. "C:/"
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, StrUtils::withoutTrailingSeparators(drive));
+    const SavedPathFolders inDrive = savedPathFolders( *project, drive );
+    std::string saved = filePathToSave(inDrive, drive + "a.exr");
+    EXPECT_EQ(bare + "/a.exr", saved);
+    Project::expandVariable(NATRON_PROJECT_ENV_VAR_NAME, drive, saved);
+    EXPECT_EQ(drive + "a.exr", saved);
+#endif
+}
+
+// The function that sets [Project] when a project is saved or loaded (ProjectPrivate::autoSetProjectDirectory()),
+// with the root as the folder: saveProject() and loadProject() take the folder and the file name, which may have
+// folders of its own, so the file goes to a temporary folder, without writing in the root
+TEST(ProjectPaths, ProjectSavedInARootFolder)
+{
+    NatronTest::ProjectResetScope resetProject; // the project is reset, also when an ASSERT fails
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = QDir( tmpDir.path() ).canonicalPath();
+    // the root of the temporary folder: "/", or its drive on Windows ("D:/" on the CI runners, not QDir::rootPath())
+    const QString root = dir.left( dir.indexOf( QLatin1Char('/') ) + 1 );
+    ASSERT_TRUE( StrUtils::isRootFolder( root.toStdString() ) ) << dir.toStdString();
+    const QString name = dir.mid( root.size() ) + QString::fromUtf8("/p.ntp"); // e.g. tmp/Natron-XXXX/p.ntp
+    const std::string bare("[" NATRON_PROJECT_ENV_VAR_NAME "]");
+
+    QString saved;
+    ASSERT_TRUE( project->saveProject(root, name, &saved, eProjectFileFormatText) );
+    ASSERT_TRUE( QFileInfo::exists( dir + QString::fromUtf8("/p.ntp") ) );
+    std::map<std::string, std::string> env;
+    project->getEnvironmentVariables(env);
+    EXPECT_EQ(root.toStdString(), env[NATRON_PROJECT_ENV_VAR_NAME]); // was "", as in an unsaved project
+    EXPECT_FALSE( project->usesUnsetProjectPath(bare + "/a.exr") );
+
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject(root, name) );
+    env.clear();
+    project->getEnvironmentVariables(env);
+    EXPECT_EQ(root.toStdString(), env[NATRON_PROJECT_ENV_VAR_NAME]);
+    EXPECT_FALSE( project->usesUnsetProjectPath(bare + "/a.exr") );
 }
 
 // #3122: when the project moves to another folder (Save As, with "Auto fix relative file-paths"), fixFilePath() makes

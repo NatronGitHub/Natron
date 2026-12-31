@@ -2974,8 +2974,11 @@ Settings::setCurrentOcioConfig(const QString& configFile)
     // a built-in config has no folder: the projects keep the value of their [OCIO] path variable
     // (Project::onOCIOConfigPathChanged())
     if ( !isOcioBuiltinConfigUri(configFile) ) {
+        // without its final "/", except a root's ("" would keep the previous [OCIO], see
+        // Project::onOCIOConfigPathChanged(), and "D:" is the current folder of drive D); a final backslash stays,
+        // as in 2.5, whose values in the folder of OCIO=C:\ocio\config.ocio are [OCIO]luts/a.cube
         configPath = SequenceParsing::removePath(stdConfigFile);
-        if ( !configPath.empty() && (configPath[configPath.size() - 1] == '/') ) {
+        if ( !configPath.empty() && (configPath[configPath.size() - 1] == '/') && !StrUtils::isRootFolder(configPath) ) {
             configPath.erase(configPath.size() - 1, 1);
         }
     }
