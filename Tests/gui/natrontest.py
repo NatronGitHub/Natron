@@ -1100,13 +1100,13 @@ def keyframe_fields_answer(edits, final_key):
     return answer, shown
 
 
-def open_keyframe_fields(target, t, v, answer, dx=12):
+def open_keyframe_fields(target, t, v, answer, dx=12, dy=10):
     """A double click on the text drawn under the right of the selected keyframe (or derivative handle) at (t, v) of
-    the Curve Editor's view target, dx pixels right of (t, v), which opens its fields, answered with answer
-    (keyframe_fields_answer())."""
+    the Curve Editor's view target, dx pixels right of (t, v) and dy pixels under it, which opens its fields, answered
+    with answer (keyframe_fields_answer())."""
     NatronGuiTest.clearDialogLog()
     NatronGuiTest.setDialogAnswers([answer])
-    x, y = curve_offset(target, t, v, dx, 10)
+    x, y = curve_offset(target, t, v, dx, dy)
     double_click(target, x, y)
     wait_idle()
     check([d.get("answer") for d in NatronGuiTest.getDialogLog()] == ["handler"],

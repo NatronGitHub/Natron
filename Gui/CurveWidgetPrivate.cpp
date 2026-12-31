@@ -773,7 +773,8 @@ CurveWidgetPrivate::isNearbyKeyFrameText(const QPoint& pt) const
         return KeyPtr();
     }
 
-    QFontMetrics fm( _widget->font() );
+    // the size of the text as drawn (in the text font, scaled by the screen pixel ratio), in widget pixels
+    const int fontHeight = _widget->getWidgetFontHeight();
     int yOffset = 4;
     for (SelectedKeys::const_iterator it = _selectedKeyFrames.begin(); it != _selectedKeyFrames.end(); ++it) {
         BezierCPCurveGui* isBezier = dynamic_cast<BezierCPCurveGui*>( it->first.get() );
@@ -784,7 +785,7 @@ CurveWidgetPrivate::isNearbyKeyFrameText(const QPoint& pt) const
                 topLeftWidget.ry() += yOffset;
 
                 QString coordStr =  QString::fromUtf8("x: %1, y: %2").arg( (*it2)->key.getTime() ).arg(y);
-                QPointF btmRightWidget( topLeftWidget.x() + fm.horizontalAdvance(coordStr) / _screenPixelRatio, topLeftWidget.y() + fm.height() / _screenPixelRatio );
+                QPointF btmRightWidget( topLeftWidget.x() + _widget->getStringWidthForCurrentFont( coordStr.toStdString() ), topLeftWidget.y() + fontHeight );
 
                 if ( (pt.x() >= topLeftWidget.x() - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && (pt.x() <= btmRightWidget.x() + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) &&
                      ( pt.y() >= topLeftWidget.y() - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && ( pt.y() <= btmRightWidget.y() + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) ) {
@@ -835,7 +836,8 @@ CurveWidgetPrivate::isNearbySelectedTangentText(const QPoint & pt) const
     if (_selectedKeyFrames.size() != 1) {
         return std::make_pair( MoveTangentCommand::eSelectedTangentLeft, KeyPtr() );
     }
-    QFontMetrics fm( _widget->font() );
+    // the size of the texts as drawn (in the text font, scaled by the screen pixel ratio), in widget pixels
+    const int fontHeight = _widget->getWidgetFontHeight();
     int yOffset = 4;
     for (SelectedKeys::const_iterator it = _selectedKeyFrames.begin(); it != _selectedKeyFrames.end(); ++it) {
         BezierCPCurveGui* isBezier = dynamic_cast<BezierCPCurveGui*>( it->first.get() );
@@ -847,10 +849,10 @@ CurveWidgetPrivate::isNearbySelectedTangentText(const QPoint & pt) const
                 topLeft_LeftTanWidget.ry() += yOffset;
                 topLeft_RightTanWidget.ry() += yOffset;
 
-                QString leftCoordStr =  QString( tr("l: %1") ).arg(std::floor( ( (*it2)->key.getLeftDerivative() * rounding ) + 0.5 ) / rounding);
-                QString rightCoordStr =  QString( tr("r: %1") ).arg(std::floor( ( (*it2)->key.getRightDerivative() * rounding ) + 0.5 ) / rounding);
-                QPointF btmRight_LeftTanWidget( topLeft_LeftTanWidget.x() + fm.horizontalAdvance(leftCoordStr) / _screenPixelRatio, topLeft_LeftTanWidget.y() + fm.height() / _screenPixelRatio );
-                QPointF btmRight_RightTanWidget( topLeft_RightTanWidget.x() + fm.horizontalAdvance(rightCoordStr) / _screenPixelRatio, topLeft_RightTanWidget.y() + fm.height() / _screenPixelRatio );
+                QString leftCoordStr =  QString::fromUtf8("l: %1").arg(std::floor( ( (*it2)->key.getLeftDerivative() * rounding ) + 0.5 ) / rounding);
+                QString rightCoordStr =  QString::fromUtf8("r: %1").arg(std::floor( ( (*it2)->key.getRightDerivative() * rounding ) + 0.5 ) / rounding);
+                QPointF btmRight_LeftTanWidget( topLeft_LeftTanWidget.x() + _widget->getStringWidthForCurrentFont( leftCoordStr.toStdString() ), topLeft_LeftTanWidget.y() + fontHeight );
+                QPointF btmRight_RightTanWidget( topLeft_RightTanWidget.x() + _widget->getStringWidthForCurrentFont( rightCoordStr.toStdString() ), topLeft_RightTanWidget.y() + fontHeight );
 
                 if ( (pt.x() >= topLeft_LeftTanWidget.x() - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && (pt.x() <= btmRight_LeftTanWidget.x() + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) &&
                      ( pt.y() >= topLeft_LeftTanWidget.y() - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && ( pt.y() <= btmRight_LeftTanWidget.y() + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) ) {
