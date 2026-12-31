@@ -242,6 +242,148 @@ TEST(NodeInputs, DeleteAndUndoDuringARenderKeepTheOutputsOfBothGraphs)
     EXPECT_EQ( 1, count( b->getGuiOutputs() ) );
 }
 
+// The deletion of a node connects its readers to its input. One that refuses it (here a node without multi-resolution, and
+// an input whose image doesn't start at 0) is disconnected, not left connected to the deleted node.
+TEST(NodeInputs, DeletingANodeDisconnectsAReaderThatRefusesItsInput)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    const NodePtr a = nodes.create(kNatronTestPluginParamRoD);
+    const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr x = nodes.create(kNatronTestPluginPairFetcherNoMultiResolution);
+    ASSERT_TRUE( a && b && x );
+    ASSERT_TRUE( b->connectInput(a, 0) && x->connectInput(b, 0) );
+    const KnobDoublePtr left = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("left") );
+    ASSERT_TRUE( bool(left) );
+    left->setValue(4.);
+
+    b->deactivate(std::list<NodePtr>(), true, true, true, true);
+    EXPECT_FALSE( x->getInput(0) );
+    EXPECT_FALSE( x->getGuiInput(0) );
+    EXPECT_TRUE( b->getGuiOutputs().empty() );
+}
+
+// The deletion of a node connects a reader without multi-resolution that reads it on both inputs to an input of another
+// size, and its undo connects both inputs to the node again, also during a render: each input is compared with the other.
+TEST(NodeInputs, DeletingANodeReconnectsBothInputsOfAReader)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    for (bool duringARender : { false, true }) {
+        SCOPED_TRACE( ::testing::Message() << "duringARender " << duringARender );
+        NatronTest::NodeScope nodes;
+        const NodePtr a = nodes.create(kNatronTestPluginParamRoD);
+        const NodePtr b = nodes.create(kNatronTestPluginMajors);
+        const NodePtr x = nodes.create(kNatronTestPluginPairFetcherNoMultiResolution);
+        ASSERT_TRUE( a && b && x );
+        const KnobDoublePtr shared = std::dynamic_pointer_cast<KnobDouble>( b->getKnobByName("shared") );
+        ASSERT_TRUE( bool(shared) );
+        shared->setValue(32.); // 32x32, and a is 16x16
+        ASSERT_TRUE( b->connectInput(a, 0) );
+        const auto bothShow = [&x](const NodePtr& node) {
+            return (x->getGuiInput(0) == node) && (x->getGuiInput(1) == node);
+        };
+        {
+            std::unique_ptr<RenderingFlagSetter> render( duringARender ? new RenderingFlagSetter(x) : nullptr );
+            ASSERT_TRUE( x->connectInput(b, 0) && x->connectInput(b, 1) );
+            b->deactivate(std::list<NodePtr>(), true, true, true, true);
+            EXPECT_TRUE( bothShow(a) );
+            b->activate();
+            EXPECT_TRUE( bothShow(b) );
+        }
+        x->dequeueActions(); // the end of the render
+        EXPECT_TRUE( bothShow(b) );
+        EXPECT_EQ( b, x->getInput(0) );
+        EXPECT_EQ( b, x->getInput(1) );
+    }
+}
+
+// The same with a reader that reads the node, and a Dot that reads the node too: the reader, first among the outputs of the
+// node, is connected again whatever the Dot reads then, if the node has the size of its input (same) or another one.
+TEST(NodeInputs, DeletingANodeKeepsAReaderAndTheDotThatItReads)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    for (bool same : { true, false }) {
+        SCOPED_TRACE( ::testing::Message() << "same " << same );
+        NatronTest::NodeScope nodes;
+        const NodePtr a = nodes.create(kNatronTestPluginParamRoD);
+        const NodePtr b = nodes.create(kNatronTestPluginMajors);
+        const NodePtr dot = nodes.create(PLUGINID_NATRON_DOT);
+        const NodePtr x = nodes.create(kNatronTestPluginPairFetcherNoMultiResolution);
+        ASSERT_TRUE( a && b && dot && x );
+        ASSERT_TRUE( b->connectInput(a, 0) && dot->connectInput(a, 0) && x->connectInput(b, 0) && x->connectInput(dot, 1) );
+        ASSERT_TRUE( dot->replaceInput(b, 0) );
+        ASSERT_EQ( x, b->getGuiOutputLinks().front().first );
+        if (!same) {
+            const KnobDoublePtr shared = std::dynamic_pointer_cast<KnobDouble>( b->getKnobByName("shared") );
+            ASSERT_TRUE( bool(shared) );
+            shared->setValue(32.); // 32x32, and a is 16x16
+        }
+        const auto read = [&](const NodePtr& node) {
+            return (x->getInput(0) == node) && (x->getInput(1) == dot) && (dot->getInput(0) == node);
+        };
+
+        b->deactivate(std::list<NodePtr>(), true, true, true, true);
+        EXPECT_TRUE( read(a) );
+        b->activate();
+        EXPECT_TRUE( read(b) );
+    }
+}
+
+// Deleting a node that another one was connected to during a render, before the render ends: that reader is in the GUI
+// outputs of the node, but its render input isn't the node yet. deactivate() looked for the node among the render
+// inputs, so that the reader kept it as its GUI input, and read the deleted node once the render ended. The deletion
+// disconnects the reader, or connects it to the input of the node, and its undo connects it to the node again.
+TEST(NodeInputs, DeletingANodeDisconnectsItsReaderConnectedDuringARender)
+{
+    for (bool wasConnected : { false, true }) {
+        for (bool reconnect : { false, true }) {
+            for (bool undoDuringTheRender : { false, true }) {
+                SCOPED_TRACE( ::testing::Message() << "wasConnected " << wasConnected << ", reconnect " << reconnect
+                              << ", undoDuringTheRender " << undoDuringTheRender );
+                NatronTest::NodeScope nodes;
+                const NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+                const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+                const NodePtr c = nodes.create(PLUGINID_NATRON_DOT);
+                const NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+                ASSERT_TRUE( a && b && c && x );
+                ASSERT_TRUE( b->connectInput(a, 0) );
+                const NodePtr before = wasConnected ? c : NodePtr();
+                if (before) {
+                    ASSERT_TRUE( x->connectInput(before, 0) );
+                }
+                {
+                    const RenderingFlagSetter render(x);
+                    ASSERT_TRUE( x->replaceInput(b, 0) ); // the GUI input only
+                    b->deactivate(std::list<NodePtr>(), true, reconnect, true, true);
+                    EXPECT_EQ( reconnect ? a : NodePtr(), x->getGuiInput(0) );
+                    EXPECT_EQ( before, x->getInput(0) ) << "the render keeps its input";
+                    if (undoDuringTheRender) {
+                        b->activate();
+                        EXPECT_EQ( b, x->getGuiInput(0) );
+                        EXPECT_EQ( before, x->getInput(0) );
+                    }
+                }
+                x->dequeueActions(); // the end of the render
+                if (!undoDuringTheRender) {
+                    EXPECT_EQ( reconnect ? a : NodePtr(), x->getInput(0) );
+                    b->activate();
+                }
+                EXPECT_EQ( b, x->getInput(0) );
+                EXPECT_EQ( b, x->getGuiInput(0) );
+                EXPECT_EQ( 1u, b->getOutputs().size() );
+                EXPECT_EQ( 1u, b->getGuiOutputs().size() );
+                EXPECT_TRUE( c->getOutputs().empty() && c->getGuiOutputs().empty() );
+            }
+        }
+    }
+}
+
 // A connection made after a render ended, before its GUI inputs are dequeued (the node doesn't render: both inputs
 // change): the GUI input that the render set, which differs from the render input, loses the node from its GUI
 // outputs as well. A disconnection and a replacement then did not, so that it listed the node for good (#2586).

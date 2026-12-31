@@ -618,12 +618,14 @@ swapNodes(const NodePtr& from,
     unlinkDependents(current, *from);
     const std::vector<std::pair<NodePtr, int> > outputs = from->getGuiOutputLinks();
     // (in this order: the Python variable of their name is that of from until it leaves the graph)
-    from->deactivate(NodesList(), true, false, true, false, false);
+    // The outputs stay connected to from until restoreInput() moves each of them in one change: disconnected, then
+    // connected, one that the user connected during a render would no longer be told of it as of the user's connection.
+    from->deactivate(NodesList(), false, false, true, false, false);
     to->activate(NodesList(), false, false);
     for (const std::pair<NodePtr, int>& output : outputs) {
-        // (not connectInput(): from->deactivate() leaves the input connected to from if it was connected to it since
-        // a render started, and a Viewer whose render still reads to refuses to connect to it)
-        ignore_result( output.first->restoreInput(to, output.second) );
+        if ( !output.first->restoreInput(to, output.second) ) {
+            ignore_result( output.first->disconnectInput(output.second) ); // not left connected to from
+        }
     }
     // (restoreInput() doesn't: those that read a node through the inputs of the readers may be valid again)
     to->getApp()->recheckInvalidExpressions();

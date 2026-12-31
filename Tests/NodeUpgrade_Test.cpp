@@ -1107,6 +1107,36 @@ TEST(NodeUpgrade, UndoOfAReplacementMakesAnExpressionThroughTheInputsValid)
     EXPECT_EQ( 3., knob->getValueAtTime(4.) );
 }
 
+// The undo of an upgrade can't connect a reader of the new node to the old one if that closes a cycle: X, the input of
+// the old node, which the new node no longer reads, now reads the new node. X is then disconnected, not left connected
+// to the new node, which leaves the graph.
+TEST(NodeUpgrade, UndoDisconnectsAReaderThatWouldCloseACycle)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr x = createNamed(PLUGINID_NATRON_DOT, -1, project, "x");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    ASSERT_TRUE(x && old);
+    ASSERT_TRUE( old->connectInput(x, 0) );
+
+    NodeUpgradeUndo undo;
+    const NodePtr upgraded = upgradeNodeToLatestMajor(old, &undo).node.lock();
+    ASSERT_TRUE( bool(upgraded) );
+    ASSERT_EQ( 0, upgraded->disconnectInput(0) );
+    ASSERT_TRUE( x->connectInput(upgraded, 0) );
+
+    undo.undo();
+    EXPECT_TRUE( old->isActivated() );
+    EXPECT_EQ( x, old->getInput(0) );
+    EXPECT_FALSE( x->getInput(0) );
+    EXPECT_FALSE( x->getGuiInput(0) );
+    EXPECT_TRUE( upgraded->getGuiOutputs().empty() );
+}
+
 // The undo of the upgrades of a whole project (the "Upgrade All Nodes" button of the report of a load, #2994), a node
 // inside a Group included: the undo puts every old node back, and its destruction after an undo destroys the new ones
 TEST(NodeUpgrade, UndoOfAllUpgrades)

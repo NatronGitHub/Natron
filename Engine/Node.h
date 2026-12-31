@@ -836,6 +836,8 @@ private:
 
     int disconnectInputInternal(Node* input, bool useGuiInputs);
 
+    void disconnectInputInternal(int inputNumber, bool useGuiInputs);
+
 
     bool isSettingsPanelVisibleInternal(std::set<const Node*>& recursionList) const;
 

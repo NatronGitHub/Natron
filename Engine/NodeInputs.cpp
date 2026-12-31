@@ -1535,14 +1535,12 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
         throw std::logic_error(__func__);
     }
     int found = -1;
-    NodePtr inputShared;
     {
         QMutexLocker l(&_imp->inputsMutex);
         if (!useGuiValues) {
             for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
                 NodePtr curInput = _imp->inputs[i].lock();
                 if (curInput.get() == input) {
-                    inputShared = curInput;
                     found = (int)i;
                     break;
                 }
@@ -1551,7 +1549,6 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
             for (std::size_t i = 0; i < _imp->guiInputs.size(); ++i) {
                 NodePtr curInput = _imp->guiInputs[i].lock();
                 if (curInput.get() == input) {
-                    inputShared = curInput;
                     found = (int)i;
                     break;
                 }
@@ -1559,47 +1556,53 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
         }
     }
     if (found != -1) {
-        _imp->recordInputChange(found, useGuiValues);
-        NodePtr guiInputShared;
-        {
-            QMutexLocker l(&_imp->inputsMutex);
-            // (the GUI input of a render input may differ from it, see disconnectInput())
-            guiInputShared = _imp->guiInputs[found].lock();
-            if (!useGuiValues) {
-                _imp->inputs[found].reset();
-                _imp->guiInputs[found].reset();
-            } else {
-                _imp->guiInputs[found].reset();
-            }
-        }
-        removeFromOutputsOf(useGuiValues ? NodePtr() : inputShared, guiInputShared);
-        stopFollowingInputLabelUnlessInput(inputShared);
-        stopFollowingInputLabelUnlessInput(guiInputShared);
-        Q_EMIT inputChanged(found);
-        bool mustCallEnd = false;
-        if (!useGuiValues) {
-            beginInputEdition();
-            mustCallEnd = true;
-            onInputChanged(found);
-        }
-        AppInstancePtr app = getApp();
-        if ( app && !app->getProject()->isProjectClosing() ) {
-            computeHashAfterInputChange();
-        }
-
-        std::string inputChangedCB = getInputChangedCallback();
-        if ( !inputChangedCB.empty() ) {
-            _imp->runInputChangedCallback(found, inputChangedCB);
-        }
-
-        if (mustCallEnd) {
-            endInputEdition(true);
-        }
-
-        return found;
+        disconnectInputInternal(found, useGuiValues);
     }
 
-    return -1;
+    return found;
+}
+
+void
+Node::disconnectInputInternal(int inputNumber,
+                              bool useGuiValues)
+{
+    _imp->recordInputChange(inputNumber, useGuiValues);
+    NodePtr inputShared, guiInputShared;
+    {
+        QMutexLocker l(&_imp->inputsMutex);
+        inputShared = useGuiValues ? _imp->guiInputs[inputNumber].lock() : _imp->inputs[inputNumber].lock();
+        // (the GUI input of a render input may differ from it, see disconnectInput())
+        guiInputShared = _imp->guiInputs[inputNumber].lock();
+        if (!useGuiValues) {
+            _imp->inputs[inputNumber].reset();
+            _imp->guiInputs[inputNumber].reset();
+        } else {
+            _imp->guiInputs[inputNumber].reset();
+        }
+    }
+    removeFromOutputsOf(useGuiValues ? NodePtr() : inputShared, guiInputShared);
+    stopFollowingInputLabelUnlessInput(inputShared);
+    stopFollowingInputLabelUnlessInput(guiInputShared);
+    Q_EMIT inputChanged(inputNumber);
+    bool mustCallEnd = false;
+    if (!useGuiValues) {
+        beginInputEdition();
+        mustCallEnd = true;
+        onInputChanged(inputNumber);
+    }
+    AppInstancePtr app = getApp();
+    if ( app && !app->getProject()->isProjectClosing() ) {
+        computeHashAfterInputChange();
+    }
+
+    std::string inputChangedCB = getInputChangedCallback();
+    if ( !inputChangedCB.empty() ) {
+        _imp->runInputChangedCallback(inputNumber, inputChangedCB);
+    }
+
+    if (mustCallEnd) {
+        endInputEdition(true);
+    }
 }
 
 int
