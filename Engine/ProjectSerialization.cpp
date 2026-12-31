@@ -37,6 +37,7 @@
 #include <QtCore/QFileInfo>
 
 #include "Global/GitVersion.h"
+#include "Global/StrUtils.h"
 
 #include "Engine/AppManager.h"
 #include "Engine/KnobFile.h"
@@ -63,17 +64,6 @@ ProjectSerialization::gitCommit()
 }
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
-
-// folder without its trailing separators ("/" stays)
-std::string
-withoutTrailingSeparators(std::string folder)
-{
-    while ( (folder.size() > 1) && ( (folder[folder.size() - 1] == '/') || (folder[folder.size() - 1] == '\\') ) ) {
-        folder.erase(folder.size() - 1);
-    }
-
-    return folder;
-}
 
 // path (not empty) as an absolute, clean path ("." and ".." resolved, "/" separators)
 QString
@@ -139,7 +129,7 @@ projectPathsOfFolder(const Project& project,
     const std::string current = paths->projectPaths[NATRON_PROJECT_ENV_VAR_NAME];
     if ( !projectFolder.empty() && ( current.empty() || !isSamePath(current, projectFolder) ) ) {
         // as ProjectPrivate::autoSetProjectDirectory() sets it
-        paths->savedProjectPaths[NATRON_PROJECT_ENV_VAR_NAME] = withoutTrailingSeparators(projectFolder);
+        paths->savedProjectPaths[NATRON_PROJECT_ENV_VAR_NAME] = StrUtils::withoutTrailingSeparators(projectFolder);
     }
     paths->projectFolder = projectFolder;
 }
@@ -157,7 +147,7 @@ folderToSaveThrough(const std::string& name,
          ( (name != NATRON_PROJECT_ENV_VAR_NAME) && !QFileInfo( QString::fromUtf8( folder.c_str() ) ).isAbsolute() ) ) {
         return std::string();
     }
-    const std::string result = withoutTrailingSeparators( absoluteCleanPath(folder).toStdString() );
+    const std::string result = StrUtils::withoutTrailingSeparators( absoluteCleanPath(folder).toStdString() );
 
     return (result == "/") ? std::string() : result;
 }

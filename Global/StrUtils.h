@@ -83,6 +83,24 @@ std::string toNativeSeparators(const std::string &pathName);
  */
 std::string fromNativeSeparators(const std::string &pathName);
 
+/*
+ Whether \a c separates the folders of a path: '/', and on Windows '\\' too (elsewhere a backslash is a character of
+ file names).
+ */
+bool isPathSeparator(char c);
+
+/*
+ Returns \a folder without its trailing separators (isPathSeparator()), except that of a root, which without it would
+ be no folder or another one: "/a/b//" gives "/a/b"; "/" and "D:/" (on Windows also "\\" and "D:\\") stay as they are
+ ("D:" is the current folder of drive D on Windows).
+ */
+std::string withoutTrailingSeparators(const std::string &folder);
+
+/*
+ Whether \a path is a root with its separator (isPathSeparator()): "/" or "D:/", and on Windows "\\" or "D:\\".
+ */
+bool isRootFolder(const std::string &path);
+
 std::vector<std::string> split(const std::string &text, char sep);
 
 std::string join(const std::vector<std::string> &text, char sep);
