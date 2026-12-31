@@ -415,55 +415,9 @@ renderNode(const NodePtr& node,
            double time,
            bool byPassCache)
 {
-    EffectInstancePtr effect = node->getEffectInstance();
-    const ViewIdx view(0);
-    const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
-    RectD rod;
-    bool isProjectFormat = false;
-
-    if ( (effect->getRegionOfDefinition_public(node->getHashValue(), time, scale, view, &rod, &isProjectFormat) == eStatusFailed) || rod.isNull() ) {
-        return ImagePtr();
-    }
-    RenderingFlagSetter flagIsRendering(node);
-    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
-    ParallelRenderArgsSetter frameRenderArgs( time, view,
-                                              true, // isRenderUserInteraction
-                                              false, // isSequential
-                                              abortInfo,
-                                              node, // tree root
-                                              0, // texture index
-                                              node->getApp()->getTimeLine().get(),
-                                              NodePtr(), // rotoPaint node
-                                              false, // isAnalysis
-                                              false, // isDraft
-                                              RenderStatsPtr() );
-    FrameRequestMap request;
-
-    if (EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request) == eStatusFailed) {
-        return ImagePtr();
-    }
-    frameRenderArgs.updateNodesRequest(request);
-    std::list<ImagePlaneDesc> planes;
-    {
-        ImagePlaneDesc plane, pairedPlane;
-        effect->getMetadataComponents(-1, &plane, &pairedPlane);
-        planes.push_back(plane);
-    }
-    const EffectInstance::RenderRoIArgs renderArgs( time, scale, mipmapLevel, view, byPassCache,
-                                                    rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) ), rod, planes,
-                                                    effect->getBitDepth(-1),
-                                                    false, // calledFromGetImage
-                                                    effect.get(),
-                                                    eStorageModeRAM, // returnStorage
-                                                    time ); // callerRenderTime
-    std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
-
-    if ( (effect->renderRoI(renderArgs, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
-        return ImagePtr();
-    }
-
-    return outputPlanes.begin()->second;
-} // renderNode
+    return NatronTestPlugin::renderFrame(node, time, true /*allowGPURendering*/, AbortableRenderInfoPtr(), nullptr /*window*/,
+                                         0 /*viewIndex*/, true /*requestPass*/, false /*isFrameRender*/, mipmapLevel, byPassCache);
+}
 
 // The largest difference between the RGBA float images a and b over rect (both must cover it), and the smallest
 // alpha of a there

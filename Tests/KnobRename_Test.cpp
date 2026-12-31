@@ -539,7 +539,7 @@ TEST(KnobRenameRoto, ExpressionReadingARotoItemParameter)
 // The same for a parameter of a track of a Tracker node (Python's Track.getParam()), the track removed for good
 TEST(KnobRenameTracker, ExpressionReadingATrackParameter)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     NatronTest::ProjectResetScope projectReset;

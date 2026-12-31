@@ -94,7 +94,6 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
-#include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"
@@ -192,64 +191,17 @@ renderFrame(const NodePtr& node,
             const RectI& window = RectI(),
             double time = kTime)
 {
-    EffectInstancePtr effect = node->getEffectInstance();
-    const ViewIdx view(0);
-    const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
+    // always a render window, so that the request pass gets it (in canonical coordinates), as from the viewer
+    // (ViewerInstance): with the RoD, every node of the tree would be asked for all of it, which a huge shape doesn't
+    // fit in memory
     const RectD rod = regionOfDefinition(node, mipmapLevel, time);
 
     if ( rod.isNull() ) {
         return ImagePtr();
     }
-    const RectI renderWindow = window.isNull() ? rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) ) : window;
-    RenderingFlagSetter flagIsRendering(node);
-    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
-    ParallelRenderArgsSetter frameRenderArgs( time, view,
-                                              true, // isRenderUserInteraction
-                                              false, // isSequential
-                                              abortInfo,
-                                              node, // tree root
-                                              0, // texture index
-                                              node->getApp()->getTimeLine().get(),
-                                              NodePtr(), // rotoPaint node
-                                              false, // isAnalysis
-                                              false, // isDraft
-                                              RenderStatsPtr() );
-    // the request pass gets the canonical render window, as from the viewer (ViewerInstance): with the RoD, every node
-    // of the tree would be asked for all of it, which a huge shape doesn't fit in memory
-    FrameRequestMap request;
-    const RectD canonicalWindow = renderWindow.toCanonical( mipmapLevel, effect->getAspectRatio(-1), rod );
-    const StatusEnum stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, canonicalWindow, node, request);
-    if (stat == eStatusFailed) {
-        return ImagePtr();
-    }
-    frameRenderArgs.updateNodesRequest(request);
+    const RectI renderWindow = window.isNull() ? rod.toPixelEnclosing( mipmapLevel, node->getEffectInstance()->getAspectRatio(-1) ) : window;
 
-    std::list<ImagePlaneDesc> planes;
-    {
-        ImagePlaneDesc plane, pairedPlane;
-        effect->getMetadataComponents(-1, &plane, &pairedPlane);
-        planes.push_back(plane);
-    }
-    const EffectInstance::RenderRoIArgs renderArgs( time, scale, mipmapLevel, view,
-                                                    true, // byPassCache
-                                                    renderWindow, rod, planes,
-                                                    effect->getBitDepth(-1),
-                                                    false, // calledFromGetImage
-                                                    effect.get(),
-                                                    eStorageModeRAM, // returnStorage
-                                                    time ); // callerRenderTime
-    std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
-    try {
-        if ( (effect->renderRoI(renderArgs, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
-            return ImagePtr();
-        }
-    } catch (const std::exception& e) {
-        std::cerr << "renderFrame: " << e.what() << std::endl;
-
-        return ImagePtr();
-    }
-
-    return outputPlanes.begin()->second;
+    return NatronTestPlugin::renderFrame(node, time, true, AbortableRenderInfoPtr(), &renderWindow, 0, true, false, mipmapLevel, true /*byPassCache*/);
 } // renderFrame
 
 struct XY

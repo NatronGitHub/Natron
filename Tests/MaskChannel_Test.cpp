@@ -66,19 +66,6 @@ pluginsAvailable()
     return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginAlphaGenerator, kNatronTestPluginMasked, kNatronTestPluginGenerator, kNatronTestPluginRGBGenerator });
 }
 
-int
-inputNamed(const NodePtr& node,
-           const std::string& label)
-{
-    for (int i = 0; i < node->getNInputs(); ++i) {
-        if (node->getInputLabel(i) == label) {
-            return i;
-        }
-    }
-
-    return -1;
-}
-
 KnobChoicePtr
 maskChannel(const NodePtr& masked)
 {
@@ -90,7 +77,7 @@ bool
 connectMask(const NodePtr& masked,
             const NodePtr& source)
 {
-    const int mask = inputNamed(masked, "Mask");
+    const int mask = NatronTest::inputNamed(masked, "Mask");
 
     return (mask >= 0) && masked->connectInput(source, mask);
 }
@@ -184,7 +171,9 @@ TEST(MaskChannel, ResetOnAnAlphaOnlyInputKeepsTheAlpha)
     EXPECT_EQ( alphaID, channel->getActiveEntry().id ) << "alpha-only input, after the reset";
 
     // the RGBA input instead: Color.A, the 5th entry
-    ASSERT_TRUE( masked->replaceInput( rgbaGenerator, inputNamed(masked, "Mask") ) );
+    const int mask = NatronTest::inputNamed(masked, "Mask");
+    ASSERT_GE(mask, 0);
+    ASSERT_TRUE( masked->replaceInput(rgbaGenerator, mask) );
     ASSERT_EQ( 5, channel->getNumEntries() );
     EXPECT_EQ( 4, channel->getValue() );
     EXPECT_EQ( alphaID, channel->getActiveEntry().id ) << "RGBA input connected after the reset";
@@ -194,7 +183,9 @@ TEST(MaskChannel, ResetOnAnAlphaOnlyInputKeepsTheAlpha)
     ASSERT_TRUE(restored);
     ASSERT_TRUE( connectMask(restored, alphaGenerator) );
     restored->getEffectInstance()->restoreDefaultValues();
-    ASSERT_TRUE( restored->replaceInput( rgbaGenerator, inputNamed(restored, "Mask") ) );
+    const int restoredMask = NatronTest::inputNamed(restored, "Mask");
+    ASSERT_GE(restoredMask, 0);
+    ASSERT_TRUE( restored->replaceInput(rgbaGenerator, restoredMask) );
     EXPECT_EQ( 4, maskChannel(restored)->getValue() );
     EXPECT_EQ( alphaID, maskChannel(restored)->getActiveEntry().id ) << "RGBA input connected after Restore Defaults";
 }
@@ -432,7 +423,9 @@ TEST(MaskChannel, MaskedFiltersOfA25ProjectOutputTheirSource)
             NodePtr node = NatronTestPlugin::createNode(isGrade ? gradeID : invertID);
             ASSERT_TRUE(node) << name;
             node->setScriptName(name);
-            ASSERT_TRUE( node->connectInput( plate, inputNamed(node, "Source") ) ) << name;
+            const int source = NatronTest::inputNamed(node, "Source");
+            ASSERT_GE(source, 0) << name;
+            ASSERT_TRUE( node->connectInput(plate, source) ) << name;
             // GradeLate: its mask is connected after the load
             if (std::string(name) != "GradeLate") {
                 ASSERT_TRUE( connectMask(node, standIn) ) << name;
@@ -669,14 +662,14 @@ makeDerivedStatesScene(const NodeCollectionPtr& group)
         userEdit( maskChannel(nodes[name]), std::string(name) == "maskNone" ? 0 : 1 );
     }
     userEdit(nodes["maskRedOff"]->getKnobByName("enableMask_Mask"), 0);
-    const int mask = inputNamed(nodes["maskRedUnconnected"], "Mask");
+    const int mask = NatronTest::inputNamed(nodes["maskRedUnconnected"], "Mask");
     if ( (mask < 0) || (nodes["maskRedUnconnected"]->disconnectInput(mask) < 0) ) {
         ADD_FAILURE() << "cannot disconnect the mask of maskRedUnconnected";
 
         return std::map<std::string, NodePtr>();
     }
     for (const auto name : { "layerRGB", "layerUV", "all" }) {
-        const int source = inputNamed(nodes[name], kOfxImageEffectSimpleSourceClipName);
+        const int source = NatronTest::inputNamed(nodes[name], kOfxImageEffectSimpleSourceClipName);
         if ( (source < 0) || !nodes[name]->connectInput(generator, source) ) {
             ADD_FAILURE() << "cannot connect the Source of " << name;
 
@@ -798,7 +791,7 @@ TEST(MaskChannel, PythonProjectKeepsTheShownCheckboxesOfAll)
         const NodePtr all = NatronTestPlugin::createNode(kNatronTestPluginMasked);
         ASSERT_TRUE(generator && all);
         name = all->getScriptName();
-        const int source = inputNamed(all, kOfxImageEffectSimpleSourceClipName);
+        const int source = NatronTest::inputNamed(all, kOfxImageEffectSimpleSourceClipName);
         ASSERT_GE(source, 0);
         ASSERT_TRUE( all->connectInput(generator, source) );
         userEdit(all->getKnobByName(kNodeParamProcessAllLayers), 1);
@@ -1014,7 +1007,7 @@ TEST(MaskChannel, PyPlugKeepsTheStatesOfAnOutputAllByDefault)
                 ASSERT_TRUE(processAll);
                 ASSERT_TRUE( processAll->getDefaultValue(0) ); // the plug-in's output is All by default
                 ASSERT_TRUE( processAll->getValue() );
-                const int source = inputNamed(all, kOfxImageEffectSimpleSourceClipName);
+                const int source = NatronTest::inputNamed(all, kOfxImageEffectSimpleSourceClipName);
                 ASSERT_GE(source, 0);
                 ASSERT_TRUE( all->connectInput(generator, source) );
             }
@@ -1087,7 +1080,8 @@ makeGrade(const char* name,
 {
     NodePtr node = NatronTest::createNode("net.sf.openfx.GradePlugin", group);
     KnobColorPtr white = node ? std::dynamic_pointer_cast<KnobColor>( node->getKnobByName("white") ) : KnobColorPtr();
-    if ( !white || !node->connectInput( source, inputNamed(node, "Source") ) || !connectMask(node, matte) ) {
+    const int sourceInput = node ? NatronTest::inputNamed(node, "Source") : -1;
+    if ( !white || (sourceInput < 0) || !node->connectInput(source, sourceInput) || !connectMask(node, matte) ) {
         return NodePtr();
     }
     node->setScriptName(name);
@@ -1165,7 +1159,9 @@ TEST(MaskChannel, ProjectSavedBy26KeepsTheCheckbox)
         const NodePtr off = project->getNodeByName("GradeOff");
         const NodePtr matte = project->getNodeByName("Matte");
         ASSERT_TRUE(off && matte);
-        off->disconnectInput( inputNamed(off, "Mask") );
+        const int offMask = NatronTest::inputNamed(off, "Mask");
+        ASSERT_GE(offMask, 0);
+        off->disconnectInput(offMask);
         ASSERT_TRUE( connectMask(off, matte) );
         EXPECT_TRUE( maskCheckbox(off)->getValue() ) << "a mask connected after the load";
         expectRendered(off, source, 1.3f, "a mask connected after the load");

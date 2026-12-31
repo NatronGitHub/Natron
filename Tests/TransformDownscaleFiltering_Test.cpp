@@ -283,7 +283,7 @@ saveAndLoadStroke(const RotoStrokeItemPtr& stroke,
 // controls its internal Transform and CornerPin
 TEST_F(TransformDownscaleFilteringTest, NewTrackerControlsTheInternalNodes)
 {
-    if ( skippedWithoutDownscaleFiltering({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }) ) {
+    if ( !NatronTest::requireTrackerPlugins() || skippedWithoutDownscaleFiltering({}) ) {
         return;
     }
     NodePtr tracker = _nodes.create(PLUGINID_NATRON_TRACKER);
@@ -302,7 +302,7 @@ TEST_F(TransformDownscaleFilteringTest, NewTrackerControlsTheInternalNodes)
 // (TrackerTransformClamp_Test.cpp, TrackerVersions.Tracker1HasTheParametersOfNatron25).
 TEST_F(TransformDownscaleFilteringTest, TrackerSavedWithoutItGetsThePluginDefault)
 {
-    if ( skippedWithoutDownscaleFiltering({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }) ) {
+    if ( !NatronTest::requireTrackerPlugins() || skippedWithoutDownscaleFiltering({}) ) {
         return;
     }
     expectTrackerDownscale( loadTracker(std::make_shared<NodeSerialization>(), "OldTracker"), _pluginDefault, "loaded without a value" );
@@ -311,7 +311,7 @@ TEST_F(TransformDownscaleFilteringTest, TrackerSavedWithoutItGetsThePluginDefaul
 // A copy of a Tracker keeps its Downscale Filtering
 TEST_F(TransformDownscaleFilteringTest, TrackerCopyKeepsItsValue)
 {
-    if ( skippedWithoutDownscaleFiltering({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }) ) {
+    if ( !NatronTest::requireTrackerPlugins() || skippedWithoutDownscaleFiltering({}) ) {
         return;
     }
     NodePtr tracker = _nodes.create(PLUGINID_NATRON_TRACKER);
@@ -328,7 +328,7 @@ TEST_F(TransformDownscaleFilteringTest, TrackerCopyKeepsItsValue)
 // Downscale Filtering
 TEST_F(TransformDownscaleFilteringTest, TrackerKeepsItsValueInSavedProjects)
 {
-    if ( skippedWithoutDownscaleFiltering({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }) ) {
+    if ( !NatronTest::requireTrackerPlugins() || skippedWithoutDownscaleFiltering({}) ) {
         return;
     }
     QTemporaryDir tmpDir;

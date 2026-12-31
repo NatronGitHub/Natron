@@ -112,7 +112,7 @@ protected:
         // the default project: the CheckerBoards of these tests take the project format, which a test run before may
         // have left small (a Read node of a 1x1 file sets it), and the tracks are at (256, 256)
         appPTR->getTopLevelInstance()->getProject()->resetProject();
-        if ( !NatronTest::isPluginAvailable(PLUGINID_OFX_TRANSFORM) || !NatronTest::isPluginAvailable(PLUGINID_OFX_CORNERPIN) ) {
+        if ( !NatronTest::areTrackerPluginsAvailable() ) {
             return;
         }
         _tracker = createNode(PLUGINID_NATRON_TRACKER);
@@ -144,7 +144,7 @@ protected:
     // true if the test must return: the plug-ins are missing (skipped), or the tracker was not created (failed)
     bool skipped()
     {
-        if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        if ( !NatronTest::requireTrackerPlugins() ) {
             return true;
         }
         EXPECT_TRUE( bool(_track) ) << "the Tracker node or its track was not created";
@@ -265,7 +265,7 @@ private:
 // are deactivated, as openfx-misc's obsolete majors are and as the Preferences can deactivate a plug-in
 TEST(TrackerInternalNodes, CreatedWithDeactivatedPlugins)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     // deactivates the plug-ins, and restores them at the end, as the other tests expect them

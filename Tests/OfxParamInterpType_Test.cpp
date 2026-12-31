@@ -621,7 +621,7 @@ TEST_F(OfxParamInterpTypeTest, PyPlugExportKeepsTheInterpolation)
 // The same for a param of a track of a Tracker inside the group, which the export writes with the tracks.
 TEST_F(OfxParamInterpTypeTest, PyPlugExportKeepsTheInterpolationOfATrack)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     QTemporaryDir tmpDir;
