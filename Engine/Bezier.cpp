@@ -3464,45 +3464,21 @@ Bezier::evaluateFeatherPointsAtTime_DeCasteljau(bool useGuiPoints,
 std::vector<double>
 Bezier::getMotionBlurSampleTimes(double time) const
 {
-    // The times are those of the reference host's renders (measured black-box, #2400): the average of N renders,
-    // N = floor(20 x Samples) whatever the speed of the shape and the shutter, at the middles of N equal parts of the
-    // shutter; with N = 0 (Samples below 0.05, 0 included), the frame alone, as without motion blur (a single render
-    // at the middle of the shutter needs Samples 0.05 or more)
-    if ( !getMotionBlurOnKnob()->getValueAtTime(time) ||
+    // The times of the reference host's renders (rotoMotionBlurSampleTimes(), #2400). The Global mode of the node
+    // ignores the shape's parameters: the shape is rendered at the time asked, which is a time of the node's shutter
+    // (RotoPaint::render()).
+    const RotoContextPtr context = getContext();
+    if ( ( context && (context->getMotionBlurMode() == eRotoMotionBlurModeGlobal) ) ||
+         !getMotionBlurOnKnob()->getValueAtTime(time) ||
          ( isOpenBezier() && (getFeatherFallOffCurve(time) == eRotoFeatherFallOffCurveNatron25) ) ) {
         return std::vector<double>(1, time);
     }
-    const double shutter = getMotionBlurShutterKnob()->getValueAtTime(time);
-    if ( !(shutter > 0.) ) {
-        return std::vector<double>(1, time);
-    }
-    double open = time;
-    switch ( (RotoMotionBlurShutterOffsetEnum)getMotionBlurShutterOffsetKnob()->getValueAtTime(time) ) {
-    case eRotoMotionBlurShutterOffsetStart:
-        break;
-    case eRotoMotionBlurShutterOffsetCentered:
-        open = time - shutter / 2.;
-        break;
-    case eRotoMotionBlurShutterOffsetEnd:
-        open = time - shutter;
-        break;
-    case eRotoMotionBlurShutterOffsetCustom:
-        open = time + getMotionBlurCustomShutterOffsetKnob()->getValueAtTime(time);
-        break;
-    }
-    // (the small margin keeps a Samples whose product by 20 is just below an integer in floating point at that integer;
-    // the bound keeps the count an int)
-    const double samples = std::floor(20. * getMotionBlurSamplesKnob()->getValueAtTime(time) + 1e-9);
-    if ( !(samples >= 1.) ) { // also NaN
-        return std::vector<double>(1, time);
-    }
-    const int n = (int)std::min(samples, 100000.);
-    std::vector<double> times(n);
-    for (int i = 0; i < n; ++i) {
-        times[i] = open + (i + 0.5) * shutter / n;
-    }
 
-    return times;
+    return rotoMotionBlurSampleTimes( time,
+                                      getMotionBlurSamplesKnob()->getValueAtTime(time),
+                                      getMotionBlurShutterKnob()->getValueAtTime(time),
+                                      static_cast<RotoMotionBlurShutterOffsetEnum>( getMotionBlurShutterOffsetKnob()->getValueAtTime(time) ),
+                                      getMotionBlurCustomShutterOffsetKnob()->getValueAtTime(time) );
 }
 
 bool

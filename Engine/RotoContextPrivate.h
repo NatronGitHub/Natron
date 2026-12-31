@@ -28,7 +28,9 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm> // min
 #include <atomic>
+#include <cmath> // floor
 #include <list>
 #include <map>
 #include <string>
@@ -415,12 +417,12 @@ enum RotoPaintItemLifeTimeTypeEnum
 #define kRotoTransformInteractiveLabel "Interactive"
 #define kRotoTransformInteractiveHint "When check, modifying the transform will directly render the shape in the viewer. When unchecked, modifications are applied when releasing the mouse button."
 
-// Per-shape motion blur (#2400): each shape is rendered at several times over the shutter, and the renders are
-// averaged. The node-level mode that the reference host also has (Global: the whole tree rendered at each time, so
-// that overlapping shapes blur together) is planned for Natron 2.7; until then the node has only these per-shape
-// parameters, whose node-level copies edit the selected shapes like the others (RotoContext::selectInternal()).
-// TODO(2.7): the Global mode, a node-level Mode choice (Per-Shape, Global) and the global copies of these parameters,
-// rendered by RotoPaint::render() as the average of the tree rendered at the sample times.
+// Motion blur (#2400), in one of the two modes of the reference host (the node's Mode parameter). Per-Shape: each
+// shape is rendered at several times over its own shutter, and the renders are averaged; the node's copies of these
+// parameters edit the selected shapes like the others (RotoContext::selectInternal()). Global: the node's own Samples,
+// Shutter, Shutter Offset and Custom Offset (kRotoGlobalMotionBlurParam...) apply to every item, and the shapes' are
+// ignored: RotoPaint::render() renders the whole tree at each sample time, its background held at the frame by a
+// RenderTimeHold node, and averages the renders, so that the shapes that overlap blur together.
 #define kRotoMotionBlurOnParam "motionBlurOn"
 #define kRotoMotionBlurOnParamLabel "Motion Blur"
 #define kRotoMotionBlurOnParamHint "Whether the shape is motion blurred: rendered at several times over the shutter, " \
@@ -460,6 +462,37 @@ enum RotoPaintItemLifeTimeTypeEnum
 #define kRotoMotionBlurCustomShutterOffsetParamLabel "Custom Offset"
 #define kRotoMotionBlurCustomShutterOffsetParamHint "With the Custom shutter offset, when the shutter opens, in frames " \
     "from the current frame: -1 opens it one frame before the current frame."
+
+#define kRotoMotionBlurModeParam "motionBlurMode"
+#define kRotoMotionBlurModeParamLabel "Mode"
+#define kRotoMotionBlurModeParamHint "How the shapes are motion blurred."
+#define kRotoMotionBlurModePerShape "shape"
+#define kRotoMotionBlurModePerShapeLabel "Per-Shape"
+#define kRotoMotionBlurModePerShapeHint "Each shape is blurred with its own motion-blur parameters (Motion Blur, " \
+    "Samples, Shutter, Shutter Offset), then merged: shapes that blur over the same pixels may show artifacts."
+#define kRotoMotionBlurModeGlobal "global"
+#define kRotoMotionBlurModeGlobalLabel "Global"
+#define kRotoMotionBlurModeGlobalHint "Every shape is blurred with the Global parameters at the bottom of this tab, " \
+    "and the shapes' own motion-blur parameters are ignored: the shapes are rendered over the background at each " \
+    "time of the shutter, and the renders are averaged, so that shapes that overlap blur together. The background " \
+    "(the Bg input) and the paint strokes are not blurred: they stay at the current frame, a clone stroke's source " \
+    "at the current frame plus its time offset; a stroke that reads the shapes below it (blur, sharpen, smear, " \
+    "dodge, burn, or a clone or reveal from the foreground) sees them blurred. Slower than Per-Shape, since every " \
+    "shape is rendered at every time."
+
+#define kRotoGlobalMotionBlurParam "globalMotionBlur"
+#define kRotoGlobalMotionBlurParamHint "With the Global mode, the amount of motion-blur sampling: the shapes are " \
+    "rendered floor(20 x Samples) times, at evenly spaced times over the shutter (20 times for 1, the " \
+    "default), and the renders are averaged; below 0.05 (0 included), once at the current frame, without motion blur."
+#define kRotoGlobalMotionBlurShutterParam "globalMotionBlurShutter"
+#define kRotoGlobalMotionBlurShutterParamHint "With the Global mode, how long the shutter stays open, in frames. 0 " \
+    "renders no motion blur."
+#define kRotoGlobalMotionBlurShutterOffsetParam "globalMotionBlurShutterOffset"
+#define kRotoGlobalMotionBlurShutterOffsetParamHint "With the Global mode, when the shutter opens, relative to the " \
+    "current frame f."
+#define kRotoGlobalMotionBlurCustomShutterOffsetParam "globalMotionBlurCustomShutterOffset"
+#define kRotoGlobalMotionBlurCustomShutterOffsetParamHint "With the Global mode and the Custom shutter offset, when " \
+    "the shutter opens, in frames from the current frame: -1 opens it one frame before the current frame."
 
 
 NATRON_NAMESPACE_ENTER
@@ -572,6 +605,50 @@ describeMotionBlurCustomShutterOffset(KnobDouble* knob)
     knob->setDisplayMinimum(-1.);
     knob->setDisplayMaximum(1.);
     knob->setDefaultValue(0.);
+}
+
+// The times at which a motion-blurred item is rendered at time (Bezier::getMotionBlurSampleTimes(), for a shape, and
+// RotoContext::getGlobalMotionBlurSampleTimes(), for the Global mode), as the reference host renders them (measured
+// black-box, #2400): the average of N renders, N = floor(20 x samples) whatever the speed and the shutter, at the
+// middles of N equal parts of the shutter; with N = 0 (samples below 0.05, 0 included) or no shutter, the frame alone,
+// as without motion blur (a single render at the middle of the shutter needs samples 0.05 or more)
+inline std::vector<double>
+rotoMotionBlurSampleTimes(double time,
+                          double samples,
+                          double shutter,
+                          RotoMotionBlurShutterOffsetEnum offset,
+                          double customOffset)
+{
+    if ( !(shutter > 0.) ) {
+        return std::vector<double>(1, time);
+    }
+    double open = time;
+    switch (offset) {
+    case eRotoMotionBlurShutterOffsetStart:
+        break;
+    case eRotoMotionBlurShutterOffsetCentered:
+        open = time - shutter / 2.;
+        break;
+    case eRotoMotionBlurShutterOffsetEnd:
+        open = time - shutter;
+        break;
+    case eRotoMotionBlurShutterOffsetCustom:
+        open = time + customOffset;
+        break;
+    }
+    // (the small margin keeps a Samples whose product by 20 is just below an integer in floating point at that integer;
+    // the bound keeps the count an int)
+    const double count = std::floor(20. * samples + 1e-9);
+    if ( !(count >= 1.) ) { // also NaN
+        return std::vector<double>(1, time);
+    }
+    const int n = (int)std::min(count, 100000.);
+    std::vector<double> times(n);
+    for (int i = 0; i < n; ++i) {
+        times[i] = open + (i + 0.5) * shutter / n;
+    }
+
+    return times;
 }
 
 struct RotoFeatherVertex
@@ -980,6 +1057,15 @@ public:
     NodePtr blendMaskNode, switchNode;
     NodePtr mergeNode;
     NodePtr timeOffsetNode, frameHoldNode;
+    // In the Global motion-blur mode, a paint stroke is not blurred, as in the reference host (measured black-box: a
+    // moving stroke stays sharp, a clone with a time offset reads its source at the frame plus the offset, a reveal
+    // reads its Bg2..Bg10 at the frame): the effect node of a stroke, but for those whose source is the items below
+    // it, is read through strokeHoldNode, a RenderTimeHold that gets the render args of the frame while the tree
+    // renders at the sample times (RotoPaint::render()), so the effect and its source are rendered at the frame. The
+    // strokes whose source is the items below them (Blur, Sharpen, Smear, a Clone or Reveal from the foreground) read
+    // those at the sample times, blurred, as in the reference host; so do Dodge and Burn, which have no effect node.
+    // Made the first time the Global mode needs it (RotoDrawableItem::refreshStrokeHold()).
+    NodePtr strokeHoldNode;
     double overlayColor[4]; //< the color the shape overlay should be drawn with, defaults to smooth red
     KnobDoublePtr opacity; //< opacity of the rendered shape between 0 and 1
     KnobDoublePtr feather; //< number of pixels to add to the feather distance (from the feather point), between -100 and 100
@@ -1586,8 +1672,8 @@ struct RotoContextPrivate
     Q_DECLARE_TR_FUNCTIONS(RotoContext)
 
 public:
-    // protects layers, selectedItems, autoKeying, rippleEdit, featherLink, age, globalMergeNodes, lastInsertedItem and
-    // lastLockedItem (the items have their own itemMutex)
+    // protects layers, selectedItems, autoKeying, rippleEdit, featherLink, age, globalMergeNodes, backgroundHoldNode,
+    // lastInsertedItem and lastLockedItem (the items have their own itemMutex)
     mutable QMutex rotoContextMutex;
 
     /*
@@ -1719,6 +1805,18 @@ public:
      */
     NodesList globalMergeNodes;
 
+    // The RenderTimeHold node between the Bg input and the tree in the Global motion-blur mode (RotoContext::
+    // refreshRotoPaintTree()): the tree is rendered at each sample time, its background at the frame. Made the first
+    // time the Global mode needs it, then kept (disconnected in the Per-Shape mode). Under rotoContextMutex.
+    NodePtr backgroundHoldNode;
+
+    // The node's Mode of the motion blur and its Global parameters (persistent, not linked to the items)
+    KnobChoiceWPtr motionBlurModeKnob;
+    KnobDoubleWPtr globalMotionBlurKnob;
+    KnobDoubleWPtr globalShutterKnob;
+    KnobChoiceWPtr globalShutterOffsetKnob;
+    KnobDoubleWPtr globalCustomOffsetKnob;
+
     RotoContextPrivate(const NodePtr& n )
         : rotoContextMutex()
         , isPaintNode(false)
@@ -1733,6 +1831,7 @@ public:
         , doingNeatRender(false)
         , mustDoNeatRender(false)
         , globalMergeNodes()
+        , backgroundHoldNode()
     {
         EffectInstancePtr effect = n->getEffectInstance();
         RotoPaint* isRotoNode = dynamic_cast<RotoPaint*>( effect.get() );
@@ -2385,8 +2484,29 @@ public:
                                           transformInteractive /*interactive*/);
 
 
-        // the per-shape motion blur (#2400; the Global mode is planned for 2.7, see kRotoMotionBlurOnParam)
+        // the motion blur (#2400, see kRotoMotionBlurOnParam): the Mode, the copies of the parameters of the selected
+        // shapes (Per-Shape), then the node's Global parameters
         KnobPagePtr mbPage = AppManager::createKnob<KnobPage>(effect.get(), tr("Motion Blur"), 1, true);
+
+        KnobChoicePtr motionBlurMode = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoMotionBlurModeParamLabel), 1, true);
+        motionBlurMode->setName(kRotoMotionBlurModeParam);
+        motionBlurMode->setHintToolTip( tr(kRotoMotionBlurModeParamHint) );
+        {
+            std::vector<ChoiceOption> choices;
+            assert(choices.size() == eRotoMotionBlurModePerShape);
+            choices.push_back( ChoiceOption( kRotoMotionBlurModePerShape, kRotoMotionBlurModePerShapeLabel,
+                                             tr(kRotoMotionBlurModePerShapeHint).toStdString() ) );
+            assert(choices.size() == eRotoMotionBlurModeGlobal);
+            choices.push_back( ChoiceOption( kRotoMotionBlurModeGlobal, kRotoMotionBlurModeGlobalLabel,
+                                             tr(kRotoMotionBlurModeGlobalHint).toStdString() ) );
+            motionBlurMode->populateChoices(choices);
+        }
+        motionBlurMode->setDefaultValue( static_cast<int>(eRotoMotionBlurModePerShape) );
+        // (an expression on it changes the sample times, but doesn't rebuild the tree, which knobChanged() does: the Bg
+        // is then read without its hold until the next change of the tree)
+        motionBlurMode->setAnimationEnabled(false);
+        mbPage->addKnob(motionBlurMode);
+        motionBlurModeKnob = motionBlurMode;
 
         KnobBoolPtr motionBlurOn = AppManager::createKnob<KnobBool>(effect.get(), tr(kRotoMotionBlurOnParamLabel), 1, true);
         describeMotionBlurOn( motionBlurOn.get() );
@@ -2427,6 +2547,40 @@ public:
         mbPage->addKnob(customOffset);
         knobs.push_back(customOffset);
         motionBlurKnobs.push_back(customOffset);
+
+        // the Global mode's, with the defaults of the shapes'; enabled in the Global mode only
+        // (RotoContext::refreshMotionBlurModeKnobs())
+        KnobDoublePtr globalMotionBlur = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoMotionBlurParamLabel), 1, true);
+        describeMotionBlurSamples( globalMotionBlur.get() );
+        globalMotionBlur->setName(kRotoGlobalMotionBlurParam);
+        globalMotionBlur->setHintToolTip( tr(kRotoGlobalMotionBlurParamHint) );
+        globalMotionBlur->setDefaultAllDimensionsEnabled(false);
+        mbPage->addKnob(globalMotionBlur);
+        globalMotionBlurKnob = globalMotionBlur;
+
+        KnobDoublePtr globalShutter = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoMotionBlurShutterParamLabel), 1, true);
+        describeMotionBlurShutter( globalShutter.get() );
+        globalShutter->setName(kRotoGlobalMotionBlurShutterParam);
+        globalShutter->setHintToolTip( tr(kRotoGlobalMotionBlurShutterParamHint) );
+        globalShutter->setDefaultAllDimensionsEnabled(false);
+        mbPage->addKnob(globalShutter);
+        globalShutterKnob = globalShutter;
+
+        KnobChoicePtr globalShutterOffset = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoMotionBlurShutterOffsetParamLabel), 1, true);
+        describeMotionBlurShutterOffset( globalShutterOffset.get() );
+        globalShutterOffset->setName(kRotoGlobalMotionBlurShutterOffsetParam);
+        globalShutterOffset->setHintToolTip( tr(kRotoGlobalMotionBlurShutterOffsetParamHint) );
+        globalShutterOffset->setDefaultAllDimensionsEnabled(false);
+        mbPage->addKnob(globalShutterOffset);
+        globalShutterOffsetKnob = globalShutterOffset;
+
+        KnobDoublePtr globalCustomOffset = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoMotionBlurCustomShutterOffsetParamLabel), 1, true);
+        describeMotionBlurCustomShutterOffset( globalCustomOffset.get() );
+        globalCustomOffset->setName(kRotoGlobalMotionBlurCustomShutterOffsetParam);
+        globalCustomOffset->setHintToolTip( tr(kRotoGlobalMotionBlurCustomShutterOffsetParamHint) );
+        globalCustomOffset->setDefaultAllDimensionsEnabled(false);
+        mbPage->addKnob(globalCustomOffset);
+        globalCustomOffsetKnob = globalCustomOffset;
     }
 
     /**

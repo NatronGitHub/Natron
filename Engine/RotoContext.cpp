@@ -264,6 +264,87 @@ RotoContext::getRotoPaintTreeNodes(NodesList* nodes) const
     for (NodesList::const_iterator it = _imp->globalMergeNodes.begin(); it != _imp->globalMergeNodes.end(); ++it) {
         nodes->push_back(*it);
     }
+    // it gets the render args of the frame, whose time it holds the Bg at, like the other nodes of the tree
+    if (_imp->backgroundHoldNode) {
+        nodes->push_back(_imp->backgroundHoldNode);
+    }
+}
+
+RotoMotionBlurModeEnum
+RotoContext::getMotionBlurMode() const
+{
+    KnobChoicePtr mode = _imp->motionBlurModeKnob.lock();
+
+    return ( mode && (mode->getValue() == static_cast<int>(eRotoMotionBlurModeGlobal) ) ) ? eRotoMotionBlurModeGlobal : eRotoMotionBlurModePerShape;
+}
+
+std::vector<double>
+RotoContext::getGlobalMotionBlurSampleTimes(double time) const
+{
+    if (getMotionBlurMode() != eRotoMotionBlurModeGlobal) {
+        return std::vector<double>(1, time);
+    }
+    KnobDoublePtr samples = _imp->globalMotionBlurKnob.lock();
+    KnobDoublePtr shutter = _imp->globalShutterKnob.lock();
+    KnobChoicePtr offset = _imp->globalShutterOffsetKnob.lock();
+    KnobDoublePtr customOffset = _imp->globalCustomOffsetKnob.lock();
+    if (!samples || !shutter || !offset || !customOffset) {
+        return std::vector<double>(1, time);
+    }
+
+    return rotoMotionBlurSampleTimes( time, samples->getValueAtTime(time), shutter->getValueAtTime(time),
+                                      static_cast<RotoMotionBlurShutterOffsetEnum>( offset->getValueAtTime(time) ),
+                                      customOffset->getValueAtTime(time) );
+}
+
+NodePtr
+RotoContext::getBackgroundHoldNode() const
+{
+    QMutexLocker k(&_imp->rotoContextMutex);
+
+    return _imp->backgroundHoldNode;
+}
+
+NodePtr
+RotoContext::getTreeBackgroundNode() const
+{
+    NodePtr input = getNode()->getInput(0);
+    NodePtr hold = getBackgroundHoldNode();
+
+    // connected to the Bg by refreshRotoPaintTree() in the Global mode only
+    if ( input && hold && (getMotionBlurMode() == eRotoMotionBlurModeGlobal) && (hold->getInput(0) == input) ) {
+        return hold;
+    }
+
+    return input;
+}
+
+void
+RotoContext::refreshMotionBlurModeKnobs()
+{
+    const bool global = getMotionBlurMode() == eRotoMotionBlurModeGlobal;
+    const KnobIPtr knobs[] = {
+        _imp->globalMotionBlurKnob.lock(), _imp->globalShutterKnob.lock(), _imp->globalShutterOffsetKnob.lock(),
+        _imp->globalCustomOffsetKnob.lock()
+    };
+    for (const KnobIPtr& knob : knobs) {
+        if (knob) {
+            knob->setAllDimensionsEnabled(global);
+        }
+    }
+}
+
+void
+RotoContext::onMotionBlurModeChanged()
+{
+    refreshMotionBlurModeKnobs();
+    // the masks and the boxes of the shapes ignore their own motion blur in the Global mode
+    // (Bezier::getMotionBlurSampleTimes()): their cached masks and regions of definition are not used again
+    for (const RotoDrawableItemPtr& item : getCurvesByRenderOrder(false /*onlyActivated*/)) {
+        item->incrementNodesAge();
+    }
+    // the Bg goes through the RenderTimeHold node in the Global mode only
+    refreshRotoPaintTree();
 }
 
 ///Must be done here because at the time of the constructor, the shared_ptr doesn't exist yet but
@@ -1013,6 +1094,7 @@ RotoContext::onRippleEditChanged(bool enabled)
 void
 RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
                                         double time,
+                                        double frame,
                                         ViewIdx /*view*/,
                                         RectD* rod) const
 {
@@ -1033,7 +1115,7 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
         Bezier* isBezier = dynamic_cast<Bezier*>( it2->get() );
         RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>( it2->get() );
         if (isBezier && !isStroke) {
-            if ( isBezier->isActivated(time)  && (isBezier->getControlPointsCount() > 1) ) {
+            if ( isBezier->isActivatedAtFrame(frame)  && (isBezier->getControlPointsCount() > 1) ) {
                 // an inverted shape covers the format (renderMaskFromStroke())
                 RectD splineRoD = isBezier->getInverted(time) ? getInvertedShapesRegion() : isBezier->getBoundingBox(time);
                 if ( splineRoD.isNull() ) {
@@ -1049,11 +1131,11 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
             }
         } else if (isStroke) {
             RectD strokeRod;
-            if ( isStroke->isActivated(time) ) {
+            if ( isStroke->isActivatedAtFrame(frame) ) {
                 if ( isStroke == activeStroke.get() ) {
                     strokeRod = isStroke->getMergeNode()->getPaintStrokeRoD_duringPainting();
                 } else {
-                    strokeRod = isStroke->getBoundingBox(time);
+                    strokeRod = isStroke->getBoundingBox(frame);
                 }
                 if ( strokeRod.isNull() ) {
                     // e.g. a stroke without points: merging it would add the origin (#2144)
@@ -1110,7 +1192,22 @@ const
         }
     }
 
-    getItemsRegionOfDefinition(allItems, time, view, rod);
+    // in the Global mode of the motion blur, the items at every time the tree is rendered at (RotoPaint::render()),
+    // their lifetime judged at the frame, also outside a render, where no render args give the frame
+    // (RotoDrawableItem::getRenderFrame())
+    rod->clear();
+    for (double t : getGlobalMotionBlurSampleTimes(time)) {
+        RectD atTime;
+        getItemsRegionOfDefinition(allItems, t, time, view, &atTime);
+        if ( atTime.isNull() ) {
+            continue;
+        }
+        if ( rod->isNull() ) {
+            *rod = atTime;
+        } else {
+            rod->merge(atTime);
+        }
+    }
 }
 
 bool
@@ -2497,7 +2594,7 @@ RotoContext::resetTransformsCenter(bool doClone,
     double time = getNode()->getApp()->getTimeLine()->currentFrame();
     RectD bbox;
 
-    getItemsRegionOfDefinition(getSelectedItems(), time, ViewIdx(0), &bbox);
+    getItemsRegionOfDefinition(getSelectedItems(), time, time, ViewIdx(0), &bbox);
     if (doTransform) {
         KnobDoublePtr centerKnob = _imp->centerKnob.lock();
         const KnobChanges_RAII changes( centerKnob->getHolder() );
@@ -2607,6 +2704,8 @@ RotoContext::knobChanged(KnobI* k,
         resetTransform();
     } else if ( k == _imp->resetCloneTransformKnob.lock().get() ) {
         resetCloneTransform();
+    } else if ( k == _imp->motionBlurModeKnob.lock().get() ) {
+        onMotionBlurModeChanged();
     }
     else {
         ret = false;
@@ -4025,12 +4124,15 @@ samplingWindow(const RotoDrawableItem& item,
 
 ImagePtr
 RotoDrawableItem::renderMaskFromStroke(const ImagePlaneDesc& components,
-                                       const double time,
+                                       const double askedTime,
                                        const ViewIdx view,
                                        const ImageBitDepthEnum depth,
                                        const unsigned int mipmapLevel,
                                        const RectD* roi)
 {
+    // In the Global motion-blur mode, a paint stroke is drawn at the frame, not at the sample times: it is not blurred,
+    // as in the reference host (getRenderFrame())
+    const double time = dynamic_cast<RotoStrokeItem*>(this) ? getRenderFrame(askedTime) : askedTime;
     NodePtr node = getContext()->getNode();
     ImagePtr image; // = stroke->getStrokeTimePreview();
     // the pixels of the mask that the render needs (the masks are rendered with a pixel aspect ratio of 1, below), or
@@ -7485,6 +7587,44 @@ RotoContext::getOrCreateGlobalMergeNode(int *availableInputIndex)
 } // RotoContext::getOrCreateGlobalMergeNode
 
 void
+RotoContext::refreshBackgroundHold()
+{
+    // checks, makes and stores the hold in three steps: on the main thread only, as refreshRotoPaintTree()
+    assert( QThread::currentThread() == qApp->thread() );
+    NodePtr input = getNode()->getInput(0);
+    NodePtr hold = getBackgroundHoldNode();
+
+    if ( !input || (getMotionBlurMode() != eRotoMotionBlurModeGlobal) ) {
+        // the tree reads the Bg directly (getTreeBackgroundNode())
+        if ( hold && hold->getInput(0) ) {
+            hold->disconnectInput(0);
+        }
+
+        return;
+    }
+    if (!hold) {
+        NodePtr node = getNode();
+        QString name = QString::fromUtf8( node->getScriptName_mt_safe().c_str() );
+        name.append( QString::fromUtf8("_backgroundHold") );
+        CreateNodeArgs args( PLUGINID_NATRON_RENDERTIMEHOLD, NodeCollectionPtr() );
+        args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
+        args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
+        args.setProperty<bool>(kCreateNodeArgsPropNoNodeGUI, true);
+        args.setProperty<std::string>( kCreateNodeArgsPropNodeInitialName, name.toStdString() );
+        hold = node->getApp()->createNode(args);
+        if (!hold) {
+            return;
+        }
+        QMutexLocker k(&_imp->rotoContextMutex);
+        _imp->backgroundHoldNode = hold;
+    }
+    if (hold->getInput(0) != input) {
+        hold->disconnectInput(0);
+        hold->connectInput(input, 0);
+    }
+}
+
+void
 RotoContext::refreshRotoPaintTree()
 {
     if (_imp->isCurrentlyLoading) {
@@ -7512,9 +7652,10 @@ RotoContext::refreshRotoPaintTree()
     if (canConcatenate) {
         globalMerge = getOrCreateGlobalMergeNode(&globalMergeIndex);
     }
+    refreshBackgroundHold();
     if (globalMerge) {
-        NodePtr rotopaintNodeInput = getNode()->getInput(0);
-        //Connect the rotopaint node input to the B input of the Merge
+        NodePtr rotopaintNodeInput = getTreeBackgroundNode();
+        //Connect the rotopaint node input (through the hold of the Global mode) to the B input of the Merge
         if (rotopaintNodeInput) {
             globalMerge->connectInput(rotopaintNodeInput, 0);
         }
@@ -7532,7 +7673,8 @@ RotoContext::refreshRotoPaintTree()
                 }
             }
 
-            NodePtr effectNode = (*it)->getEffectNode();
+            // the effect node, or in the Global motion-blur mode a paint stroke's hold at the frame
+            NodePtr effectNode = (*it)->getEffectOutputNode();
             assert(effectNode);
             //qDebug() << "Connecting" << (*it)->getScriptName().c_str() << "to input" << globalMergeIndex <<
             //"(" << globalMerge->getInputLabel(globalMergeIndex).c_str() << ")" << "of" << globalMerge->getScriptName().c_str();

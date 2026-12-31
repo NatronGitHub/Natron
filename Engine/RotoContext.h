@@ -94,6 +94,13 @@ public:
 class RotoContextSerialization;
 struct RotoContextPrivate;
 
+/// The Mode of the motion blur of a Roto or RotoPaint node (#2400), in the order of its options
+enum RotoMotionBlurModeEnum
+{
+    eRotoMotionBlurModePerShape = 0, // each shape with its own parameters
+    eRotoMotionBlurModeGlobal // the whole tree at each time of the node's shutter, the background held at the frame
+};
+
 class RotoContext
     : public QObject
     , public std::enable_shared_from_this<RotoContext>
@@ -259,7 +266,9 @@ public:
 private:
 
 
-    void getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items, double time, ViewIdx view, RectD* rod) const;
+    // the box of the activated items at time; their lifetime judged at frame, and the paint strokes drawn at frame
+    // (frame is time, except in the Global motion-blur mode, where time is a sample time of the shutter of frame)
+    void getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items, double time, double frame, ViewIdx view, RectD* rod) const;
 
 public:
 
@@ -479,6 +488,31 @@ public:
 
     void getRotoPaintTreeNodes(NodesList* nodes) const;
 
+    /// The Mode of the motion blur (its parameter motionBlurMode)
+    RotoMotionBlurModeEnum getMotionBlurMode() const;
+
+    /**
+     * @brief The times at which the Global mode renders the tree at time (rotoMotionBlurSampleTimes() with the node's
+     * Global parameters): time alone in the Per-Shape mode, and where the Global mode renders the frame alone (Samples
+     * below 0.05, a shutter of 0).
+     **/
+    std::vector<double> getGlobalMotionBlurSampleTimes(double time) const;
+
+    /**
+     * @brief The node that the tree reads the Bg input through: the RenderTimeHold node that holds it at the frame in
+     * the Global mode (refreshRotoPaintTree()), the Bg input itself otherwise (null without one).
+     **/
+    NodePtr getTreeBackgroundNode() const;
+
+    /// The RenderTimeHold node of the Global mode, null until the Global mode needs it
+    NodePtr getBackgroundHoldNode() const;
+
+    /// The Mode of the motion blur changed: enables its Global parameters, and rebuilds the tree
+    void onMotionBlurModeChanged();
+
+    /// Enables the Global motion-blur parameters in the Global mode only
+    void refreshMotionBlurModeKnobs();
+
     NodePtr getRotoPaintBottomMergeNode() const;
 
     void setWhileCreatingPaintStrokeOnMergeNodes(bool b);
@@ -610,6 +644,10 @@ private:
 
 
     NodePtr getOrCreateGlobalMergeNode(int *availableInputIndex);
+
+    // Connects the RenderTimeHold node of the Global mode to the Bg input (made the first time), or disconnects it in the
+    // Per-Shape mode and without a Bg input (getTreeBackgroundNode())
+    void refreshBackgroundHold();
 
     void selectInternal(const RotoItemPtr& b, bool slaveKnobs = true, bool withLayerItems = true);
     void deselectInternal(RotoItemPtr b);
