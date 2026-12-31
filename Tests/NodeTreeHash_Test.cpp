@@ -106,10 +106,11 @@ checkDisconnectionChangesHash(const NodePtr& generator,
     // MultiPAR is a general-context effect with the default RoD, which for that context is "the union of the RoDs of
     // all the connected non optional input clips and the 'Source' input clip (if it exists and it is connected) at the
     // given time; if none is connected, then it is the project window" (ofxImageEffect.h,
-    // kOfxImageEffectActionGetRegionOfDefinition). The project window is also the region of the generator, so the
-    // region doesn't show which hash was used: the render does. "Any clip that is not optional will always be
-    // connected during a render action" (kOfxImageClipPropConnected): with its new hash, the render fails without
-    // calling the plug-in; with the hash it had while it was connected, the image cached then was used instead (#1847).
+    // kOfxImageEffectActionGetRegionOfDefinition). The project window is also the region of the generator unless it is
+    // wide, so the region doesn't always show which hash was used: the render does. "Any clip that is not optional will
+    // always be connected during a render action" (kOfxImageClipPropConnected): with its new hash, the render fails
+    // without calling the plug-in; with the hash it had while it was connected, the image cached then was used instead
+    // (#1847).
     RectD rod;
     const StatusEnum stat = filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, nullptr);
     EXPECT_EQ(eStatusOK, stat);
@@ -154,7 +155,10 @@ TEST(NodeTreeHash, PastedNodes)
 }
 
 // A PyPlug whose instance has a Generator and a filter connected to it: they are created and connected by
-// createInstance(), as one node tree.
+// createInstance(), as one node tree. The Generator is wide, so that the RoD of the connected filter is not the project
+// window, the RoD of the disconnected one: the RoD that createInstance() asks for once the filter is connected is
+// cached under the hash that the filter had before, and gets it again when it is disconnected; it must not be used
+// then (#1847: the actions cache of the nodes of the tree is cleared when their hashes are computed).
 TEST(NodeTreeHash, PyPlugInstance)
 {
     if ( !canRunTest() ) {
@@ -176,6 +180,7 @@ TEST(NodeTreeHash, PyPlugInstance)
                                "def createInstance(app, group):\n"
                                "    gen = app.createNode('" kNatronTestPluginGenerator "', -1, group)\n"
                                "    gen.setScriptName('gen')\n"
+                               "    gen.getParam('wide').set(True)\n"
                                "    f = app.createNode('" kNatronTestPluginMultiPAR "', -1, group)\n"
                                "    f.setScriptName('filter')\n"
                                "    f.connectInput(0, gen)\n"
@@ -207,7 +212,14 @@ TEST(NodeTreeHash, PyPlugInstance)
         const NodePtr filter = group->getNodeByName("filter");
         ASSERT_TRUE(generator && filter);
 
-        // the RoD that createInstance() asked for, connected, is not the RoD of the disconnected filter (checked there)
+        // the RoD of the connected filter is not the project window, which checkDisconnectionChangesHash() requires
+        // after the disconnection, else the RoD cached by createInstance() could not show there
+        RectD connectedRoD;
+        ASSERT_EQ( eStatusOK, NatronTestPlugin::regionOfDefinition(filter, filter->getHashValue(), 1., 0, &connectedRoD) );
+        Format format;
+        smallProject.project->getProjectDefaultFormat(&format);
+        ASSERT_FALSE( RectD(format.x1, format.y1, format.x2, format.y2) == connectedRoD )
+            << "the RoD of the filter connected to the wide Generator is the project window " << toString(connectedRoD);
         checkDisconnectionChangesHash(generator, filter);
     }
 
