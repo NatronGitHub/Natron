@@ -851,7 +851,7 @@ ViewerGL::drawUserRoI(double screenPixelRatio)
         glBegin(GL_QUADS);
 
         double rectHalfWidth = (USER_ROI_SELECTION_POINT_SIZE * zoomScreenPixelWidth) / 2.;
-        double rectHalfHeight = (USER_ROI_SELECTION_POINT_SIZE * zoomScreenPixelWidth) / 2.;
+        double rectHalfHeight = (USER_ROI_SELECTION_POINT_SIZE * zoomScreenPixelHeight) / 2.;
         //left
         glVertex2f(userRoI.x1 + rectHalfWidth, (userRoI.y1 + userRoI.y2) / 2 - rectHalfHeight);
         glVertex2f(userRoI.x1 + rectHalfWidth, (userRoI.y1 + userRoI.y2) / 2 + rectHalfHeight);
