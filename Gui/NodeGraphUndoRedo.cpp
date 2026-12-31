@@ -2386,13 +2386,13 @@ UpgradeNodesCommand::undoEdit()
 void
 UpgradeNodesCommand::redoEdit()
 {
-    // the first redo: the upgrades are done
+    // the first redo: the upgrades are done, but a node tree creation renders nothing
     if (_firstRedoCalled) {
         _graph->clearSelection();
         _upgrades->redo();
-        refresh();
     }
     _firstRedoCalled = true;
+    refresh();
 }
 
 NATRON_NAMESPACE_EXIT

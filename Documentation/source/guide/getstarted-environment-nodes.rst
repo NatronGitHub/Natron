@@ -115,6 +115,24 @@ connected, select it and press :kbd:`Ctrl+Shift+X` (*Extract*).
 
 .. image:: _images/TheNodes-Image/node_extract.gif
 
+To replace a node with another one that keeps its connections, select it,
+choose :menuselection:`Edit --> Replace With...` in the right-click menu, and
+choose the new node, as with :kbd:`Tab`. The inputs of the same name are
+connected first, then the others in their order; a mask is only connected to a
+mask, and an input that the new node doesn't have is dropped. The new node has
+its own name and default parameters, and the nodes downstream keep theirs: if
+its output is premultiplied differently, check the *(Un)premult* of the color
+nodes downstream. You can give the command a shortcut in the Shortcut Editor.
+
+The links of other nodes to the parameters of the old node go to the
+parameters of the same name and type of the new one; the other links are lost,
+and the expressions that name the old node become invalid. The clones of the
+old node become independent. One undo puts everything back: the old node, its
+links, its clones and the expressions.
+
+A Viewer, a Backdrop, the Input and Output of a Group, and the nodes inside a
+PyPlug can't be replaced, and a toolset can't take the place of a node.
+
 With the community scripts installed (see :doc:`getstarted-installation`),
 you can also connect distant nodes: select the upstream node, then the
 downstream node, and press :kbd:`Y`.

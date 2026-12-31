@@ -449,6 +449,11 @@ NodeGraph::showMenu(const QPoint & pos)
     QObject::connect( upgradeAction, SIGNAL(triggered()), this, SLOT(upgradeSelectedNodes()) );
     editMenu->addAction(upgradeAction);
 
+    QAction* replaceAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphReplaceNode,
+                                                    kShortcutDescActionGraphReplaceNode, editMenu);
+    replaceAction->setEnabled( (_imp->_selection.size() == 1) && isNodeReplaceable( _imp->_selection.front()->getNode() ) );
+    editMenu->addAction(replaceAction);
+
 
     //QFont font(appFont,appFontSize);
     Menu* viewMenu = new Menu(tr("View"), _imp->_menu);
@@ -552,6 +557,8 @@ NodeGraph::showMenu(const QPoint & pos)
         popFindDialog();
     } else if (ret == createNode) {
         popCreateNodeDialog();
+    } else if (ret == replaceAction) {
+        replaceSelectedNode();
     } else if (ret == duplicateAction) {
         duplicateSelectedNodes(scenePos);
     } else if (ret == cloneAction) {

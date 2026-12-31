@@ -65,6 +65,7 @@ NodeGraphPrivate::NodeGraphPrivate(NodeGraph* p,
     , _nodeCreationShortcutEnabled(false)
     , _lastNodeCreatedName()
     , _createNodeDialogScenePos()
+    , _nodeToReplace()
     , _root(NULL)
     , _nodeRoot(NULL)
     , _cacheSizeText(NULL)

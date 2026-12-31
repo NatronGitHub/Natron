@@ -2659,6 +2659,9 @@ NodeGui::onAllKnobsSlaved(bool b)
             _slaveMasterLink->setColor( QColor(200, 100, 100) );
             _slaveMasterLink->setArrowHeadColor( QColor(243, 137, 20) );
             _slaveMasterLink->setWidth(3);
+            if ( !node->isActivated() ) {
+                _slaveMasterLink->hide(); // a deleted clone, whose original is restored: showGui() shows it
+            }
         }
         if ( !node->isNodeDisabled() ) {
             if ( !isSelected() ) {

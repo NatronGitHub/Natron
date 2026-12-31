@@ -17,16 +17,16 @@
  * ***** END LICENSE BLOCK ***** */
 
 // Two majors of one plug-in (Tests/NewerMajorNodes_Test.cpp, #2951; Tests/NodeUpgrade_Test.cpp, #3219):
-// net.natron.test.Majors versions 1 and 2, filters in the general context that fill their output with 0. A node keeps
-// the major it was created with when its project loads, as Transform 1 or CornerPin 1 of openfx-misc do, the GUI lists
-// the nodes of an older major than the latest one, and a node can be upgraded to the latest one. The two majors
-// differ as two majors of a plug-in may: each has a parameter that the other lacks, parameters change their types (an
-// integer becomes a double, a double an integer, a checkbox a menu, a string a double), another its dimensions,
-// another its default, another its default past its sixth digit, a menu its default option, another menu loses its
-// default option, a third has no options in major 2 (as a menu that the plug-in fills from its inputs), and the inputs
-// after Source differ (Extra and Spare in major 1, Other in major 2). Major 2 sets centre when the user connects its
-// Source input, as Transform sets its centre from its input, and premult unless premultChanged is set, as the colour
-// plug-ins of SupportExt set (Un)premult from their input's premultiplication.
+// net.natron.test.Majors versions 1 and 2, filters in the general context that fill their output with 0 (version 1)
+// or 1 (version 2). A node keeps the major it was created with when its project loads, as Transform 1 or CornerPin 1
+// of openfx-misc do, the GUI lists the nodes of an older major than the latest one, and a node can be upgraded to the
+// latest one. The two majors differ as two majors of a plug-in may: each has a parameter that the other lacks,
+// parameters change their types (an integer becomes a double, a double an integer, a checkbox a menu, a string a
+// double), another its dimensions, another its default, another its default past its sixth digit, a menu its default
+// option, another menu loses its default option, a third has no options in major 2 (as a menu that the plug-in fills
+// from its inputs), and the inputs after Source differ (Extra and Spare in major 1, Other in major 2). Major 2 sets
+// centre when the user connects its Source input, as Transform sets its centre from its input, and premult unless
+// premultChanged is set, as the colour plug-ins of SupportExt set (Un)premult from their input's premultiplication.
 // net.natron.test.MajorsNotOffered: the same majors, but its major 2 renders only with the GPU API that Natron doesn't
 // build on this OS (CUDA on macOS, Metal on the others), so that Natron never offers it (Plugin::isOffered()).
 
@@ -217,7 +217,7 @@ majorsMain(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, (Major == 1) ? 0.f : 1.f);
     }
 
     return kOfxStatReplyDefault;

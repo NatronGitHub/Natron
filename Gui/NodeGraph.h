@@ -272,6 +272,10 @@ public Q_SLOTS:
     // upgrade the selected nodes to the latest versions of their plug-ins or PyPlugs, as one undo step (#2994)
     void upgradeSelectedNodes();
 
+    // choose a plug-in in the node creation dialog, and replace the selected node with a node of it, with the same
+    // connections, as one undo step (#784)
+    void replaceSelectedNode();
+
     void expandSelectedGroups();
 
     ///All these actions also work for backdrops
@@ -295,6 +299,8 @@ public Q_SLOTS:
     void popCreateNodeDialog();
 
     void onCreateNodeDialogFinished(bool accepted);
+
+    void onReplaceNodeDialogFinished(bool accepted);
 
     void popFindDialog( const QPoint& pos = QPoint(0, 0) );
 

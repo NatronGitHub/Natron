@@ -68,6 +68,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/Label.h"
 #include "Gui/LineEdit.h"
 #include "Gui/NodeClipBoard.h"
+#include "Gui/NodeCreationDialog.h"
 #include "Gui/NodeGui.h"
 #include "Gui/TabWidget.h"
 #include "Gui/ViewerTab.h"
@@ -664,6 +665,55 @@ NodeGraph::upgradeSelectedNodes()
     }
     clearSelection();
     getGui()->getApp()->upgradeNodes(nodes, this);
+}
+
+void
+NodeGraph::replaceSelectedNode()
+{
+    // as the menu item, disabled then: its shortcut does nothing
+    if ( (_imp->_selection.size() != 1) || !isNodeReplaceable( _imp->_selection.front()->getNode() ) ) {
+        return;
+    }
+    _imp->_nodeToReplace = _imp->_selection.front()->getNode();
+    NodeCreationDialog* dialog = new NodeCreationDialog(_imp->_lastNodeCreatedName, this);
+    QObject::connect( dialog, SIGNAL(dialogFinished(bool)), this, SLOT(onReplaceNodeDialogFinished(bool)) );
+    dialog->show();
+}
+
+void
+NodeGraph::onReplaceNodeDialogFinished(bool accepted)
+{
+    NodeCreationDialog* dialog = qobject_cast<NodeCreationDialog*>( sender() );
+    if (!dialog) {
+        return;
+    }
+    int major = -1;
+    const QString pluginID = accepted ? dialog->getNodeName(&major) : QString();
+    dialog->close();
+    const NodePtr node = _imp->_nodeToReplace.lock();
+    _imp->_nodeToReplace.reset();
+    if ( !node || pluginID.isEmpty() ) {
+        return;
+    }
+    _imp->_lastNodeCreatedName = pluginID;
+
+    std::unique_ptr<NodeUpgradeUndo> undo = std::make_unique<NodeUpgradeUndo>();
+    QString reason;
+    const NodePtr newNode = replaceNode(node, pluginID.toStdString(), major, undo.get(), &reason);
+    if (!newNode) {
+        if ( !reason.isEmpty() ) {
+            Dialogs::warningDialog( tr("Replace With").toStdString(),
+                                    tr("%1 can't be replaced: %2.").arg(QString::fromUtf8( node->getLabel().c_str() ), reason).toStdString() );
+        }
+
+        return;
+    }
+    UpgradeNodesCommand* command = new UpgradeNodesCommand( this, std::move(undo) );
+    command->setText( tr("Replace node") );
+    pushUndoCommand(command);
+    if ( const NodeGuiPtr gui = std::dynamic_pointer_cast<NodeGui>( newNode->getNodeGui() ) ) {
+        selectNode(gui, false);
+    }
 }
 
 void

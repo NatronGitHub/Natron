@@ -57,6 +57,7 @@ What can be undone
 In the Node Graph:
   creating, deleting, moving, renaming, enabling and disabling nodes;
   connecting and disconnecting them, inserting and extracting a node;
+  replacing a node;
   pasting nodes; creating a group from a selection and expanding a group;
   de-cloning nodes; auto-arranging nodes; resizing a backdrop.
 

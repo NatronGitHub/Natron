@@ -1365,7 +1365,13 @@ public:
 
     void endInputEdition(bool triggerRender);
 
-    void onInputChanged(int inputNb, bool isInputA = true);
+    /**
+     * @param isInputA Whether a Viewer shows the input as A, or as B.
+     * @param byUser Whether the user connected the input: otherwise a node tree creation did, while the node was being
+     * rendered (see dequeueActions()), and as in a node tree creation, the plug-in is told of its inputs as after a
+     * project load, and a Viewer still shows the inputs that it showed.
+     **/
+    void onInputChanged(int inputNb, bool isInputA = true, bool byUser = true);
 
     /**
      * @brief Called once on each node of a project that was just loaded, when all its nodes, links and input
@@ -2209,6 +2215,11 @@ public:
     void setInputB(int inputNb);
 
     void getActiveInputs(int & a, int &b) const;
+
+    /**
+     * @brief Shows the inputs a and b (-1: none) again, as getActiveInputs() gave them before the inputs changed.
+     **/
+    void setActiveInputs(int a, int b);
 
     void setActiveInputAndRefresh(int inputNb, bool isASide);
 

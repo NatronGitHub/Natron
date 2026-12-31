@@ -233,7 +233,8 @@ The functional tests of the main panels:
   ``test_graph_select_edit.py`` (selection, moves, rename, disable, delete, rearrange),
   ``test_graph_copy_paste.py`` (copy, cut, paste, duplicate, clone, declone),
   ``test_graph_group_backdrop_view.py`` (group and ungroup, backdrops, framing, the navigator),
-  ``test_graph_insert_extract.py`` (dropping a node onto an arrow, extract, *Ctrl+click*, *Ctrl+F*, *Shift+X*);
+  ``test_graph_insert_extract.py`` (dropping a node onto an arrow, extract, *Ctrl+click*, *Ctrl+F*, *Shift+X*),
+  ``test_graph_replace_node.py`` (*Replace With...*);
 - Properties panel: ``test_param_edit.py`` (each parameter type, folding groups, pages),
   ``test_param_animate_link_expr.py`` (keys, links, expressions, reset from the right-click menu),
   ``test_param_field_commit.py`` (what leaving a numeric field commits, also when it shows an expression),
