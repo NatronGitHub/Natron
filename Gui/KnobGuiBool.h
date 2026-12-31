@@ -100,9 +100,9 @@ private:
 class KnobGuiBool
     : public KnobGui
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -126,7 +126,8 @@ public Q_SLOTS:
     void onLabelClicked(bool);
 
 private:
-
+    // the undo step of a click on the checkbox or its label, which sets the value b
+    void pushUndoClick(bool b);
 
     virtual void createWidget(QHBoxLayout* layout) OVERRIDE FINAL;
     virtual void _hide() OVERRIDE FINAL;

@@ -62,9 +62,9 @@ class HierarchyViewPrivate;
 class HierarchyViewSelectionModel
     : public QItemSelectionModel
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -130,9 +130,9 @@ private:
 class HierarchyView
     : public QTreeWidget
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
     explicit HierarchyView(DopeSheet *dopeSheetModel,
@@ -193,6 +193,9 @@ protected:
     void moveItem(QTreeWidgetItem *child, QTreeWidgetItem *newParent) const;
 
 private Q_SLOTS:
+    // the deferred check of the rows of the nodes that lost keys (see onKeyframeSetOrRemoved())
+    void onCheckNodesVisibleState();
+
     /**
      * @brief Inserts the item associated with 'dsNode' in the hierarchy view.
      *

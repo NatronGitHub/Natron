@@ -184,7 +184,11 @@ KnobGuiButton::emitValueChanged(bool clicked)
         _button->setDown(clicked);
         _button->setChecked(clicked);
 
-        pushUndoCommand( new KnobUndoCommand<bool>(shared_from_this(), k->getValue(), clicked, 0, false) );
+        // each click is its own undo step (see KnobGuiBool::pushUndoClick())
+        KnobUndoCommand<bool>* command = new KnobUndoCommand<bool>(shared_from_this(), k->getValue(), clicked, 0,
+                                                                   false);
+        command->setMergeable(false);
+        pushUndoCommand(command);
     } else {
         k->trigger();
     }

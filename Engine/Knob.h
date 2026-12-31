@@ -34,6 +34,7 @@
 #include <string>
 #include <set>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <tuple> // tie
@@ -3829,12 +3830,13 @@ public:
  * change, reported with them (an operation that sets values and keys, whose key functions take other reasons and views,
  * e.g. the undo of a value edit on an animated knob).
  * A change made while the knob's changes are reported (e.g. the plug-in corrects the value in its handler) is reported
- * at once. Inside another one for the same knob, it does nothing. As KnobChanges_RAII, it must be ended on the thread
- * that made it, and the reports run in the destructor (C.36, C.37). The collectors of a thread nest: they must end in
- * the reverse order of their construction (LIFO), as scoped objects do. The handlers must not throw, as for
- * KnobChanges_RAII. If one does in an explicit end(), the exception leaves the collector ended, with its knob's
- * recursion level restored (E.6); the changes not reported yet are lost, and the writer's own beginChanges() bracket
- * is not ended. A throw while the destructor reports terminates (the destructor is noexcept): the writers call end().
+ * at once. Inside another one for the same knob, it does nothing, except mark its own writes if that one has ended its
+ * writes (endWrites()). As KnobChanges_RAII, it must be ended on the thread that made it, and the reports run in the
+ * destructor (C.36, C.37). The collectors of a thread nest: they must end in the reverse order of their construction
+ * (LIFO), as scoped objects do. The handlers must not throw, as for KnobChanges_RAII. If one does in an explicit end(),
+ * the exception leaves the collector ended, with its knob's recursion level restored (E.6); the changes not reported
+ * yet are lost, and the writer's own beginChanges() bracket is not ended. A throw while the destructor reports
+ * terminates (the destructor is noexcept): the writers call end().
  * The changes are reported as Knob<T>::setValue() reports them: under the KnobHolder::ValueChangesRecorder that was
  * current when they were collected (a recorded change wins over one that setValue() does not record, e.g. the static
  * value of an animated dimension while a project loads), and, if a change was collected inside a setValue(), with the
@@ -3860,6 +3862,14 @@ public:
 
     void end();
 
+    // The knob's values are all set: its writes are no longer marked for readDimensionsAsOne(), so that another thread
+    // reads them at once, while the changes are still collected and reported at end(). A later write of the knob by
+    // this thread is still collected; one made through a KnobDimensionsChange_RAII of its own (Knob<T>::setValues(),
+    // e.g. by the handler of another knob's change reported before this one ends) is marked by that one. For a writer
+    // of many knobs that reports all their changes at its end, e.g. the undo of a plug-in's edit of many parameters,
+    // whose readers would otherwise wait for the whole writer.
+    void endWrites();
+
     // For KnobHelper and Knob<T>: collect the value change of a dimension (KnobHelper::evaluateValueChange()), or
     // the knobChanged handler call of a change queued while the holder can't take it (Knob<T>::setValue()), if a
     // KnobDimensionsChange_RAII of this thread collects the changes of the knob. They return false if the caller
@@ -3883,6 +3893,8 @@ private:
     void reportQueued();
 
     KnobHelper* _knob; // null once ended normally, or if another one collects the changes of the knob
+    // the knob whose writes it marks while another one, which has ended its writes (endWrites()), collects its changes
+    KnobHelper* _marksOnly;
     KnobDimensionsChange_RAII* _previous;
     bool _ended; // end() was called: the destructor does not call it again, also if it threw
     bool _reporting;
@@ -3900,6 +3912,47 @@ private:
     ViewSpec _queuedView;
     ValueChangedReasonEnum _queuedReason;
     KnobHolder::ValueChanges* _queuedRecording;
+};
+
+/**
+ * @brief The value changes of several knobs that a writer sets one after the other, e.g. the undo or the redo of an
+ * edit of many parameters: each knob's are one change (KnobDimensionsChange_RAII, with the time, view and reason given
+ * for it), and all are reported once all the knobs are set (end(), or at the latest the destructor), in the reverse
+ * order of the knobs. Each knob's collector is made at its own turn (Writes), and its writes are marked for the readers
+ * on other threads (KnobHelper::readDimensionsAsOne()) only while its own values are set: a reader of a knob waits
+ * neither for the knobs set before it nor for the reports at the end. Same thread rules as KnobDimensionsChange_RAII.
+ **/
+class KnobDimensionsChanges
+{
+public:
+    // In the writer's loop over the knobs: collects the changes of knob, whose values are set in its scope, and marks
+    // its writes until the end of the scope. Does nothing if changes is null.
+    class Writes
+    {
+    public:
+        Writes(KnobDimensionsChanges* changes, const KnobIPtr& knob, double time, ViewSpec view,
+               ValueChangedReasonEnum reason);
+        ~Writes();
+
+        Writes(const Writes&) = delete;
+        Writes& operator=(const Writes&) = delete;
+
+    private:
+        KnobDimensionsChange_RAII* const _collector;
+    };
+
+    KnobDimensionsChanges() = default;
+    ~KnobDimensionsChanges();
+
+    KnobDimensionsChanges(const KnobDimensionsChanges&) = delete;
+    KnobDimensionsChanges& operator=(const KnobDimensionsChanges&) = delete;
+
+    void end();
+
+private:
+    KnobDimensionsChange_RAII* add(const KnobIPtr& knob, double time, ViewSpec view, ValueChangedReasonEnum reason);
+
+    std::vector<std::unique_ptr<KnobDimensionsChange_RAII>> _changes;
 };
 
 class InitializeKnobsFlag_RAII

@@ -25,8 +25,10 @@
 
 #include "CurveWidget.h"
 
+#include <algorithm>
 #include <cmath> // floor
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <sstream> // stringstream
 
@@ -171,7 +173,7 @@ CurveWidget::~CurveWidget()
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
-    if ( QOpenGLContext* glContext = context() ) {
+    if ( QOpenGLContext * glContext = context() ) {
         // ~QOpenGLWidget destroys the context after this object is gone: don't get its signal
         glContext->disconnect(this);
         makeCurrent();
@@ -313,9 +315,9 @@ CurveWidget::centerOn(const std::vector<CurveGuiPtr> & curves, bool useDisplayRa
             return;
         }
     } // useDisplayRange
-    
+
     // If no range, center them using the bounding box of keyframes
-    
+
     bool doCenter = false; // ret holds the bounding box of something (it starts empty, not at the origin)
     RectD ret;
     // ret becomes the box (l, b, r, t), or grows to include it
@@ -399,16 +401,33 @@ CurveWidget::showCurvesAndHideOthers(const std::vector<CurveGuiPtr> & curves)
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
+    // a set: the Curve Editor shows all the curves of a node with many parameters at once
+    const std::set<CurveGuiPtr> shown( curves.begin(), curves.end() );
     for (std::list<CurveGuiPtr>::iterator it = _imp->_curves.begin(); it != _imp->_curves.end(); ++it) {
-        std::vector<CurveGuiPtr>::const_iterator it2 = std::find(curves.begin(), curves.end(), *it);
-
-        if ( it2 != curves.end() ) {
-            (*it)->setVisible(true);
-        } else {
-            (*it)->setVisible(false);
-        }
+        (*it)->setVisible( shown.count(*it) > 0 );
     }
     update();
+}
+
+void
+CurveWidget::showCurve(const CurveGuiPtr& curve)
+{
+    // always running in the main thread
+    assert( qApp && qApp->thread() == QThread::currentThread() );
+
+    // as showCurvesAndHideOthers() with the visible curves and this one, without walking the curves when it is shown
+    // already (NodeCurveEditorElement::checkVisibleState() calls it for each new key)
+    if ( curve && !curve->isVisible() &&
+         ( std::find(_imp->_curves.begin(), _imp->_curves.end(), curve) != _imp->_curves.end() ) ) {
+        curve->setVisible(true);
+    }
+    update();
+}
+
+bool
+CurveWidget::hasViewport() const
+{
+    return (_imp->zoomCtx.screenWidth() > 0) && (_imp->zoomCtx.screenHeight() > 0);
 }
 
 void
@@ -434,7 +453,7 @@ CurveWidget::updateSelectionAfterCurveChange(CurveGui* curve)
 
     CurvePtr internalCurve = found->first->getInternalCurve();
     bool isPeriodic = false;
-    std::pair<double,double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
+    std::pair<double, double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
     if (internalCurve) {
         isPeriodic = internalCurve->isCurvePeriodic();
         parametricRange = internalCurve->getXRange();
@@ -509,7 +528,7 @@ CurveWidget::centerOn(double xmin,
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
-    if ( (_imp->zoomCtx.screenWidth() > 0) && (_imp->zoomCtx.screenHeight() > 0) ) {
+    if ( hasViewport() ) {
         _imp->zoomCtx.fill(xmin, xmax, ymin, ymax);
     }
     _imp->zoomOrPannedSinceLastFit = false;
@@ -646,7 +665,7 @@ CurveWidget::saveOpenGLContext()
 
     // set defaults to work around OFX plugin bugs
     glEnable(GL_BLEND); // or TuttleHistogramKeyer doesn't work - maybe other OFX plugins rely on this
-    //glEnable(GL_TEXTURE_2D);					//Activate texturing
+    //glEnable(GL_TEXTURE_2D);                  //Activate texturing
     //glActiveTexture (GL_TEXTURE0);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); // or TuttleHistogramKeyer doesn't work - maybe other OFX plugins rely on this
     //glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE); // GL_MODULATE is the default, set it
@@ -868,6 +887,14 @@ CurveWidget::mouseDoubleClickEvent(QMouseEvent* e)
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
+    // a mouse event before the widget has a size, e.g. when the Curve Editor was never shown (its tab is behind
+    // another one): no point of the curves is under it
+    if ( !hasViewport() ) {
+        e->ignore();
+
+        return;
+    }
+
     ///If the click is on a curve but not nearby a keyframe, add a keyframe
 
 
@@ -975,6 +1002,14 @@ CurveWidget::mousePressEvent(QMouseEvent* e)
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
+
+    // a mouse event before the widget has a size, e.g. when the Curve Editor was never shown (its tab is behind
+    // another one): no point of the curves is under it
+    if ( !hasViewport() ) {
+        e->ignore();
+
+        return;
+    }
     // a drag started here is one undo step, not merged into the previous drag of the same keyframes
     _imp->_dragMergeGroup = newUndoMergeGroup();
     CurveEditor* ce = 0;
@@ -1241,7 +1276,7 @@ CurveWidget::mouseReleaseEvent(QMouseEvent*)
                     rotoToEvaluate.push_back( isBezierCurve->getRotoContext() );
                 }
             }
-            for (std::map<KnobHolder*, std::pair<bool, bool> >::iterator it = toEvaluate.begin(); it != toEvaluate.end(); ++it) {
+            for (std::map<KnobHolder *, std::pair<bool, bool> >::iterator it = toEvaluate.begin(); it != toEvaluate.end(); ++it) {
                 it->first->incrHashAndEvaluate(it->second.first, it->second.second);
             }
             for (std::list<RotoContextPtr>::iterator it = rotoToEvaluate.begin(); it != rotoToEvaluate.end(); ++it) {
@@ -1297,6 +1332,14 @@ CurveWidget::mouseMoveEvent(QMouseEvent* e)
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
+
+    // a mouse event before the widget has a size, e.g. when the Curve Editor was never shown (its tab is behind
+    // another one): no point of the curves is under it
+    if ( !hasViewport() ) {
+        e->ignore();
+
+        return;
+    }
 
     //setFocus();
 
@@ -1426,7 +1469,7 @@ CurveWidget::mouseMoveEvent(QMouseEvent* e)
         _imp->_timeline->seekFrame( (SequenceTime)newClick_opengl.x(), false, 0,  eTimelineChangeReasonCurveEditorSeek );
         break;
     case eEventStateZooming: {
-        if ( (_imp->zoomCtx.screenWidth() > 0) && (_imp->zoomCtx.screenHeight() > 0) ) {
+        if ( hasViewport() ) {
             _imp->zoomOrPannedSinceLastFit = true;
 
             int deltaX = 2 * ( e->x() - _imp->_lastMousePos.x() );
@@ -1531,6 +1574,14 @@ CurveWidget::wheelEvent(QWheelEvent* e)
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
+    // a mouse event before the widget has a size, e.g. when the Curve Editor was never shown (its tab is behind
+    // another one): no point of the curves is under it
+    if ( !hasViewport() ) {
+        e->ignore();
+
+        return;
+    }
+
     // don't handle horizontal wheel (e.g. on trackpad or Might Mouse)
     if (e->angleDelta().x() != 0) {
         return;
@@ -1621,7 +1672,7 @@ CurveWidget::getWidgetFontHeight() const
 {
     // in widget pixels, for the font that renderText() draws with
     return TextRenderer::widgetFontMetric( _imp->_textFont.get(), _imp->_screenPixelRatio, fontMetrics(),
-                                           [](const QFontMetrics& m) { return m.height(); } );
+    [](const QFontMetrics & m) { return m.height(); } );
 }
 
 int
@@ -1629,7 +1680,7 @@ CurveWidget::getWidgetFontAscent() const
 {
     // in widget pixels, for the font that renderText() draws with
     return TextRenderer::widgetFontMetric( _imp->_textFont.get(), _imp->_screenPixelRatio, fontMetrics(),
-                                           [](const QFontMetrics& m) { return m.ascent(); } );
+    [](const QFontMetrics & m) { return m.ascent(); } );
 }
 
 int
@@ -1637,7 +1688,7 @@ CurveWidget::getWidgetFontDescent() const
 {
     // in widget pixels, for the font that renderText() draws with
     return TextRenderer::widgetFontMetric( _imp->_textFont.get(), _imp->_screenPixelRatio, fontMetrics(),
-                                           [](const QFontMetrics& m) { return m.descent(); } );
+    [](const QFontMetrics & m) { return m.descent(); } );
 }
 
 /**
@@ -1650,7 +1701,7 @@ CurveWidget::getStringWidthForCurrentFont(const std::string& string) const
     const QString text = QString::fromUtf8( string.c_str() );
 
     return TextRenderer::widgetFontMetric( _imp->_textFont.get(), _imp->_screenPixelRatio, fontMetrics(),
-                                           [&text](const QFontMetrics& m) { return TextRenderer::textWidth(m, text); } );
+    [&text](const QFontMetrics & m) { return TextRenderer::textWidth(m, text); } );
 }
 
 QSize
@@ -1964,7 +2015,7 @@ CurveWidget::selectAllKeyFrames()
 
             CurvePtr internalCurve = (*it)->getInternalCurve();
             bool isPeriodic = false;
-            std::pair<double,double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
+            std::pair<double, double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
             if (internalCurve) {
                 isPeriodic = internalCurve->isCurvePeriodic();
                 parametricRange = internalCurve->getXRange();
@@ -2221,7 +2272,7 @@ CurveWidget::centerOn(double xmin,
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
-    if ( (_imp->zoomCtx.screenWidth() > 0) && (_imp->zoomCtx.screenHeight() > 0) ) {
+    if ( hasViewport() ) {
         _imp->zoomCtx.fill( xmin, xmax, _imp->zoomCtx.bottom(), _imp->zoomCtx.top() );
     }
 
@@ -2420,7 +2471,7 @@ CurveWidget::importCurveFromAscii()
             ///read the line to extract all values
             QStringList valuesStr = line.split( QLatin1Char(' ') );
             std::vector<double> values;
-            Q_FOREACH(const QString& v, valuesStr) {
+            Q_FOREACH (const QString& v, valuesStr) {
                 values.push_back( v.toDouble() );
             }
             ///assert that the values count is greater than the number of curves provided by the user
@@ -2507,7 +2558,7 @@ CurveWidget::addKey(const CurveGuiPtr& curve, double xCurve, double yCurve)
     Curve::YRange yRange = curve->getCurveYRange();
     if ( (yCurve < yRange.min) || (yCurve > yRange.max) ) {
         QString err =  tr("Out of curve y range ") +
-        QString::fromUtf8("[%1 - %2]").arg(yRange.min).arg(yRange.max);
+                       QString::fromUtf8("[%1 - %2]").arg(yRange.min).arg(yRange.max);
         Dialogs::warningDialog( "", err.toStdString() );
 
         return;
@@ -2546,7 +2597,7 @@ CurveWidget::addKey(const CurveGuiPtr& curve, double xCurve, double yCurve)
 
     CurvePtr internalCurve = curve->getInternalCurve();
     bool isPeriodic = false;
-    std::pair<double,double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
+    std::pair<double, double> parametricRange = std::make_pair( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
     if (internalCurve) {
         isPeriodic = internalCurve->isCurvePeriodic();
         parametricRange = internalCurve->getXRange();

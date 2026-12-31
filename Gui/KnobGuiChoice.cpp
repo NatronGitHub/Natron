@@ -270,7 +270,11 @@ KnobGuiChoice::onCurrentIndexChanged(int dimension,
     if ( (i < 0) || ( i >= (int)_menuEntries.size() ) ) {
         return;
     }
-    pushUndoCommand( new KnobUndoCommand<int>(shared_from_this(), knob->getValue(dimension), _menuEntries[i], dimension, false, 0) );
+    // each pick is its own undo step: two picks in a row are two steps, as two values typed in a field
+    KnobUndoCommand<int>* command = new KnobUndoCommand<int>(shared_from_this(), knob->getValue(dimension),
+                                                             _menuEntries[i], dimension, false, 0);
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 int

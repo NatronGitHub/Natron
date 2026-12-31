@@ -62,9 +62,9 @@ class CurveWidget
     friend class CurveGui;
     friend class CurveWidgetPrivate;
 
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -78,7 +78,7 @@ public:
     virtual ~CurveWidget() OVERRIDE;
 
     bool hasTimeline() const;
-    
+
     const QFont & getTextFont() const;
 
     void centerOn(double xmin, double xmax);
@@ -91,6 +91,9 @@ public:
     void centerOn(const std::vector<CurveGuiPtr> & curves, bool useDisplayRange);
 
     void showCurvesAndHideOthers(const std::vector<CurveGuiPtr> & curves);
+
+    // Shows the curve, which this widget draws, and leaves the other curves as they are
+    void showCurve(const CurveGuiPtr& curve);
 
     void getVisibleCurves(std::vector<CurveGuiPtr>* curves) const;
 
@@ -234,6 +237,9 @@ public Q_SLOTS:
     void onEditKeyFrameDialogFinished();
 
 private:
+    // whether the zoom context has the size of the widget (resizeGL() was called): until then, it maps no point
+    bool hasViewport() const;
+
 
     virtual void initializeGL() OVERRIDE FINAL;
     // Called before the OpenGL context is destroyed (e.g. when the widget moves to another window)

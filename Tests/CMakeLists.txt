@@ -884,6 +884,13 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
         # one Natron GUI at a time
         RESOURCE_LOCK NatronGui
         ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}${_natron_gui_test_focus}${_natron_gui_test_fonts}${_natron_gui_test_env}")
+    # A test that measures a time ratio, which the tests running beside it could make fail, has the line
+    # "# NatronGuiTest: serial": it runs alone (RUN_SERIAL), with the label perf, as TestsPerf
+    file(STRINGS "${_natron_gui_test}" _natron_gui_test_serial REGEX "^# NatronGuiTest: serial")
+    if(_natron_gui_test_serial)
+        set_property(TEST ${_natron_gui_test_target} PROPERTY RUN_SERIAL TRUE)
+        set_property(TEST ${_natron_gui_test_target} APPEND PROPERTY LABELS perf)
+    endif()
     # the test plug-ins first, then the user's OFX_PLUGIN_PATH (e.g. openfx-misc for the Transform test)
     if(NOT CMAKE_VERSION VERSION_LESS 3.22)
         set_property(TEST ${_natron_gui_test_target} PROPERTY ENVIRONMENT_MODIFICATION

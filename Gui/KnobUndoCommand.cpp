@@ -233,7 +233,7 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                     double f = (i == _imp->targetDimension && _imp->fromDimension != -1) ? isFromDouble->getValue(_imp->fromDimension) : isFromDouble->getValue(i);
                     isDouble->setValue(f, ViewIdx(0), i, eValueChangedReasonNatronInternalEdited, 0);
                 } else if ( isString && isFromString &&
-                            ( ( dynamic_cast<KnobBytes*>(isString) != NULL ) == ( dynamic_cast<KnobBytes*>(isFromString) != NULL ) ) ) {
+                            ( ( dynamic_cast<KnobBytes * >(isString) != NULL ) == ( dynamic_cast<KnobBytes * >(isFromString) != NULL ) ) ) {
                     // (raw bytes and text are not pasted into each other, see Knob<T>::isTypeCompatible())
                     std::string f = (i == _imp->targetDimension && _imp->fromDimension != -1) ? isFromString->getValue(_imp->fromDimension) : isFromString->getValue(i);
                     isString->setValue(f, ViewIdx(0), i, eValueChangedReasonNatronInternalEdited, 0);
@@ -403,6 +403,15 @@ setStaticValue(const KnobGuiPtr& knobUI,
         ignore_result( knobUI->setValue<T>(dimension, v, &k, true, reason) );
     }
 }
+
+// The time at which the change of a parameter of a MultipleKnobEditsUndoCommand is reported: that of its first change,
+// as the command of a single edit reports its change at the time of the edit
+template <typename Values>
+double
+changeTime(const Values& values)
+{
+    return values.empty() ? 0. : values.front().time;
+}
 }  // namespace
 
 void
@@ -411,6 +420,10 @@ MultipleKnobEditsUndoCommand::undo()
     const UndoCommandRunning_RAII running;
     assert( !knobs.empty() );
     KnobChanges_RAII changes( knobs.begin()->first.lock()->getKnob()->getHolder() );
+    // each parameter's change is one change, reported once all the parameters are undone (KnobDimensionsChanges), so
+    // that the plug-in's kOfxActionInstanceChanged sees the whole command undone, not a parameter with one dimension
+    // undone and the other not, nor the parameters undone before the others
+    KnobDimensionsChanges valueChanges;
 
     for (ParamsMap::iterator it = knobs.begin(); it != knobs.end(); ++it) {
         KnobGuiPtr knobUI = it->first.lock();
@@ -421,6 +434,7 @@ MultipleKnobEditsUndoCommand::undo()
         if (!knob) {
             continue;
         }
+        const KnobDimensionsChanges::Writes writes(&valueChanges, knob, changeTime(it->second), ViewIdx(0), _reason);
         //qDebug() << "Undo" << knob->getName().c_str();
         const KnobChanges_RAII knobChanges( knob->getHolder() );
         KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
@@ -554,7 +568,7 @@ MultipleKnobEditsUndoCommand::undo()
         }
     }
 
-
+    valueChanges.end();
     changes.end();
     // the selected Roto items that kept their own value get it back (#2533)
     _itemStates.restore();
@@ -573,6 +587,9 @@ MultipleKnobEditsUndoCommand::redo()
         }
     }
     KnobChanges_RAII changes( knobs.begin()->first.lock()->getKnob()->getHolder() );
+    // a redo after an undo: reported once all the parameters are set again (as in undo()); the first redo sets the
+    // value that the plug-in gives, inside its edit block
+    KnobDimensionsChanges valueChanges;
 
     ///this is the first redo command, set values
     for (ParamsMap::iterator it = knobs.begin(); it != knobs.end(); ++it) {
@@ -584,6 +601,8 @@ MultipleKnobEditsUndoCommand::redo()
         if (!knob) {
             continue;
         }
+        const KnobDimensionsChanges::Writes writes(firstRedoCalled ? &valueChanges : 0, knob, changeTime(it->second),
+                                                   ViewIdx(0), _reason);
         //qDebug() << "redo: knob" << knob->getName().c_str();
         const KnobChanges_RAII knobChanges( knob->getHolder() );
         KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
@@ -614,7 +633,7 @@ MultipleKnobEditsUndoCommand::redo()
                             it2->oldValue.setValue( isDouble->getRawValue(it2->dimension) );
                         } else if (isString) {
                             const std::string value = isString->getRawValue(it2->dimension);
-                            if ( dynamic_cast<KnobBytes*>( knob.get() ) ) {
+                            if ( dynamic_cast<KnobBytes * >( knob.get() ) ) {
                                 KnobBytes::stringToVariant(knob.get(), value, &it2->oldValue);
                             } else {
                                 it2->oldValue.setValue(value);
@@ -655,7 +674,7 @@ MultipleKnobEditsUndoCommand::redo()
                 } else if (isDouble) {
                     it2->oldValue.setValue( isDouble->getValueAtTime(it2->time, it2->dimension) );
                 } else if (isString) {
-                    if ( dynamic_cast<KnobBytes*>( knob.get() ) ) {
+                    if ( dynamic_cast<KnobBytes * >( knob.get() ) ) {
                         // raw bytes: a QByteArray (see KnobBytes::stringToVariant())
                         KnobBytes::stringToVariant(knob.get(), isString->getValueAtTime(it2->time, it2->dimension), &it2->oldValue);
                     } else {
@@ -715,6 +734,7 @@ MultipleKnobEditsUndoCommand::redo()
         }
     }
 
+    valueChanges.end();
     changes.end();
 
     firstRedoCalled = true;
@@ -768,10 +788,13 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
         return false;
     }
 
-    // A new edit block is merged into the previous command only if the parameter it changes first (the only one in
-    // its createNew command; the rest of the block merges unconditionally) was changed by the previous command,
-    // e.g. a plug-in that sets the same parameters in one block at each event of a gesture. The lookup uses the
-    // map's own ordering (std::owner_less), so that the result doesn't depend on heap addresses (#1445).
+    // A new edit block is merged into the previous command only if its first change (the only one of its createNew
+    // command; the rest of the block merges unconditionally) repeats one of the previous command: the same
+    // parameter, dimension and time, and both a key or both a value, e.g. a plug-in that sets the same parameters in
+    // one block at each event of a gesture. A block that changes the same parameters at another time, e.g. a Set Key
+    // button pressed at frame 1 then at frame 10, is another undo step, which gives back the keys of its own frame.
+    // The lookup uses the map's own ordering (std::owner_less), so that the result doesn't depend on heap addresses
+    // (#1445).
     if ( knobCommand->createNew && (_overlayGesture == 0) ) {
         // A new edit block whose first change deletes a key is its own undo step (a deletion later in a block merges
         // with the block's first change)
@@ -783,8 +806,22 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
             }
         }
         for (ParamsMap::const_iterator otherIt = knobCommand->knobs.begin(); otherIt != knobCommand->knobs.end(); ++otherIt) {
-            if ( knobs.find(otherIt->first) == knobs.end() ) {
+            const ParamsMap::const_iterator found = knobs.find(otherIt->first);
+            if ( found == knobs.end() ) {
                 return false;
+            }
+            const std::list<ValueToSet>& previous = found->second;
+            for (std::list<ValueToSet>::const_iterator vit = otherIt->second.begin(); vit != otherIt->second.end();
+                 ++vit) {
+                bool repeated = false;
+                for (std::list<ValueToSet>::const_iterator wit = previous.begin(); wit != previous.end() && !repeated;
+                     ++wit) {
+                    repeated = !wit->deleteKey && (wit->dimension == vit->dimension) && (wit->time == vit->time) &&
+                               (wit->setKeyFrame == vit->setKeyFrame);
+                }
+                if (!repeated) {
+                    return false;
+                }
             }
         }
     }
@@ -797,7 +834,7 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
     //    }
     //
     //}
-    
+
     for (ParamsMap::const_iterator otherIt = knobCommand->knobs.begin(); otherIt != knobCommand->knobs.end(); ++otherIt) {
         ParamsMap::iterator foundExistinKnob =  knobs.find(otherIt->first);
         if ( foundExistinKnob == knobs.end() ) {

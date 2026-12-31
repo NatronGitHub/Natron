@@ -2559,6 +2559,7 @@ sameViewSpec(ViewSpec a,
 
 KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     : _knob( dynamic_cast<KnobHelper*>(knob) )
+    , _marksOnly(0)
     , _previous(gDimensionsChange)
     , _ended(false)
     , _reporting(false)
@@ -2577,8 +2578,15 @@ KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     , _queuedReason(eValueChangedReasonNatronInternalEdited)
     , _queuedRecording(0)
 {
-    if ( _knob && find(_knob) ) {
-        // the outer one collects the changes of the knob
+    const KnobDimensionsChange_RAII* outer = _knob ? find(_knob) : 0;
+    if (outer) {
+        // the outer one collects the changes of the knob; if it has ended its writes (endWrites()), this one marks
+        // its own (it is in the chain so that this thread reads them, marksWrites())
+        if (!outer->_marking) {
+            _marksOnly = _knob;
+            gDimensionsChange = this;
+            _marksOnly->beginMultiDimensionWrite();
+        }
         _knob = 0;
     }
     if (_knob) {
@@ -2609,6 +2617,15 @@ KnobDimensionsChange_RAII::~KnobDimensionsChange_RAII()
 void
 KnobDimensionsChange_RAII::end()
 {
+    if (_marksOnly) {
+        KnobHelper* const knob = _marksOnly;
+        _marksOnly = 0;
+        assert(gDimensionsChange == this);
+        gDimensionsChange = _previous;
+        knob->endMultiDimensionWrite();
+
+        return;
+    }
     if (!_knob || _ended) {
         return;
     }
@@ -2623,6 +2640,14 @@ KnobDimensionsChange_RAII::end()
     reportCollected();
     reportQueued();
     _knob = 0;
+}
+
+void
+KnobDimensionsChange_RAII::endWrites()
+{
+    if (_knob && !_ended) {
+        endMark();
+    }
 }
 
 // While the collector reports: the changes of its knob are reported at once, and the knob's setValue() recursion level
@@ -2677,7 +2702,7 @@ bool
 KnobDimensionsChange_RAII::marksWrites(const KnobHelper* knob)
 {
     for (const KnobDimensionsChange_RAII * c = gDimensionsChange; c; c = c->_previous) {
-        if ( (c->_knob == knob) && c->_marking ) {
+        if ( ( (c->_knob == knob) && c->_marking ) || (c->_marksOnly == knob) ) {
             return true;
         }
     }
@@ -2797,6 +2822,47 @@ KnobDimensionsChange_RAII::reportQueued()
     if ( holder && !_knob->isValueChangesBlocked() ) {
         ReportingScope reporting(this, false);
         holder->onKnobValueChanged_public(_knob, _queuedReason, _queuedTime, _queuedView, true);
+    }
+}
+
+KnobDimensionsChanges::Writes::Writes(KnobDimensionsChanges* changes,
+                                      const KnobIPtr& knob,
+                                      double time,
+                                      ViewSpec view,
+                                      ValueChangedReasonEnum reason)
+    : _collector( changes ? changes->add(knob, time, view, reason) : 0 )
+{
+}
+
+KnobDimensionsChanges::Writes::~Writes()
+{
+    if (_collector) {
+        _collector->endWrites();
+    }
+}
+
+KnobDimensionsChanges::~KnobDimensionsChanges()
+{
+    end();
+}
+
+KnobDimensionsChange_RAII*
+KnobDimensionsChanges::add(const KnobIPtr& knob,
+                           double time,
+                           ViewSpec view,
+                           ValueChangedReasonEnum reason)
+{
+    _changes.push_back( std::make_unique<KnobDimensionsChange_RAII>(knob, time, view, reason) );
+
+    return _changes.back().get();
+}
+
+void
+KnobDimensionsChanges::end()
+{
+    while ( !_changes.empty() ) {
+        _changes.back()->end();
+        _changes.pop_back();
     }
 }
 
