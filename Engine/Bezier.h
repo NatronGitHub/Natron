@@ -705,8 +705,8 @@ public:
      * the given feather distance.
      * In the case the control point and the feather point of the bezier are distinct, this function just makes use
      * of Thales theorem.
-       >     * If the feather point and the control point are equal then this function computes the left and right derivative
-     * of the bezier at that point to determine the direction in which the extent is.
+     * If the feather point and the control point are equal, within rounding, then this function computes the left and
+     * right derivative of the bezier at that point to determine the direction in which the extent is.
      * @returns The delta from the given feather point to apply to find out the extent position.
      *
      * Note that the delta will be applied to fp.

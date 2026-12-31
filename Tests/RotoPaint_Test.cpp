@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <set>
@@ -1193,6 +1194,67 @@ TEST_F(RotoPaintOverlayTest, RemovingAShapeFromPythonDeselectsItsPoints)
     EXPECT_FALSE( ( (*_effect).*OverlayActions::penDown() )(kTime, RenderScale(), ViewIdx(0), center, center, 1., 0., ePenTypeLMB, KeyboardModifiers()) )
         << "the box of the removed shape's points is still there";
     penUp( center.x(), center.y() );
+}
+
+// A feather point dragged back to its control point keeps the rounding of the drags, about 1e-13. Its feather bar
+// (Bezier::expandToFeatherDistance()) used to follow this rounding, and could turn into the shape, away from the
+// pointer: it goes out of the shape, as when the feather was never moved.
+TEST_F(RotoPaintOverlayTest, FeatherBarIgnoresTheRoundingOfTheFeatherPoint)
+{
+    BezierPtr square = makeSquare(100., 100., 300., 300.);
+    ASSERT_TRUE(square);
+    const std::list<BezierCPPtr>& cps = square->getControlPoints();
+    const std::list<BezierCPPtr>& fps = square->getFeatherPoints();
+    ASSERT_EQ( 4u, fps.size() );
+    const std::list<BezierCPPtr>::const_iterator cur = fps.begin();
+    const std::list<BezierCPPtr>::const_iterator next = std::next(cur);
+    const std::list<BezierCPPtr>::const_iterator prev = std::prev( fps.end() );
+    const auto barEnd = [&]() {
+        Point cp, fp;
+        cps.front()->getPositionAtTime(true, kTime, ViewIdx(0), &cp.x, &cp.y);
+        (*cur)->getPositionAtTime(true, kTime, ViewIdx(0), &fp.x, &fp.y);
+        Bezier::expandToFeatherDistance(true, cp, &fp, 20., kTime, square->isFeatherPolygonClockwiseOriented(true, kTime),
+                                        Transform::Matrix3x3(1., 0., 0., 0., 1., 0., 0., 0., 1.), prev, cur, next);
+
+        return fp;
+    };
+    const double diagonal = 20. / std::sqrt(2.);
+    Point end = barEnd();
+    EXPECT_NEAR(100. - diagonal, end.x, 1e-6);
+    EXPECT_NEAR(100. - diagonal, end.y, 1e-6);
+
+    // into the shape by a rounding error
+    square->moveFeatherByIndex(0, kTime, 2e-13, 2e-13);
+    double x, y;
+    (*cur)->getPositionAtTime(true, kTime, ViewIdx(0), &x, &y);
+    ASSERT_TRUE(x > 100. && y > 100.) << "the feather point didn't move";
+    end = barEnd();
+    EXPECT_NEAR(100. - diagonal, end.x, 1e-6);
+    EXPECT_NEAR(100. - diagonal, end.y, 1e-6);
+
+    // into the shape by a small distance: the bar follows the feather point
+    square->moveFeatherByIndex(0, kTime, 0.01, 0.01);
+    end = barEnd();
+    EXPECT_GT(end.x, 100.);
+    EXPECT_GT(end.y, 100.);
+}
+
+// The same with the pen: a drag of the feather bar from outside the shape, where the bar is, moves the feather point.
+TEST_F(RotoPaintOverlayTest, FeatherBarIsDraggedFromOutsideAfterARoundTrip)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare(100., 100., 300., 300.);
+    ASSERT_TRUE(square);
+    square->moveFeatherByIndex(0, kTime, 2e-13, 2e-13);
+    selectPoints({ QPointF(100., 100.) }); // the bars are those of the selected shapes
+    // near the end of the bar (20 pixels): a bar into the shape is out of reach there (10 pixels)
+    const double along = 18. / std::sqrt(2.);
+    drag(100. - along, 100. - along, 90. - along, 90. - along);
+    double x, y;
+    square->getFeatherPoints().front()->getPositionAtTime(true, kTime, ViewIdx(0), &x, &y);
+    EXPECT_NEAR(90., x, 1e-6);
+    EXPECT_NEAR(90., y, 1e-6);
+    expectShownAt(square, 0, 100., 100.); // its control point stays
 }
 
 // RotoContext::isNearbyBezier() gives the control point index, the parameter and whether the point is on the
