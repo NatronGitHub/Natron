@@ -22,37 +22,6 @@ REPORT_TITLE = "Upgrade to Latest Version"  # GuiAppInstance.cpp, nodeUpgradeRep
 require_plugin(MAJORS)
 
 
-def right_click(target, x, y):
-    NatronGuiTest.penEvent(target, "move", x, y, button="none")
-    NatronGuiTest.penEvent(target, "press", x, y, button="right")  # the menu runs in the press
-    NatronGuiTest.penEvent(target, "release", x, y, button="right")
-    wait_idle()
-
-
-def graph_menu_items(x, y):
-    """Opens the right-click menu of the Node Graph at x, y, and closes it: {item text: enabled}, submenus included."""
-    QtWidgets = qt_modules()[2]
-    items = {}
-
-    def handler(title, text, className):
-        del title, text, className  # unused
-        menu = QtWidgets.QApplication.activePopupWidget()
-        actions = list(menu.actions())
-        while actions:
-            a = actions.pop(0)
-            if a.menu() is not None:
-                actions += list(a.menu().actions())
-            elif not a.isSeparator():
-                items[a.text().replace("&", "")] = a.isEnabled()
-        menu.close()
-        return None
-
-    NatronGuiTest.setDialogAnswers([handler])
-    right_click("NodeGraph", x, y)
-    NatronGuiTest.setDialogAnswers([])
-    return items
-
-
 def upgrade_reports():
     """The texts of the upgrade reports in the Qt messages since the last clearMessageLog() (without their title)."""
     return [m[len(REPORT_TITLE) + 1:] for m in NatronGuiTest.getMessageLog() if m.startswith(REPORT_TITLE + "\n")]
@@ -116,7 +85,7 @@ try:
     before = graph_state(app, ["Old"])
     x, y = node_center(old)
     NatronGuiTest.setDialogAnswers([MENU_ITEM])
-    right_click("NodeGraph", x, y)
+    click("NodeGraph", x, y, button="right")  # the menu runs in the press
     NatronGuiTest.setDialogAnswers([])
     log = list(NatronGuiTest.getDialogLog())
     check(len(log) == 1 and log[0]["type"] == "menu" and log[0]["answer"] == MENU_ITEM, "dialog log: %r" % log)

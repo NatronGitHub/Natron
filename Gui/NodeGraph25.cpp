@@ -280,6 +280,12 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
         selectAllNodes(true);
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectSimilar, modifiers, key) ) {
         selectSimilarNodes();
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectUpstream, modifiers, key) ) {
+        selectUpstreamNodes();
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDownstream, modifiers, key) ) {
+        selectDownstreamNodes();
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectConnected, modifiers, key) ) {
+        selectConnectedNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphUpgradeNodes, modifiers, key) ) {
         upgradeSelectedNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphMakeGroup, modifiers, key) ) {
@@ -462,6 +468,17 @@ NodeGraph::toggleAutoTurbo()
     appPTR->getCurrentSettings()->setAutoTurboModeEnabled( !appPTR->getCurrentSettings()->isAutoTurboEnabled() );
 }
 
+// Whether nodeUi is a node of the graph that the selection commands pick: not deleted (a deleted node stays hidden in
+// the graph for the undo), nor destroyed from Python. Not NodeGui::isActive(): that is QGraphicsItem's, true only while
+// the window is active, and a script's Select All must also work while another window is active.
+static bool
+isSelectableNode(const NodeGuiPtr& nodeUi)
+{
+    const NodePtr node = nodeUi->getNode();
+
+    return node && node->isActivated() && nodeUi->isVisible();
+}
+
 void
 NodeGraph::selectAllNodes(bool onlyInVisiblePortion)
 {
@@ -470,14 +487,14 @@ NodeGraph::selectAllNodes(bool onlyInVisiblePortion)
         QRectF r = visibleSceneRect();
         for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
             QRectF bbox = (*it)->mapToScene( (*it)->boundingRect() ).boundingRect();
-            if ( r.intersects(bbox) && (*it)->isActive() && (*it)->isVisible() ) {
+            if ( r.intersects(bbox) && isSelectableNode(*it) ) {
                 (*it)->setUserSelected(true);
                 _imp->_selection.push_back(*it);
             }
         }
     } else {
         for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
-            if ( (*it)->isActive() && (*it)->isVisible() ) {
+            if ( isSelectableNode(*it) ) {
                 (*it)->setUserSelected(true);
                 _imp->_selection.push_back(*it);
             }
@@ -499,39 +516,95 @@ NodeGraph::selectSimilarNodes()
         }
     }
     for (NodesGuiList::iterator it = _imp->_nodes.begin(); it != _imp->_nodes.end(); ++it) {
-        const NodePtr node = (*it)->getNode();
-        if ( node && (*it)->isActive() && (*it)->isVisible() && !(*it)->getIsSelected() &&
-             pluginIDs.count( node->getPluginID() ) ) {
+        if ( isSelectableNode(*it) && !(*it)->getIsSelected() && pluginIDs.count( (*it)->getNode()->getPluginID() ) ) {
             (*it)->setUserSelected(true);
             _imp->_selection.push_back(*it);
         }
     }
 }
 
-void
-NodeGraph::toggleNodeAndUpstream(const NodeGuiPtr& node,
-                                 const NodesGuiList& selectionBefore)
+NodesGuiList
+NodeGraph::getConnectedNodes(const NodesGuiList& nodes,
+                             TreeDirectionEnum direction) const
 {
-    // the node and the nodes upstream of it, without a recursion, which a long graph would make too deep
-    std::set<NodeGuiPtr> tree;
-    NodesGuiList treeInOrder;
-    std::vector<NodeGuiPtr> toVisit(1, node);
-
-    while ( !toVisit.empty() ) {
-        const NodeGuiPtr current = std::move( toVisit.back() );
-        toVisit.pop_back();
-        if ( !tree.insert(current).second ) {
-            continue;
+    NodesGuiList found(nodes);
+    std::set<NodeGuiPtr> visited( nodes.begin(), nodes.end() );
+    const auto visit = [&](const NodeGuiPtr & nodeUi) {
+        // the graph of a Group has its own NodeGraph
+        // a deleted node, or one destroyed from Python (even while its destruction is deferred), is deactivated and
+        // disconnected first, so no link should reach it: isSelectableNode() is only a safety net here
+        if ( !nodeUi || (nodeUi->getDagGui() != this) || !isSelectableNode(nodeUi) ) {
+            return;
         }
-        treeInOrder.push_back(current);
-        for (Edge * edge : current->getInputsArrows()) {
-            NodeGuiPtr input = edge->getSource();
-            if (input) {
-                toVisit.push_back( std::move(input) );
+        if ( visited.insert(nodeUi).second ) {
+            found.push_back(nodeUi);
+        }
+    };
+
+    // found grows during the walk: it is a std::list (NodesGuiList), whose push_back invalidates no iterator, so the
+    // loop reaches the nodes added on the way (a std::vector would not allow it); no recursion, which a long graph
+    // would make too deep
+    for (const NodeGuiPtr& current : found) {
+        if (direction != eTreeDirectionDownstream) {
+            for (Edge * edge : current->getInputsArrows()) {
+                visit( edge->getSource() );
+            }
+        }
+        if (direction != eTreeDirectionUpstream) {
+            // a node destroyed from Python stays in the graph until its deferred deletion
+            const NodePtr node = current->getNode();
+            if (node) {
+                for (const NodeWPtr& outputWeak : node->getGuiOutputs()) {
+                    const NodePtr output = outputWeak.lock();
+                    if (output) {
+                        visit( std::dynamic_pointer_cast<NodeGui>( output->getNodeGui() ) );
+                    }
+                }
             }
         }
     }
 
+    return found;
+}
+
+void
+NodeGraph::extendSelection(TreeDirectionEnum direction)
+{
+    if ( _imp->_selection.empty() ) {
+        return;
+    }
+    NodesGuiList selection = getConnectedNodes(_imp->_selection, direction);
+    // the last selected node stays the last, so that Shift+Up and Shift+Down go on from it
+    const NodeGuiPtr last = _imp->_selection.back();
+    selection.remove(last);
+    selection.push_back(last);
+    setSelection(selection);
+}
+
+void
+NodeGraph::selectUpstreamNodes()
+{
+    extendSelection(eTreeDirectionUpstream);
+}
+
+void
+NodeGraph::selectDownstreamNodes()
+{
+    extendSelection(eTreeDirectionDownstream);
+}
+
+void
+NodeGraph::selectConnectedNodes()
+{
+    extendSelection(eTreeDirectionBoth);
+}
+
+void
+NodeGraph::toggleNodeAndUpstream(const NodeGuiPtr& node,
+                                 const NodesGuiList& selectionBefore)
+{
+    const NodesGuiList treeInOrder = getConnectedNodes(NodesGuiList(1, node), eTreeDirectionUpstream);
+    const std::set<NodeGuiPtr> tree( treeInOrder.begin(), treeInOrder.end() );
     const std::set<NodeGuiPtr> before( selectionBefore.begin(), selectionBefore.end() );
     const bool remove = (before.count(node) != 0);
     NodesGuiList selection;
