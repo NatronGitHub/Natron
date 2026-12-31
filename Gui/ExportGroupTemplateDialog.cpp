@@ -354,7 +354,8 @@ ExportGroupTemplateDialog::onOkClicked()
     const QString dirPath = QString::fromUtf8( typedDir.c_str() );
     QDir d(dirPath);
 
-    if ( !d.exists() ) {
+    // (QDir("") is the working folder, which exists)
+    if ( dirPath.isEmpty() || !d.exists() ) {
         Dialogs::errorDialog( tr("Error").toStdString(), tr("Specify a directory where to save the script").toStdString() );
 
         return;
