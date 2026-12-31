@@ -2062,17 +2062,15 @@ InlineGroupCommand::inlineGroups()
         double inputY = std::numeric_limits<int>::min();
         int maxInputs = group->getNode()->getNInputs();
         assert( maxInputs == (int)groupInputs.size() );
-        // The links as they are drawn: getInput() would go through a Group feeding the group to the node inside it,
-        // and through a GroupInput of an enclosing group to that group's input, in other graphs (#2816).
+        // The links as they are drawn, those made during a render included. getInput() would go through a Group feeding
+        // the group to the node inside it, and through a GroupInput of an enclosing group to that group's input, in
+        // other graphs (#2816).
         for (int i = 0; i < maxInputs; ++i) {
-            NodePtr input = group->getNode()->getRealInput(i);
+            NodePtr input = group->getNode()->getRealGuiInput(i);
             if (input) {
                 NodeToConnect ntc;
 
                 assert(groupInputs[i]);
-                std::list<std::pair<NodePtr, int> > outputConnected;
-                groupInputs[i]->getOutputsConnectedToThisNode(&outputConnected);
-
                 NodeGuiIPtr inputGui_i = input->getNodeGui();
                 assert(inputGui_i);
                 NodeGuiPtr inputGui = std::dynamic_pointer_cast<NodeGui>(inputGui_i);
@@ -2084,8 +2082,8 @@ InlineGroupCommand::inlineGroups()
                     inputY = p.y();
                 }
 
-                for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
-                    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( it2->first->getEffectInstance().get() );
+                for ( const std::pair<NodePtr, int>& link : groupInputs[i]->getGuiOutputLinks() ) {
+                    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( link.first->getEffectInstance().get() );
                     if (isOutput) {
                         // the Output is connected to this Input: its link is made below, with the Output's
                         continue;
@@ -2093,13 +2091,13 @@ InlineGroupCommand::inlineGroups()
                     NodeGuiPtr outputGui;
                     ///Find the new node that was inlined, based on the script name of the old node in the group
                     for (std::list<std::pair<std::string, NodeGuiPtr> >::iterator it3 = newNodes.begin(); it3 != newNodes.end(); ++it3) {
-                        if ( it3->first == it2->first->getScriptName() ) {
+                        if ( it3->first == link.first->getScriptName() ) {
                             outputGui = it3->second;
                             break;
                         }
                     }
                     assert(outputGui);
-                    ntc.outputs.push_back( std::make_pair(outputGui, it2->second) );
+                    ntc.outputs.push_back( std::make_pair(outputGui, link.second) );
                 }
 
                 expandedGroup.connections[i] = ntc;
@@ -2111,7 +2109,7 @@ InlineGroupCommand::inlineGroups()
         // This is the y coord of the top most output
         double outputY = std::numeric_limits<int>::max();
         if (groupOutput) {
-            NodePtr groupOutputInput = groupOutput->getRealInput(0);
+            NodePtr groupOutputInput = groupOutput->getRealGuiInput(0);
             if (groupOutputInput) {
                 NodeToConnect outputConnection;
                 NodeGuiPtr inputGui;
@@ -2129,7 +2127,7 @@ InlineGroupCommand::inlineGroups()
                     // here left it unexpanded, with an undo step (#2816).
                     for (int i = 0; i < maxInputs; ++i) {
                         if (groupInputs[i] == groupOutputInput) {
-                            NodePtr input = group->getNode()->getRealInput(i);
+                            NodePtr input = group->getNode()->getRealGuiInput(i);
                             if (input) {
                                 inputGui = std::dynamic_pointer_cast<NodeGui>( input->getNodeGui() );
                                 assert(inputGui);
@@ -2141,10 +2139,8 @@ InlineGroupCommand::inlineGroups()
                 if (inputGui) {
                     outputConnection.input = inputGui;
 
-                    std::list<std::pair<NodePtr, int> > outputConnected;
-                    group->getNode()->getOutputsConnectedToThisNode(&outputConnected);
-                    for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
-                        NodeGuiIPtr outputGui_i = it2->first->getNodeGui();
+                    for ( const std::pair<NodePtr, int>& link : group->getNode()->getGuiOutputLinks() ) {
+                        NodeGuiIPtr outputGui_i = link.first->getNodeGui();
                         assert(outputGui_i);
                         NodeGuiPtr outputGui = std::dynamic_pointer_cast<NodeGui>(outputGui_i);
                         assert(outputGui);
@@ -2157,7 +2153,7 @@ InlineGroupCommand::inlineGroups()
                         if (p.y() < outputY) {
                             outputY = p.y();
                         }
-                        outputConnection.outputs.push_back( std::make_pair(outputGui, it2->second) );
+                        outputConnection.outputs.push_back( std::make_pair(outputGui, link.second) );
                     }
                     expandedGroup.connections[-1] = outputConnection;
                 }

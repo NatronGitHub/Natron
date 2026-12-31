@@ -1,7 +1,7 @@
 # An edit of the Node Graph while a node is being rendered sees the connections that the user has just made or removed,
-# which the graph shows and which the render takes once it ends (Node::dequeueActions()). Group from selection, Extract,
-# and the creation of a node after the selected one read the connections of the render: a node just connected to the
-# node that leaves the graph still read it, and a node just disconnected was connected again.
+# which the graph shows and which the render takes once it ends (Node::dequeueActions()). Group from selection, Expand
+# Group, Extract, and the creation of a node after the selected one read the connections of the render: a node just
+# connected to the node that leaves the graph still read it, and a node just disconnected was connected again.
 import NatronGuiTest
 from natrontest import *
 
@@ -163,6 +163,54 @@ held([new], lambda: (new.connectInput(0, other),
 check_inputs([(gone, new.getScriptName()), (new, other.getScriptName())], "a node dropped on an arrow during a render")
 undo()
 check_inputs([(gone, mid.getScriptName()), (new, other.getScriptName())], "the undo of the drop")
+
+# Expand Group (Ctrl+Alt+G), with changes around the Group and in it: the Group reads Other instead of Src; in it, the
+# input goes through Extra and Tail to the output, instead of Mid
+src, mid, new, gone = make_dots(1600)
+other = dot("Other1600", 1500, 0)
+known = set(g.getScriptName() for g in nodes_of(app, GROUP))
+app.clearSelection()
+app.selectNode(mid, True)
+wait_idle()
+NatronGuiTest.sendKey("NodeGraph", "Ctrl+G")
+wait_idle()
+group = [g for g in nodes_of(app, GROUP) if g.getScriptName() not in known][0]
+inner_mid = nodes_of(group, DOT)[0]
+inner_input = nodes_of(group, "fr.inria.built-in.Input")[0]
+inner_output = nodes_of(group, "fr.inria.built-in.Output")[0]
+extra, tail = [app.createNode(DOT, -1, group) for _ in range(2)]
+for node, name in ((inner_mid, "InnerMid"), (extra, "InnerExtra"), (tail, "InnerTail")):
+    check(node.setScriptName(name), "couldn't rename %s" % name)
+check(tail.connectInput(0, inner_mid), "couldn't connect InnerTail")
+check_inputs([(group, src.getScriptName()), (gone, group.getScriptName()), (inner_mid, inner_input.getScriptName()),
+              (inner_output, "InnerMid")], "the Group to expand")
+app.clearSelection()
+app.selectNode(group, True)
+wait_idle()
+
+
+def edit_and_expand():
+    reconnect(group, new, gone)
+    for node, new_input in ((group, other), (inner_mid, None), (extra, inner_input), (tail, extra),
+                            (inner_output, tail)):
+        node.disconnectInput(0)
+        check(new_input is None or node.connectInput(0, new_input), "couldn't connect %s" % node.getScriptName())
+    NatronGuiTest.sendKey("NodeGraph", "Ctrl+Alt+G")
+
+
+before = set(n.getScriptName() for n in app.getChildren())
+group_name = group.getScriptName()
+held([new, gone, group] + ["%s.%s" % (group_name, node.getScriptName()) for node in (inner_mid, extra, tail, inner_output)],
+     edit_and_expand)
+expanded = dict((n.getScriptName(), n) for n in app.getChildren() if n.getScriptName() not in before)
+check(sorted(expanded) == ["InnerExtra", "InnerMid", "InnerTail"], "Expand Group made %r" % sorted(expanded))
+after_expand = [(expanded["InnerExtra"], other.getScriptName()), (expanded["InnerTail"], "InnerExtra"),
+                (expanded["InnerMid"], None), (new, "InnerTail"), (gone, None)]
+check_inputs(after_expand, "Expand Group during a render")
+undo()
+check_inputs([(group, other.getScriptName()), (new, group_name), (gone, None)], "the undo of Expand Group")
+redo()
+check_inputs(after_expand, "the redo of Expand Group")
 
 check_no_traceback("editing the graph during a render")
 print("PASS")

@@ -480,10 +480,11 @@ def redo(target="NodeGraph"):
 
 def held(nodes, action):
     """Runs action() with nodes, and the nodes upstream of them, held as being rendered, then releases them and waits
-    (no wait while they are held: a held node counts as being rendered)."""
+    (no wait while they are held: a held node counts as being rendered). A node in a Group is given by its fully
+    qualified name."""
     try:
         for node in nodes:
-            NatronGuiTest.holdRenderingOf(node.getScriptName())
+            NatronGuiTest.holdRenderingOf(node if isinstance(node, str) else node.getScriptName())
         action()
     finally:
         NatronGuiTest.holdRenderingOfNewNodes(False)  # releases them
