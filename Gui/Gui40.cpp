@@ -342,22 +342,6 @@ Gui::getViewersList_mt_safe() const
 }
 
 void
-Gui::setMasterSyncViewer(ViewerTab* master)
-{
-    QMutexLocker l(&_imp->_viewerTabsMutex);
-
-    _imp->_masterSyncViewer = master;
-}
-
-ViewerTab*
-Gui::getMasterSyncViewer() const
-{
-    QMutexLocker l(&_imp->_viewerTabsMutex);
-
-    return _imp->_masterSyncViewer;
-}
-
-void
 Gui::activateViewerTab(ViewerInstance* viewer)
 {
     OpenGLViewerI* viewport = viewer->getUiContext();
@@ -388,10 +372,6 @@ Gui::deactivateViewerTab(ViewerInstance* viewer)
                 v = *it;
                 break;
             }
-        }
-
-        if ( v && (v == _imp->_masterSyncViewer) ) {
-            _imp->_masterSyncViewer = 0;
         }
     }
 

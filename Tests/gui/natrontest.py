@@ -328,6 +328,37 @@ def fit_viewer(name="Viewer1"):
     wait_idle()
 
 
+def align_viewer(name, size, x, y, full_name=None):
+    """Zoom the viewer out to 1 / size (a power of 2), centred within a pixel of (x, y), multiples of size, so that each
+    widget pixel covers one pixel of the image's mipmap level, size x size canvas units, whatever the viewer's size.
+
+    The position of a mouse event is that of a widget pixel, several canvas units in a zoomed-out viewer, and the colours
+    are read from the mipmap level. After F (fit_viewer()), the zoom depends on the size of the viewer, thus on the
+    screen, and the pixel picked may be the one next to the pixel aimed at. In an aligned viewer, a click picks the pixel
+    of the level that contains the point, whose centre is pixel_center(), and a drag between multiples of size picks the
+    average of the pixels between them. This is for square pixels: with another pixel aspect ratio, a pixel of the level
+    is size x the ratio wide.
+    full_name is the fully qualified name of a Viewer that is in a Group.
+    """
+    wait_idle()
+    ui = natron.getGuiInstance(0).getViewer(full_name or name)
+    width, height = NatronGuiTest.getWidgetPosition(name, x, y)[2:]
+    # 1 / 64 of a pixel off the edges: a rounding error there would change the pixels of a rectangle
+    offset = size / 64.0
+    # just below 1 / size: a rounding error above it would select the mipmap level before
+    ui.setZoom((1.0 - 1e-9) / size)
+    ui.setCenter(x + offset + (size / 2.0 if width % 2 else 0.0), y + offset + (size / 2.0 if height % 2 else 0.0))
+    wait_idle()
+    pos = ui.canvasToWidget(x + offset, y + offset)
+    check(all(abs(p - round(p)) < 1e-4 for p in pos),
+          "%s (%dx%d, zoom %r) is not aligned: %r" % (name, width, height, ui.getZoom(), pos))
+
+
+def pixel_center(x, size):
+    """The centre of the pixel of size canvas units that contains x."""
+    return (math.floor(x / float(size)) + 0.5) * size
+
+
 def displayed_red(x, y, viewer="Viewer1"):
     """The red value (0-255) that the viewer displays at the canvas coordinates (x, y), once redrawn: the alpha when the
     viewer shows the alpha channel (the A key), in grey."""

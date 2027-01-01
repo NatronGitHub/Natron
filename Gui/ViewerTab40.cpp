@@ -1301,7 +1301,6 @@ void
 ViewerTab::synchronizeOtherViewersProjection()
 {
     assert( getGui() );
-    getGui()->setMasterSyncViewer(this);
     double left, bottom, factor, par;
     _imp->viewer->getProjection(&left, &bottom, &factor, &par);
     const std::list<ViewerTab*>& viewers = getGui()->getViewersList();

@@ -19,7 +19,8 @@ for plugin in (RAMP, GRADE, INTERACT):
 WIPE = NatronEngine.Natron.ViewerCompositingOperatorEnum
 GAIN = 0.25  # of A
 Y = 128.5
-TOL = 0.004  # a zoomed-out viewer reads the colours from a mipmap level: the average of a few pixels
+PIXEL = 4  # the size of a pixel of the mipmap level that the viewer shows, from which it reads the colours
+TOL = 1e-4  # ParamInteract.pickedRed is rounded to 1e-4
 viewer = viewer_node(app)
 ramp = app.createNode(RAMP)
 
@@ -41,8 +42,7 @@ v.setAInput(0)
 v.setBInput(1)
 node = app.createNode(INTERACT)
 open_settings_panel(node)
-fit_viewer()
-wait_idle()
+align_viewer("Viewer1", PIXEL, 256, 128)
 check(len(param_widgets("value", "QOpenGLWidget")) == 1, "the parameter interact is not shown")
 
 
@@ -62,6 +62,11 @@ def check_drawn(expected, what):
         failures.append("%s: %g, not %g" % (what, red, expected))
 
 
+def ramp_at(px):
+    """The ramp's value at px: that of the pixel of the mipmap level."""
+    return pixel_center(px, PIXEL) / 512.0
+
+
 def pen(action, px, modifiers=""):
     button = "none" if action == "move" and not modifiers else "left"
     NatronGuiTest.penEvent("Viewer1", action, px, Y, button, modifiers)
@@ -78,13 +83,13 @@ for mode, operator in (("no wipe", WIPE.eViewerCompositingOperatorNone),
     check(v.getCompositingOperator() == operator, "%s: the operator is %r" % (mode, v.getCompositingOperator()))
     for keys, gain in (("Ctrl", GAIN), ("Ctrl+Alt", 1.0)):
         pen("move", 100.5)
-        check_drawn(100.5 / 512.0 * GAIN, "%s, the pointer" % mode)
+        check_drawn(ramp_at(100.5) * GAIN, "%s, the pointer" % mode)
         pen("press", 400.5, keys)
-        check_drawn(400.5 / 512.0 * gain, "%s, %s+click" % (mode, keys))
+        check_drawn(ramp_at(400.5) * gain, "%s, %s+click" % (mode, keys))
         pen("move", 300.5, keys)
-        check_drawn(300.5 / 512.0 * gain, "%s, %s+drag" % (mode, keys))
+        check_drawn(ramp_at(300.5) * gain, "%s, %s+drag" % (mode, keys))
         pen("release", 300.5, keys)
-        check_drawn(300.5 / 512.0 * gain, "%s, %s+drag, released" % (mode, keys))
+        check_drawn(ramp_at(300.5) * gain, "%s, %s+drag, released" % (mode, keys))
         NatronGuiTest.drag("Viewer1", 192, 64, 320, 192, steps=8, modifiers=keys + "+Shift")
         check_drawn(0.5 * gain, "%s, %s+Shift+drag" % (mode, keys))
         # a click without a key ends the picking
