@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params, check_params, set_curve,
-check_curve, set_keys, check_keys, set_colorspace, check_colorspace and the clear_project_path splice of the User
+check_curve, set_keys, check_keys, set_colorspace, check_colorspace, finish_project and load_project of the User
 Guide's Documentation/source/guide/tutorial_project.py, without Natron.
 
 A fake NatronRenderer (a Python script) stands for Natron: it runs the generators with Python, and
@@ -13,6 +13,7 @@ Run from anywhere:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import os
 import random
@@ -58,7 +59,7 @@ OWN_ZIP = textwrap.dedent("""\
     with open('own.ntp', 'wb') as f:
         f.write(b'not published: only the zip file is')
     """)
-# the folder where it runs, saved in the project (as Natron#3097 does for [Project])
+# the folder where it runs, saved in the project (as Natron 2.5 does for [Project])
 LEAKS_CWD = "import os\nwith open('leak.ntp', 'wb') as f:\n    f.write(os.getcwd().encode())\n"
 FAILS = "raise SystemExit('cannot create the node')\n"
 UNLOADABLE = "with open('broken.ntp', 'wb') as f:\n    f.write(b'UNLOADABLE')\n"
@@ -262,17 +263,17 @@ class WriteZipTest(unittest.TestCase):
                 self.assertEqual(z.getinfo("a.ntp").date_time, (1980, 1, 1, 0, 0, 0))
 
 
-def git(folder: str, *args: str) -> str:
-    """Runs git in a folder, with a fixed identity and commit time, and returns its output."""
+def git(folder: str, *args: str, epoch: int = EPOCH) -> str:
+    """Runs git in a folder, with a fixed identity and a given commit time, and returns its output."""
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@example.com", GIT_AUTHOR_DATE="@%d +0100" % EPOCH,
-               GIT_COMMITTER_DATE="@%d +0100" % EPOCH, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+               GIT_COMMITTER_EMAIL="t@example.com", GIT_AUTHOR_DATE="@%d +0100" % epoch,
+               GIT_COMMITTER_DATE="@%d +0100" % epoch, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     return subprocess.run(["git", "-C", folder] + list(args), env=env, check=True, capture_output=True,
                           text=True).stdout
 
 
 class EpochTest(unittest.TestCase):
-    """environment_epoch and commit_epoch: SOURCE_DATE_EPOCH if it is set, else the commit time of the root's HEAD."""
+    """environment_epoch and commit_epoch: SOURCE_DATE_EPOCH if it is set, else the generator's commit time."""
 
     def test_variable(self):
         for value, epoch in ((" 1234 ", 1234), ("", None), ("4354819198", make.ZIP_LAST)):
@@ -295,14 +296,23 @@ class EpochTest(unittest.TestCase):
     def test_commit_time(self):
         with tempfile.TemporaryDirectory() as root, \
                 mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": os.path.dirname(root)}):
+            generator = os.path.join(root, "doc", "tutorial", "make_a.py")
+            write(generator, "")
             with self.assertRaisesRegex(ValueError, "git gives no commit time for .*: set SOURCE_DATE_EPOCH"):
-                make.commit_epoch(root)
+                make.commit_epoch(generator)
             git(root, "init", "-q")
-            write(os.path.join(root, "doc", "tutorial", "make_a.py"), "")
+            with self.assertRaisesRegex(ValueError, "git gives no commit time for .*: set SOURCE_DATE_EPOCH"):
+                make.commit_epoch(generator)
             git(root, "add", ".")
             git(root, "commit", "-q", "-m", "a")
-            # a folder of the checkout, as Natron's Documentation/
-            self.assertEqual(make.commit_epoch(os.path.join(root, "doc")), EPOCH)
+            # a later commit that doesn't change the generator keeps its time
+            write(os.path.join(root, "doc", "tutorial", "page.md"), "")
+            git(root, "add", ".")
+            git(root, "commit", "-q", "-m", "b", epoch=EPOCH + 1000)
+            self.assertEqual(make.commit_epoch(generator), EPOCH)
+            # a generator that is not committed yet: the time of HEAD
+            write(os.path.join(root, "doc", "tutorial", "make_new.py"), "")
+            self.assertEqual(make.commit_epoch(os.path.join(root, "doc", "tutorial", "make_new.py")), EPOCH + 1000)
 
 
 class RunAllTest(unittest.TestCase):
@@ -357,7 +367,7 @@ class RunAllTest(unittest.TestCase):
         self.assertEqual(sorted(n for n in os.listdir(self.dest) if n.endswith(".zip")), ["good.zip"])
 
     def test_commit_time(self):
-        # without SOURCE_DATE_EPOCH: the commit time of the root's HEAD, and an error outside a git checkout
+        # without SOURCE_DATE_EPOCH: the commit time of the generator, and an error outside a git checkout
         del os.environ["SOURCE_DATE_EPOCH"]
         os.environ["GIT_CEILING_DIRECTORIES"] = self.tmp.name
         self.generator("A/tutorial/make_epoch.py", SAVES_EPOCH)
@@ -368,12 +378,32 @@ class RunAllTest(unittest.TestCase):
         git(self.root, "commit", "-q", "-m", "a")
         problems = make.run_all(self.renderer, [self.root, other], self.dest, [])
         self.assertEqual(len(problems), 1, problems)
-        self.assertRegex(problems[0], r"^git gives no commit time for .*openfx-io \(.*\): set SOURCE_DATE_EPOCH$")
+        self.assertRegex(problems[0], r"^git gives no commit time for .*make_good.py \(.*\): set SOURCE_DATE_EPOCH$")
         with zipfile.ZipFile(os.path.join(self.dest, "epoch.zip")) as z:
             # the generator got it, and the entries are dated by it
             self.assertEqual(z.read("epoch.ntp"), str(EPOCH).encode())
             self.assertEqual(z.getinfo("epoch.ntp").date_time, (2026, 12, 31, 8, 0, 0))
         self.assertFalse(os.path.exists(os.path.join(self.dest, "good.zip")))
+
+    def test_two_runs(self):
+        """An unchanged generator gives the same zip file again: later, elsewhere, after another commit."""
+        del os.environ["SOURCE_DATE_EPOCH"]
+        self.generator("A/tutorial/make_epoch.py",
+                       SAVES_EPOCH + "os.mkdir('footage')\nopen('README.txt', 'w').close()\n")
+        git(self.root, "init", "-q")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "a")
+        digests = []
+        for n, zone in enumerate(("UTC", "Asia/Tokyo")):
+            with mock.patch.dict(os.environ, {"TZ": zone}):
+                self.dest = os.path.join(self.tmp.name, "dest%d" % n)
+                self.assertEqual(self.run_all(), [])
+            with open(os.path.join(self.dest, "epoch.zip"), "rb") as f:
+                digests.append(hashlib.sha256(f.read()).hexdigest())
+            self.generator("README.md", "change %d" % n)
+            git(self.root, "add", ".")
+            git(self.root, "commit", "-q", "-m", "b", epoch=EPOCH + 86400)
+        self.assertEqual(digests[0], digests[1])
 
     def test_bad_variable(self):
         # an error, once for both roots, and no generator runs: not a traceback
@@ -766,53 +796,76 @@ class CurveAndKeysTest(unittest.TestCase):
             tutorial_project.set_keys(self.node, "translate", ((1, (1.0, 2.0, 3.0)),))
 
 
-class ClearProjectPathTest(unittest.TestCase):
-    """tutorial_project.clear_project_path: the [Project] folder emptied in a binary .ntp file, or nothing to do."""
+class HelperPathsParam(HelperParam):
+    """The projectPaths parameter: one string."""
 
-    PATHS = b"<Name>OCIO</Name><Value></Value><Name>Project</Name><Value>/p</Value>"
+    def __init__(self, value: str):
+        super().__init__()
+        self.values = [value]
+
+
+class HelperApp:
+    """An app that saves the names of its nodes and loads itself."""
+
+    def __init__(self, paths: str):
+        self.params = {"projectPaths": HelperPathsParam(paths), "outputFormat": HelperChoiceParam()}
+        self.params["outputFormat"].set("over")
+        self.nodes: list[str] = []
+
+    def getProjectParam(self, name: str):  # noqa: N802
+        return self.params.get(name)
+
+    def saveProjectAs(self, path: str, _format) -> bool:  # noqa: N802
+        """Saves the name of each node, one per line, and keeps the previous file as .~1~."""
+        if os.path.exists(path):
+            os.replace(path, path + ".~1~")
+        write(path, "".join(name + "\n" for name in self.nodes))
+        return True
+
+    def loadProject(self, _path: str):  # noqa: N802
+        return self
+
+    def projectLoadedWithErrors(self) -> bool:  # noqa: N802
+        return False
+
+    def getChildren(self) -> list:  # noqa: N802
+        return []
+
+
+class SaveAndLoadTest(unittest.TestCase):
+    """tutorial_project.start_project, finish_project and load_project."""
+
+    PATHS = "<Name>OCIO</Name><Value>%s</Value><Name>Project</Name><Value>%s</Value>"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.target = os.path.join(self.tmp.name, "p.ntp")
+        engine = mock.MagicMock(ChoiceParam=HelperChoiceParam)
+        sys.modules["NatronEngine"] = engine
+        self.addCleanup(sys.modules.pop, "NatronEngine", None)
 
-    def clear(self, data: bytes) -> bytes:
-        """Runs clear_project_path on a file that holds data, and returns the file's new content."""
-        with open(self.target, "wb") as f:
-            f.write(data)
-        tutorial_project.clear_project_path(self.target)
-        with open(self.target, "rb") as f:
-            return f.read()
+    def test_finish(self):
+        """The nodes made after the first save are saved; only a backup of its own is removed."""
+        for had_backup in (False, True):
+            with self.subTest(had_backup=had_backup):
+                app = HelperApp(self.PATHS % ("/opt/ocio", "/p"))
+                if had_backup:
+                    write(self.target + ".~1~", "the user's")
+                self.assertEqual(tutorial_project.start_project(app, self.target), had_backup)
+                app.nodes.append("Read1")
+                tutorial_project.finish_project(app, self.target, had_backup)
+                with open(self.target, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), "Read1\n")
+                self.assertEqual(os.path.exists(self.target + ".~1~"), had_backup)
 
-    def test_encode_length(self):
-        """Lengths are a byte count then the little-endian magnitude."""
-        self.assertEqual(tutorial_project.encode_length(0), b"\x00")
-        self.assertEqual(tutorial_project.encode_length(66), b"\x01\x42")
-        self.assertEqual(tutorial_project.encode_length(300), b"\x02\x2c\x01")
-
-    def test_empties_project(self):
-        """The string and its length are replaced, the rest is kept."""
-        empty = tutorial_project.EMPTY_PATHS
-        self.assertEqual(self.clear(b"head" + tutorial_project.encode_length(len(self.PATHS)) + self.PATHS + b"tail"),
-                         b"head" + tutorial_project.encode_length(len(empty)) + empty + b"tail")
-
-    def test_checks_the_length(self):
-        """A projectPaths string without its length before it stops."""
-        with self.assertRaises(SystemExit):
-            self.clear(b"x" + self.PATHS)
-
-    def test_without_project(self):
-        """A file with no [Project] entry, as Natron now saves, is kept."""
-        data = b"head\x01\x20<Name>OCIO</Name><Value></Value>tail"
-        self.assertEqual(self.clear(data), data)
-
-    def test_stops_on_other_entries(self):
-        """Two projectPaths strings, or a [Project] entry of another form."""
-        one = tutorial_project.encode_length(len(self.PATHS)) + self.PATHS
-        for data in (one + one, b"<Name>OCIO</Name><Value>/a</Value><Name>Project</Name><Value>/p</Value>"):
-            with self.subTest(data=data):
-                with self.assertRaises(SystemExit):
-                    self.clear(data)
+    def test_load_checks_project(self):
+        """load_project stops when Natron did not set [Project] again."""
+        app = HelperApp(self.PATHS % ("", "/p"))
+        self.assertIs(tutorial_project.load_project(app, self.target, "over"), app)
+        for paths in (self.PATHS % ("", ""), "<Name>OCIO</Name><Value></Value>"):
+            with self.subTest(paths=paths), self.assertRaisesRegex(SystemExit, r"\[Project\] is not set"):
+                tutorial_project.load_project(HelperApp(paths), self.target, "over")
 
 
 if __name__ == "__main__":

@@ -935,23 +935,23 @@ with a ``[Variable]``. It loads the project with a new home folder, so that
 the user's settings, ``init.py`` and plug-in paths play no part. The names of
 the zip files may use only letters, digits, ``.``, ``_`` and ``-``, because
 they become release asset names; a run that finds no generator at all fails.
-Each generator runs with ``SOURCE_DATE_EPOCH`` set to the commit time of its
-repository's checkout, which also dates the entries of the zip files, so the
-same sources and the same NatronRenderer build give byte-identical zip files:
-an unchanged week and a re-run publish the same files. The exception is an
-image that a generator renders with WriteOIIO: OpenImageIO stores the time of
-the write in an EXR file, so the STMap tutorial's ``screen.exr`` differs at
-each run.
+Each generator runs with ``SOURCE_DATE_EPOCH`` set to the time of the last
+commit that changed it, which dates the project, the images that it renders
+with WriteOIIO and the entries of the zip files that the runner makes
+(openfx-misc's generators write theirs, with a fixed date). The same
+generator, with the same helper and input files, and the same NatronRenderer
+build give byte-identical zip files: an unchanged week and a re-run publish
+the same files, and so, as a rule, does a week where only other files of the
+plug-ins' repositories changed. A new commit of Natron changes every zip
+file, because a project saves the commit of the Natron that made it. The job
+checks out the history of the repositories, without which git can't tell when
+a generator last changed.
 
 Natron 2.5 saves the absolute folders of the ``[Project]`` and ``[OCIO]``
 variables in a project (and the install paths of the PyPlugs it uses), so a
-project saved there by a plain ``app.saveProject()`` or
-``app.saveProjectAs()`` fails the byte check; Natron 2.6 saves none of
-them. The generators still remove the two folders, so that they also run
-with an older NatronRenderer, such as a natron-weekly archive from before
-that change: they empty ``[OCIO]`` in the
-``projectPaths`` project parameter before saving, then empty the saved
-``[Project]`` value in the file, and load the result again to check it.
+project saved there fails the byte check; Natron 2.6 saves none of them. The
+generators therefore need the NatronRenderer of Natron 2.6 or later. They
+load the saved project again to check it, ``[Project]`` included.
 openfx-misc's tutorial generators share these steps in
 ``doc/tutorial_project.py``. The User Guide's own tutorials have theirs next
 to their pages, ``Documentation/source/guide/make_<page>-tutorial.py`` for
@@ -963,15 +963,10 @@ their folder as ``<page>-tutorial.zip``, the same names as openfx-misc's
 which files stand in for the reader's own and where those go. Both helpers
 work the same way: ``start_project`` saves the empty project before the
 nodes are created, so that ``[Project]`` is the project's folder while the
-Read nodes are made; ``finish_project`` saves it with no absolute path (it
-calls ``clear_ocio_path``, saves, then calls ``clear_project_path``); and
-``load_project`` loads it again and checks it. These helpers don't remove
-the install path of a PyPlug: the Hue Keyer tutorial's project, which uses
-the Glow PyPlug, passes the byte check only with a NatronRenderer that
-saves a PyPlug by the file name of its script, as Natron 2.6 does. The
-tutorials job always has one: it uses the NatronRenderer built from the
-same commit (on an unchanged week, the natron-weekly archive of that
-commit).
+Read nodes are made; ``finish_project`` saves it once they are; and
+``load_project`` loads it again and checks it. The tutorials job uses the
+NatronRenderer built from the same commit (on an unchanged week, the
+natron-weekly archive of that commit).
 
 Both scripts are tested by ``test_tutorial_projects.py``
 (with a fake NatronRenderer), in ``ci.yml``. Run them locally with a built
