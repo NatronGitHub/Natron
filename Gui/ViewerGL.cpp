@@ -1579,6 +1579,21 @@ ViewerGL::clearPartialUpdateTextures()
 }
 
 bool
+ViewerGL::isHandlingKeyRepeat() const
+{
+    // always running in the main thread
+    assert( qApp && qApp->thread() == QThread::currentThread() );
+
+    return _imp->isHandlingKeyRepeat;
+}
+
+void
+ViewerGL::setHandlingKeyRepeat(bool isRepeat)
+{
+    _imp->isHandlingKeyRepeat = isRepeat;
+}
+
+bool
 ViewerGL::isViewerUIVisible() const
 {
     if (!_imp->viewerTab) {

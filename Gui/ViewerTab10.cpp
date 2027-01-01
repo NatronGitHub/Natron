@@ -693,8 +693,10 @@ ViewerTab::keyPressEvent(QKeyEvent* e)
     // the overlays may change their cursor on a key event, even when they don't catch it.
     // A key repeat that no overlay catches is also sent as a key down, as in Natron 2.5: the overlays that only
     // handle key downs (e.g. RotoPaint, Tracker) still act on a held key (#1595).
+    _imp->viewer->setHandlingKeyRepeat( e->isAutoRepeat() );
     bool overlaysCaught = ( e->isAutoRepeat() && notifyOverlaysKeyRepeat(RenderScale::fromMipmapLevel(mipmapLevel), e) ) ||
                           notifyOverlaysKeyDown(RenderScale::fromMipmapLevel(mipmapLevel), e);
+    _imp->viewer->setHandlingKeyRepeat(false);
     _imp->viewer->updateOverlayCursor();
     if (overlaysCaught) {
         update();

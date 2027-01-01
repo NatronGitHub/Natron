@@ -1083,6 +1083,19 @@ def key_frames(param, dimension=0):
     return keys
 
 
+def track_state(track):
+    """The state of a track of a Tracker: for each parameter and dimension, its keyframes, its value and its expression,
+    and the user keyframes."""
+    dimensions = {"enabled": 1, "motionModel": 1, "errorValue": 1}
+    ret = {"user keyframes": sorted(track.getUserKeyframes())}
+    for p in track.getParams():
+        name = p.getScriptName()
+        for d in range(dimensions.get(name, 2)):
+            value = p.getValue() if name in ("enabled", "motionModel") else p.getValue(d)
+            ret[name, d] = (key_frames(p, d), value, p.getExpression(d)[0])
+    return ret
+
+
 def pixels_per_unit(target, x, y, axis):
     """The widget pixels per unit of the coordinates of the view target along an axis, near (x, y).
 
