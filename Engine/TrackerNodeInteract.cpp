@@ -1469,7 +1469,7 @@ TrackerNodeInteract::nudgeSelectedTracks(int x,
                                          int y)
 {
     // The keyboard nudge moves the tracks by one screen pixel of the viewer that has the mouse
-    if ( !getViewer() || !isInsideSelectedMarkerTexture(lastMousePos) ) {
+    if ( !getViewer() || !selectedMarkerTexture || !isInsideSelectedMarkerTexture(lastMousePos) ) {
         return false;
     }
     std::list<TrackMarkerPtr> markers;
