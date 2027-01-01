@@ -50,6 +50,7 @@
 #include <QTextStream>
 
 #include <ofxImageEffect.h> // kOfxImageEffectFileParamName
+#include <ofxNatron.h> // kNatronOfxParamStringSublabelName
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h" // pythonGetAttr
@@ -2284,6 +2285,17 @@ exportedByIndex(const KnobChoice* isChoice)
     return isChoice && ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) || (isChoice->getDimension() > 1) );
 }
 
+// True if an expression, a link or an alias gives the value of knob in dimension
+static bool
+isValueFromLink(const KnobI& knob,
+                int dimension)
+{
+    const KnobIPtr master = knob.getMaster(dimension).second;
+
+    return ( !knob.getExpression(dimension).empty() && !knob.areExpressionsShownOnly() ) ||
+           ( master && !isKnobOfDeletedNode(*master) ) || isAliasOfAKnobInTheProject(knob);
+}
+
 // inProject: false for a PyPlug written by Export as PyPlug, a template for other inputs, which doesn't get the index of a
 // menu whose options come from the inputs (see below)
 static bool
@@ -2307,12 +2319,13 @@ exportKnobValues(int indentLevel,
     KnobGroup* isGrp = dynamic_cast<KnobGroup*>( knob.get() );
     KnobString* isStringKnob = dynamic_cast<KnobString*>( knob.get() );
 
-    // A rich-text label that only has what the node writes in it when it is created (labelHasOnlyNodeText()) is not
-    // written; any other, such as the font of the labels of Natron 2.0 to 2.3, is written as the .ntp saves it (#2011)
+    // A rich-text label that only has what the node writes in it (labelHasOnlyNodeText()) is not written here
+    // (exportSublabel() writes it); any other, such as the font of the labels of Natron 2.0 to 2.3, is written as the
+    // .ntp saves it (#2011)
     if ( isStringKnob &&
          isStringKnob->isMultiLine() &&
          isStringKnob->usesRichText() &&
-         labelHasOnlyNodeText( isStringKnob->getValue() ) &&
+         labelHasOnlyNodeText( isStringKnob->getValueWithQueuedSets(0) ) &&
          !isStringKnob->isAnimationEnabled() &&
          isStringKnob->getExpression(0).empty() ) {
         return false;
@@ -2574,10 +2587,7 @@ exportKnobValues(int indentLevel,
             // from a parameter of the PyPlug node, which each node sets: the function is the same for all its nodes.
             // (A link to a node outside the PyPlug node writes the node without its function, with its values.)
             const bool valueFromLink = gPyPlugFunctions && !gPyPlugFunctions->roots.empty() &&
-                                       dynamic_cast<const EffectInstance*>( knob->getHolder() ) &&
-                                       ( ( !knob->getExpression(i).empty() && !knob->areExpressionsShownOnly() ) ||
-                                         ( knob->getMaster(i).second && !isKnobOfDeletedNode( *knob->getMaster(i).second ) ) ||
-                                         isAliasOfAKnobInTheProject(*knob) );
+                                       dynamic_cast<const EffectInstance*>( knob->getHolder() ) && isValueFromLink(*knob, i);
             if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && savedInNtp && !valueFromLink ) {
                 defineParam();
                 // the values as they are once the sets queued during a render are set, as the .ntp file saves them
@@ -3481,6 +3491,89 @@ exportMaskCheckboxes(int indentLevel,
     }
 }
 
+// The sublabel that a plug-in gives its node (kNatronOfxParamStringSublabelName, e.g. the operation of a Merge), and the
+// label of the Node page that shows it, when it has nothing else. nodeName: the node in the script. The plug-in makes the
+// sublabel from its parameters, when it is created or when one changes, and mostly doesn't save it: an .ntp load creates
+// the plug-in with its saved values, but a script sets them after creating it, without telling it, and the node would
+// keep the sublabel of its defaults (Merge: "over", also as the icon of the operation). The label too, as a project load,
+// in which the script of a PyPlug may run, handles no change of the sublabel (KnobHolder::endChanges()).
+// Not for a Read: its decoder, created with its file, makes it from the file of the current frame, not of the frame at the
+// export. inProject: see exportKnobValues(). Not for a Write in a project, which makes its own from its file once the script
+// has run (AppInstance::runPythonProjectScript()); in an exported PyPlug, it is told of its file when the script ends
+// (notifyKnobsSetByPythonGroupScript()), but not in a project load.
+static void
+exportSublabel(int indentLevel,
+               const NodePtr& node,
+               const QString& nodeName,
+               QTextStream& ts,
+               bool inProject)
+{
+    const KnobStringBasePtr sublabel = std::dynamic_pointer_cast<KnobStringBase>( node->getKnobByName(kNatronOfxParamStringSublabelName) );
+    const EffectInstancePtr effect = node->getEffectInstance();
+
+    if ( !sublabel || dynamic_cast<ReadNode * >( effect.get() ) || ( inProject && dynamic_cast<WriteNode * >( effect.get() ) ) ) {
+        return;
+    }
+    auto writeValue = [&](const std::string& name, const std::string& value) {
+        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + nodeName + QString::fromUtf8(".getParam(") + ESC(name) + QLatin1Char(')') );
+        WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("if param is not None:");
+        WRITE_INDENT(indentLevel + 1); WRITE_STRING( QString::fromUtf8("param.setValue(") + ESC(value) + QLatin1Char(')') );
+        WRITE_INDENT(indentLevel + 1); WRITE_STATIC_LINE("del param");
+        WRITE_STATIC_LINE("");
+    };
+    // (exportKnobValues() writes a persistent one, e.g. a Precomp's)
+    if ( !sublabel->getIsPersistent() ) {
+        writeValue( sublabel->getName(), sublabel->getValueWithQueuedSets(0) );
+    }
+    // (and any other label)
+    const KnobStringBasePtr label = std::dynamic_pointer_cast<KnobStringBase>( node->getKnobByName(kUserLabelKnobName) );
+    const std::string text = label ? label->getValueWithQueuedSets(0) : std::string();
+    if ( !text.empty() && labelHasOnlyNodeText(text) ) {
+        writeValue(kUserLabelKnobName, text);
+    }
+}
+
+// Whether an expression, a link or an alias gives a parameter of the plug-in of node, and so maybe its sublabel (e.g. the
+// operation of the Merge in a Fill). A PyPlug function, which doesn't write such values (isValueFromLink()), leaves the
+// sublabel to exportSublabelsFromLinks().
+static bool
+hasPluginValueFromLink(const NodePtr& node)
+{
+    for (const KnobIPtr& knob : node->getKnobs()) {
+        for (int i = 0; knob->isDeclaredByPlugin() && i < knob->getDimension(); ++i) {
+            if ( isValueFromLink(*knob, i) ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// The sublabels that the function of a PyPlug node, lastNode in the script, and the functions that it calls didn't write
+// (hasPluginValueFromLink()): those of the nodes of group, which is the PyPlug node's (path is empty) or one inside it
+// (path is its path, with a dot at the end). inProject: see exportSublabel().
+static void
+exportSublabelsFromLinks(int indentLevel,
+                         const NodeGroup& group,
+                         const std::string& path,
+                         QTextStream& ts,
+                         bool inProject)
+{
+    for (const NodePtr& node : group.getNodes()) {
+        if ( !node->isActivated() || !node->isPartOfProject() ) {
+            continue;
+        }
+        const std::string nodePath = path + node->getScriptName_mt_safe();
+        if ( hasPluginValueFromLink(node) ) {
+            exportSublabel(indentLevel, node, QString::fromUtf8("lastNode.getNode(") + ESC(nodePath) + QLatin1Char(')'), ts, inProject);
+        }
+        if ( const NodeGroup * const inner = node->isEffectGroup() ) {
+            exportSublabelsFromLinks(indentLevel, *inner, nodePath + '.', ts, inProject);
+        }
+    }
+}
+
 // inProject: see exportKnobValues(). values: the values of the parameters of the node (not of its user parameters,
 // which exportUserKnob() writes, or of its tracks): only the modified ones, as the scripts have them, or all of them
 // (Node::getCacheKeysValuesDigest(), which doesn't depend on which values a load marks modified)
@@ -3518,6 +3611,11 @@ exportAllNodeKnobs(int indentLevel,
         }
     }
 
+    // (the sublabel doesn't make the images)
+    const bool inPyPlugFunction = gPyPlugFunctions && !gPyPlugFunctions->roots.empty();
+    if ( (exported != eExportedNodeKnobsUserDefinitions) && !gWritingValuesDigest && !( inPyPlugFunction && hasPluginValueFromLink(node) ) ) {
+        exportSublabel(indentLevel, node, QString::fromUtf8("lastNode"), ts, inProject);
+    }
     for (KnobsVec::const_iterator it2 = knobs.begin(); it2 != knobs.end(); ++it2) {
         if ( (exported != eExportedNodeKnobsUserDefinitions) && (*it2)->getIsPersistent() && !(*it2)->isUserKnob() &&
              !maskCheckboxes.count( it2->get() ) ) {
@@ -4275,6 +4373,10 @@ exportGroupInternal(int indentLevel,
                 exportAllNodeKnobs(indentLevel, *it, ts, eExportedNodeKnobsPluginValues, exportViewers);
                 WRITE_INDENT(indentLevel); WRITE_STRING( function + QString::fromUtf8("(app, lastNode)") );
                 exportUserKnobValues(indentLevel, *it, ts);
+                if ( gPyPlugFunctions->roots.empty() ) {
+                    // (in the function of another PyPlug, left to the nodes of that one)
+                    exportSublabelsFromLinks(indentLevel, *isGrp, std::string(), ts, exportViewers);
+                }
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode") + savedGroupPyPlugCall(*it) );
                 const QString lockCall = subGraphLockCall(*it);
                 if ( !lockCall.isEmpty() ) {

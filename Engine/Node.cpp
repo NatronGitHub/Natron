@@ -1386,6 +1386,38 @@ Node::loadPreset(const NodeSerialization & preset,
     removeMissingOptionsNotKeptAfterLoad();
 }
 
+namespace {
+// The opposite of Node::restoreSublabel(): gives the sublabel of node, if the project doesn't save it, the text that the
+// label shows, without telling the plug-in. For a saved label loaded over that of the script of a PyPlug: the node would
+// keep the script's sublabel, and when the plug-in gave it that text later, nothing would change, and the label would
+// keep its own.
+void
+setSublabelFromLabel(const Node& node)
+{
+    const KnobStringPtr label = std::dynamic_pointer_cast<KnobString>( node.getKnobByName(kUserLabelKnobName) );
+    const KnobStringPtr sublabel = std::dynamic_pointer_cast<KnobString>( node.getKnobByName(kNatronOfxParamStringSublabelName) );
+
+    if ( !label || !sublabel || sublabel->getIsPersistent() ) {
+        return;
+    }
+    const std::string start(NATRON_CUSTOM_HTML_TAG_START);
+    const std::string text = label->getValue();
+    const std::size_t tag = text.find(start);
+    const std::size_t end = (tag == std::string::npos) ? tag : text.find(NATRON_CUSTOM_HTML_TAG_END, tag);
+    if (end == std::string::npos) {
+        return;
+    }
+    std::string content = text.substr( tag + start.size(), end - tag - start.size() );
+    // in parentheses, unless it is empty (Node::onEffectKnobValueChanged())
+    if ( (content.size() >= 2) && (content.front() == '(') && (content.back() == ')') ) {
+        content = content.substr(1, content.size() - 2);
+    }
+    sublabel->blockValueChanges();
+    sublabel->setValue(content);
+    sublabel->unblockValueChanges();
+}
+} // anonymous namespace
+
 void
 Node::loadSavedValuesOverScript(const NodeSerialization & serialization)
 {
@@ -1400,6 +1432,8 @@ Node::loadSavedValuesOverScript(const NodeSerialization & serialization)
     // a rename (the images cached before the save are reused, and a load saved again gives the same file, #3111)
     adoptSavedCacheID( serialization.getCacheID() );
     notifyKnobChangesSince(states, &serialization, true);
+    // (after it: it may replace the decoder (encoder) of a Read (Write) node)
+    setSublabelFromLabel(*this);
     // in a project load or the creation of a node tree, the end of the load does it, once the inputs are connected
     // (forgetSavedChoiceOptions())
     const AppInstancePtr app = getApp();
