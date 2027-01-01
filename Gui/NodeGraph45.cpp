@@ -27,6 +27,7 @@
 #include "NodeGraphPrivate.h"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <vector>
 #include <stdexcept>
@@ -47,12 +48,18 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
+#include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h"
+#include "Engine/FileSystemModel.h"
+#include "Engine/KnobFile.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeUpgrade.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/OutputSchedulerThread.h" // RenderEngine
 #include "Engine/Project.h"
+#include "Engine/ReadNode.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/Settings.h"
 #include "Engine/ViewIdx.h"
@@ -713,6 +720,110 @@ NodeGraph::onReplaceNodeDialogFinished(bool accepted)
     pushUndoCommand(command);
     if ( const NodeGuiPtr gui = std::dynamic_pointer_cast<NodeGui>( newNode->getNodeGui() ) ) {
         selectNode(gui, false);
+    }
+}
+
+std::string
+getWrittenFile(const NodePtr& node)
+{
+    const EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
+    if ( !effect || !effect->isWriter() ) {
+        return std::string();
+    }
+    const KnobOutputFilePtr file = std::dynamic_pointer_cast<KnobOutputFile>( node->getKnobByName(kOfxImageEffectFileParamName) );
+
+    return file ? file->getValue() : std::string();
+}
+
+// Creates the Read node of file, which writeNode writes
+static NodePtr
+createReadNodeOfWrittenFile(const NodePtr& writeNode,
+                            const std::string& file,
+                            CreateNodeArgs& args)
+{
+    const AppInstancePtr app = writeNode->getApp();
+    std::string canonicalFile = file;
+    SequenceParsing::SequenceFromPattern sequence;
+
+    app->getProject()->canonicalizePath(canonicalFile);
+    FileSystemModel::filesListFromPattern(canonicalFile, &sequence);
+    const NodePtr readNode = app->createReader(file, args);
+    KnobIntPtr frameRange;
+    if (readNode) {
+        frameRange = std::dynamic_pointer_cast<KnobInt>( readNode->getKnobByName(kReaderParamNameOriginalFrameRange) );
+    }
+    if ( !sequence.empty() || !frameRange || (frameRange->getDimension() != 2) ) {
+        return readNode;
+    }
+    // Not rendered yet: the frames that the Write node will write, which a Read node doesn't look for again
+    const EffectInstancePtr effect = writeNode->getEffectInstance();
+    double first, last;
+    effect->getFrameRange_public(effect->getHash(), &first, &last, true);
+    if ( ( first <= std::numeric_limits<int>::min() ) || ( last >= std::numeric_limits<int>::max() ) ) {
+        // no limit (e.g. the frames of a generator): the render takes those of the project
+        app->getProject()->getFrameRange(&first, &last);
+    }
+    QString fileName = QString::fromUtf8( file.c_str() );
+    const std::string extension = QtCompat::removeFileExtension(fileName).toLower().toStdString();
+    if ( ReadNode::isVideoReader( appPTR->getReaderPluginIDForFileType(extension) ) ) {
+        // the frames of a video file are numbered from 1, and its reader sets its last frame when it opens the file
+        last = 1 + ( (int)last - (int)first ) / writeNode->getFrameStepKnobValue();
+        first = 1;
+        const KnobIntPtr lastFrame = std::dynamic_pointer_cast<KnobInt>( readNode->getKnobByName("lastFrame") );
+        if (lastFrame) {
+            lastFrame->setValue( (int)last, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, nullptr );
+        }
+    }
+    frameRange->setValues( (int)first, (int)last, ViewSpec::all(), eValueChangedReasonNatronInternalEdited );
+    // the reader says in its metadata whether its image depends on the frame, as for a sequence
+    readNode->getEffectInstance()->refreshMetadata_public(true);
+
+    return readNode;
+}
+
+void
+NodeGraph::createReadNodesFromSelectedWriteNodes()
+{
+    // before the creations, which change the selection
+    std::vector<std::pair<NodeGuiPtr, std::string> > writeNodes;
+    for (NodesGuiList::const_iterator it = _imp->_selection.begin(); it != _imp->_selection.end(); ++it) {
+        const std::string file = getWrittenFile( (*it)->getNode() );
+        if ( !file.empty() ) {
+            writeNodes.push_back( std::make_pair(*it, file) );
+        }
+    }
+    // as the menu item, disabled then: its shortcut does nothing
+    if ( writeNodes.empty() ) {
+        return;
+    }
+    // with the undo groups of the callbacks of the creations
+    const UndoStep_RAII step( this, tr("Create Read node(s)") );
+    NodesGuiList readNodes;
+    for (std::size_t i = 0; i < writeNodes.size(); ++i) {
+        const NodeGuiPtr& writeNode = writeNodes[i].first;
+        // below the Write node, and below the nodes already there
+        const double spacing = writeNode->boundingRect().height();
+        QRectF rect = writeNode->mapToScene( writeNode->boundingRect() ).boundingRect();
+        do {
+            rect.translate(0., 2. * spacing);
+        } while ( std::any_of( _imp->_nodes.begin(), _imp->_nodes.end(), [&rect](const NodeGuiPtr& n) {
+            return n->isVisible() && !dynamic_cast<BackdropGui*>( n.get() ) &&
+                   rect.intersects( n->mapToScene( n->boundingRect() ).boundingRect() );
+        } ) );
+
+        CreateNodeArgs args( PLUGINID_NATRON_READ, getGroup() );
+        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, rect.x(), 0);
+        args.setProperty<double>(kCreateNodeArgsPropNodeInitialPosition, rect.y(), 1);
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        const NodePtr readNode = createReadNodeOfWrittenFile(writeNode->getNode(), writeNodes[i].second, args);
+        const NodeGuiPtr readNodeGui = readNode ? std::dynamic_pointer_cast<NodeGui>( readNode->getNodeGui() ) : NodeGuiPtr();
+        if (readNodeGui) {
+            readNodes.push_back(readNodeGui);
+        }
+    }
+    if ( !readNodes.empty() ) {
+        pushUndoCommand( new AddMultipleNodesCommand(this, readNodes) );
     }
 }
 

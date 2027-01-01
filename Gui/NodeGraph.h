@@ -276,6 +276,9 @@ public Q_SLOTS:
     // connections, as one undo step (#784)
     void replaceSelectedNode();
 
+    // create a Read node of the file of each selected Write node that has one, below it, as one undo step (#545)
+    void createReadNodesFromSelectedWriteNodes();
+
     void expandSelectedGroups();
 
     ///All these actions also work for backdrops
