@@ -639,6 +639,13 @@ public:
 
     virtual void renderAllViewers(bool /* canAbort*/) {}
 
+    /**
+     * @brief Called before the viewers and the previews render because a parameter, a shape or a track of node changed
+     * (EffectInstance::evaluate()). Returns true if the GUI holds these renders back, because the change comes from the
+     * drag of an overlay and the user wants a render only at its end: the GUI then starts them itself.
+     **/
+    virtual bool holdRenders(const NodePtr& /*node*/) { return false; }
+
     virtual void abortAllViewers() {}
 
     virtual void refreshAllPreviews() {}
