@@ -15,7 +15,8 @@ for plugin in (RAMP, GRADE):
     require_plugin(plugin)
 
 GAINS = {"Viewer1": 0.25, "Viewer2": 0.5}
-TOL = 0.004  # a zoomed-out viewer reads the colours from a mipmap level: the average of a few pixels
+PIXEL = 4  # the size of a pixel of the mipmap level that the viewers show, from which they read the colours
+TOL = 2e-5  # the information bar shows 5 decimals
 ramp = app.createNode(RAMP)
 grades = {}
 for name in sorted(GAINS):
@@ -29,7 +30,7 @@ for name in sorted(GAINS):
     check(viewer.connectInput(0, grades[name]), "%s is not connected" % name)
     wait_idle()
     show_tab(name)
-    fit_viewer(name)
+    align_viewer(name, PIXEL, 256, 128)
 
 
 def info_red(name):
@@ -70,7 +71,7 @@ target = app.createNode(GRADE)
 white = target.getParam("white")
 arm_picker(target, "white")
 click_widget("viewerSync")
-wait_idle()
+align_viewer("Viewer1", PIXEL, 256, 128)  # the panel may have resized the viewers; synchronized, Viewer2 follows
 
 
 def check_pick(expected, what):
@@ -94,7 +95,7 @@ for modifiers, from_input in (("Ctrl+Alt", True), ("Ctrl", False)):
     NatronGuiTest.penEvent("Viewer1", "press", 400.5, 128.5, "left", modifiers)
     NatronGuiTest.penEvent("Viewer1", "release", 400.5, 128.5, "left", modifiers)
     wait_idle()
-    x = int(re.match(r"x=(-?\d+)", re.sub(r"<[^>]*>", "", find_widget("infoMouse").text()).strip()).group(1)) + 0.5
+    x = pixel_center(400.5, PIXEL)
     check_pick({n: x / 512.0 * (1.0 if from_input else GAINS[n]) for n in GAINS}, "%s+click" % modifiers)
 
 # the viewers stay synchronized after a press on the button released outside it: the button is still on

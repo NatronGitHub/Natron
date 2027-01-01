@@ -373,6 +373,9 @@ sizes, for example ``xvfb-run -a -s "-screen 0 1024x768x24" ctest -L gui -R <nam
 viewer or node graph (shapes and handles a few hundred pixels apart, a long graph) first calls
 ``give_viewer_room()`` or ``give_graph_room()`` of ``natrontest.py``, which give its pane most of the window, as a
 drag of the splitter's handle does. A test of the layout itself, or of a small viewer, keeps the default layout.
+A mouse position is that of a widget pixel, several image pixels in a viewer zoomed out to fit its image, so a test that
+picks the color of a precise pixel, or of a rectangle, calls ``align_viewer()``, which makes each widget pixel cover one
+pixel of the displayed mipmap level, and not ``fit_viewer()``.
 
 During a playback, which is never idle, ``process()`` processes the events for a given time without waiting until
 the GUI is idle, ``check_playback_runs()`` fails unless the current frame changes, and

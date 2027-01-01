@@ -33,10 +33,11 @@ GAIN = 0.25
 for c in range(3):
     grade.getParam("multiply").setValue(GAIN, c)
 viewer.connectInput(0, grade)
-fit_viewer()
+PIXEL = 4  # the size of a pixel of the mipmap level that the viewer shows now, from which it reads the colours
+align_viewer("Viewer1", PIXEL, 256, 128)
 Y = 128.5
 VIEWER_NAME = "Viewer1"  # the viewer that the functions below use
-TOL = 0.004  # the colour of a zoomed-out viewer is read from a mipmap level: the average of a few pixels
+TOL = 2e-5  # the information bar shows 5 decimals
 
 
 def info_text(name):
@@ -52,10 +53,10 @@ def info_red():
 
 
 def hover(px):
-    """Move the pointer to px: the x of the centre of the pixel that the info bar shows under it."""
+    """Move the pointer to px: the x of the centre of the pixel under it, of the mipmap level."""
     NatronGuiTest.penEvent(VIEWER_NAME, "move", px, Y, "none")
     wait_idle()
-    return int(re.match(r"x=(-?\d+)", info_text("infoMouse")).group(1)) + 0.5
+    return pixel_center(px, PIXEL)
 
 
 def pick(px, modifiers):
@@ -65,6 +66,12 @@ def pick(px, modifiers):
     NatronGuiTest.penEvent(VIEWER_NAME, "release", px, Y, "left", modifiers)
     wait_idle()
     return x / 512.0
+
+
+def pick_rectangle(x1, x2, modifiers):
+    """A drag with modifiers that picks the average of the pixels of x = x1..x2, multiples of their size."""
+    NatronGuiTest.drag(VIEWER_NAME, x1, 64, x2, 192, steps=8, modifiers=modifiers)
+    wait_idle()
 
 
 def end_picking(px=64.5):
@@ -103,14 +110,13 @@ check_close(info_red(), value, TOL, "the pointer after the picking")
 NatronGuiTest.penEvent(VIEWER_NAME, "press", 100.5, Y, "left", "Ctrl+Alt")
 NatronGuiTest.penEvent(VIEWER_NAME, "move", 300.5, Y, "left", "Ctrl+Alt")
 wait_idle()
-check_close(info_red(), 300.5 / 512.0, 0.01, "Ctrl+Alt+drag to x = 300")
+check_close(info_red(), pixel_center(300.5, PIXEL) / 512.0, TOL, "Ctrl+Alt+drag to x = 300")
 NatronGuiTest.penEvent(VIEWER_NAME, "release", 300.5, Y, "left", "Ctrl+Alt")
 end_picking()
 
 # Ctrl+Alt+Shift+drag: the average of the rectangle x = 192..320, 0.5 in the ramp; then Ctrl+Shift+drag, of the image
 for modifiers, expected in (("Ctrl+Alt+Shift", 0.5), ("Ctrl+Shift", 0.5 * GAIN)):
-    NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers=modifiers)
-    wait_idle()
+    pick_rectangle(192, 320, modifiers)
     check_kept(expected, "%s+drag over x = 192..320" % modifiers)
     end_picking()
 
@@ -131,15 +137,20 @@ for i in range(2):
     print("white point %r, expected %g" % ([white.getValue(c) for c in range(3)], value))
     for c in range(3):
         check_close(white.getValue(c), value, TOL, "the picked white point [%d], pick %d" % (c, i))
-# a rectangle without a pixel (a click without a drag, or a drag inside a pixel) picks nothing, and the picker of the
-# parameter stays on for the next rectangle
-for size in (0, 0.4):
+# a rectangle without a pixel (a click without a drag, or, zoomed in, a drag inside a pixel, on
+# one side of its centre) picks nothing, and the picker of the parameter stays on for the next rectangle
+for size in (0, 0.2):
     white_before = [white.getValue(c) for c in range(3)]
-    NatronGuiTest.drag(VIEWER_NAME, 100.3, 100.3, 100.3 + size, 100.3 + size, steps=1, modifiers="Ctrl+Alt+Shift")
+    if size:
+        v = app.getViewer("Viewer1")
+        v.setZoom(8)
+        v.setCenter(100.5, 100.5)
+        wait_idle()
+    NatronGuiTest.drag(VIEWER_NAME, 100.05, 100.05, 100.05 + size, 100.05 + size, steps=1, modifiers="Ctrl+Alt+Shift")
     wait_idle()
     check([white.getValue(c) for c in range(3)] == white_before, "a rectangle of %g pixel set the white point" % size)
-    NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320 + 100 * size, 192, steps=8, modifiers="Ctrl+Alt+Shift")
-    wait_idle()
+    align_viewer("Viewer1", PIXEL, 256, 128)
+    pick_rectangle(192, 320 + 100 * size, "Ctrl+Alt+Shift")
     expected = (192 + 320 + 100 * size) / 2.0 / 512.0
     print("white point %r after a rectangle of %g pixel, expected %g"
           % ([white.getValue(c) for c in range(3)], size, expected))
@@ -152,14 +163,12 @@ check(clear is not None, "no Clear Per-Node Cache in the menus")
 clear.trigger()
 wait_idle()
 white_before = [white.getValue(c) for c in range(3)]
-NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
-wait_idle()
+pick_rectangle(192, 320, "Ctrl+Alt+Shift")
 check([white.getValue(c) for c in range(3)] == white_before,
       "a rectangle set the white point after the cache was cleared")
 app.getViewer("Viewer1").renderCurrentFrame(False)
 wait_idle()
-NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
-wait_idle()
+pick_rectangle(192, 320, "Ctrl+Alt+Shift")
 print("white point %r after a rectangle without an image, expected 0.5" % [white.getValue(c) for c in range(3)])
 for c in range(3):
     check_close(white.getValue(c), 0.5, TOL, "the white point [%d] after a rectangle without an image" % c)
@@ -220,8 +229,7 @@ grade.disconnectInput(0)
 check(grade.connectInput(0, anamorphic), "the Grade is not connected to the Reformat")
 view(grade)
 for modifiers, expected in (("Ctrl+Shift", 0.75 * GAIN), ("Ctrl+Alt+Shift", 0.75)):
-    NatronGuiTest.drag(VIEWER_NAME, 320, 64, 448, 192, steps=8, modifiers=modifiers)
-    wait_idle()
+    pick_rectangle(320, 448, modifiers)
     check_kept(expected, "%s+drag over x = 320..448, pixel aspect ratio 2" % modifiers)
     end_picking()
 grade.disconnectInput(0)
@@ -288,7 +296,7 @@ wait_idle()
 tabs = find_widgets(lambda w: w.metaObject().className() == "Natron::ViewerTab" and w.objectName() != "Viewer1")
 check(len(tabs) == 1, "%d viewers besides Viewer1" % len(tabs))
 show_tab(tabs[0].objectName())  # the name of its tab is not that of the viewer
-fit_viewer(VIEWER_NAME)
+align_viewer(VIEWER_NAME, PIXEL, 256, 128, "%s.%s" % (group.getScriptName(), VIEWER_NAME))
 check_close(hover(400.5) / 512.0 * GAIN, info_red(), TOL, "the pointer in the Viewer of the Group")
 check_kept(pick(400.5, "Ctrl+Alt"), "Ctrl+Alt+click in the Viewer of the Group")
 end_picking()
@@ -314,15 +322,17 @@ check(top.connectInput(0, full_scale), "the Grade is not connected to the full-s
 for c in range(3):
     top.getParam("multiply").setValue(GAIN, c)
 view(top)
-app.getViewer("Viewer1").setZoom(0.12)
-app.getViewer("Viewer1").setCenter(256.0, 128.0)
-wait_idle()
+PIXEL = 8
+align_viewer("Viewer1", PIXEL, 256, 128)
 for px in (200.5, 400.5):
     value = pick(px, "Ctrl+Alt") * 0.5
     print("Ctrl+Alt+click, zoomed out: %g, expected %g" % (info_red(), value))
-    check_close(info_red(), value, 8.0 / 512.0, "Ctrl+Alt+click on the Grade, zoomed out")
+    # not TOL: the image goes through 16 bits. If a column of the 8x8 pixels were missing, the value would be
+    # 1/8 smaller: 0.025 at x = 200
+    check_close(info_red(), value, 0.004, "Ctrl+Alt+click on the Grade, zoomed out")
     end_picking()
-fit_viewer()
+PIXEL = 4
+align_viewer("Viewer1", PIXEL, 256, 128)
 
 # a pick on the ramp, which has no input, also ends an earlier pick: the viewer is painted again, without its mark, and
 # the info bar follows the pointer again; the same with a rectangle
@@ -355,8 +365,7 @@ NatronGuiTest.penEvent(VIEWER_NAME, "release", 100.5, Y, "left", "Ctrl+Alt")
 gl[0].removeEventFilter(paints)
 for px in (100.5, 300.5):
     check_close(hover(px) / 512.0, info_red(), TOL, "the pointer after a Ctrl+Alt+click on the ramp")
-NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
-wait_idle()
+pick_rectangle(192, 320, "Ctrl+Alt+Shift")
 for px in (100.5, 300.5):
     check_close(hover(px) / 512.0, info_red(), TOL, "the pointer after a Ctrl+Alt+Shift+drag on the ramp")
 
@@ -399,8 +408,7 @@ open_settings_panel(grade)
 mouse_click(swatches[0], swatches[0].width() // 2, swatches[0].height() // 2)
 wait_idle()
 check_wipe(pick(400.5, "Ctrl+Alt"), "Ctrl+Alt+click")
-NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
-wait_idle()
+pick_rectangle(192, 320, "Ctrl+Alt+Shift")
 check_wipe(0.5, "Ctrl+Alt+Shift+drag")
 end_picking()
 
@@ -428,6 +436,5 @@ def check_following(what):
 
 pick(400.5, "Ctrl+Alt")
 check_following("Ctrl+Alt+click")
-NatronGuiTest.drag(VIEWER_NAME, 192, 64, 320, 192, steps=8, modifiers="Ctrl+Alt+Shift")
-wait_idle()
+pick_rectangle(192, 320, "Ctrl+Alt+Shift")
 check_following("Ctrl+Alt+Shift+drag")
