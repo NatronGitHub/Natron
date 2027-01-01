@@ -1764,7 +1764,7 @@ RotoPanel::onItemDoubleClicked(QTreeWidgetItem* item,
                 color.setAlphaF(oc[3]);
                 dialog.setCurrentColor(color);
                 QObject::connect( &dialog, SIGNAL(currentColorChanged(QColor)), this, SLOT(onItemColorDialogEdited(QColor)) );
-                if ( dialog.exec() ) {
+                if ( GuiApplicationManager::execModalDialog(&dialog) ) {
                     color = dialog.selectedColor();
                     oc[0] = color.redF();
                     oc[1] = color.greenF();
@@ -1804,7 +1804,7 @@ RotoPanel::onItemDoubleClicked(QTreeWidgetItem* item,
                 color.setRgbF(shapeColor[0], shapeColor[1], shapeColor[2]);
                 dialog.setCurrentColor(color);
                 QObject::connect( &dialog, SIGNAL(currentColorChanged(QColor)), this, SLOT(onItemColorDialogEdited(QColor)) );
-                if ( dialog.exec() ) {
+                if ( GuiApplicationManager::execModalDialog(&dialog) ) {
                     color = dialog.selectedColor();
                     shapeColor[0] = color.redF();
                     shapeColor[1] = color.greenF();

@@ -1596,7 +1596,7 @@ DockablePanel::onColorButtonClicked()
     }
     QObject::connect( &dialog, SIGNAL(currentColorChanged(QColor)), this, SLOT(onColorDialogColorChanged(QColor)) );
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         QColor c = dialog.currentColor();
         Q_EMIT colorChanged(c);
     } else {
@@ -1629,7 +1629,7 @@ DockablePanel::onOverlayButtonClicked()
     }
     QObject::connect( &dialog, SIGNAL(currentColorChanged(QColor)), this, SLOT(onOverlayColorDialogColorChanged(QColor)) );
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         QColor c = dialog.currentColor();
         {
             QMutexLocker locker(&_imp->_currentColorMutex);
@@ -1799,7 +1799,7 @@ DockablePanel::onManageUserParametersActionTriggered()
     }
     ManageUserParamsDialog dialog(this, this);
 
-    ignore_result( dialog.exec() );
+    ignore_result( GuiApplicationManager::execModalDialog(&dialog) );
 }
 
 void

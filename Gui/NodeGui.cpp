@@ -38,6 +38,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QLayout>
 #include <QAction>
 #include <QThread>
+#include <QPointer>
 #include <QFontMetrics>
 #include <QTextBlockFormat>
 #include <QTextCursor>
@@ -4388,14 +4389,20 @@ NodeGui::showGroupKnobAsDialog(KnobGroup* group)
     assert(group);
     bool showDialog = group->getValue();
     if (showDialog) {
-        _activeNodeCustomModalDialog = new GroupKnobDialog(getDagGui()->getGui(), group);
-        _activeNodeCustomModalDialog->move( GuiTest::cursorPos() );
-        int accepted = _activeNodeCustomModalDialog->exec();
-        Q_UNUSED(accepted);
+        // a QPointer: the group set to false while its dialog is open (by a plug-in or a callback) closes the dialog
+        // from a nested call (the else branch), which clears _activeNodeCustomModalDialog and deletes the dialog later
+        QPointer<NATRON_PYTHON_NAMESPACE::PyModalDialog> dialog = new GroupKnobDialog(getDagGui()->getGui(), group);
+        _activeNodeCustomModalDialog = dialog;
+        dialog->move( GuiTest::cursorPos() );
+        ignore_result( dialog->exec() ); // (PyModalDialog::exec() gives the activation back)
         // Notify dialog closed
         group->onValueChanged(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, 0);
-        _activeNodeCustomModalDialog->deleteLater();
-        _activeNodeCustomModalDialog = 0;
+        if (dialog) {
+            dialog->deleteLater();
+        }
+        if (_activeNodeCustomModalDialog == dialog) {
+            _activeNodeCustomModalDialog = 0;
+        }
     } else if (_activeNodeCustomModalDialog) {
         _activeNodeCustomModalDialog->close();
         _activeNodeCustomModalDialog->deleteLater();

@@ -1405,7 +1405,7 @@ GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
     box.setDefaultButton(QMessageBox::Yes);
     box.setEscapeButton(QMessageBox::Cancel);
     ShowingDialogScope showingDialog(*_imp);
-    const int ret = box.exec();
+    const int ret = GuiApplicationManager::execModalDialog(&box);
     switch (ret) {
     case QMessageBox::Yes:
         return eMissingPluginsActionPlaceholder;

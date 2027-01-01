@@ -136,7 +136,9 @@ private:
     bool dirty;
     bool altered;
     bool linked;
-    bool uncommittedEdit; // text typed since the last Return or focus out (editingFinished())
+    // text typed since the last Return or real focus out (editingFinished()), kept by a focus out that returns
+    // (isFocusReturning())
+    bool uncommittedEdit;
     bool committedSinceFocusIn; // Return (editingFinished()) since the field got the focus
 };
 
