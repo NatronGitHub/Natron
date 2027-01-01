@@ -57,6 +57,12 @@ public:
     virtual bool isViewerUIVisible() const = 0;
 
     /**
+     * @brief Whether the key event that the viewer handles is an automatic repeat of a key held down. The shortcut of a
+     * parameter in the viewer triggers it at each repeat.
+     **/
+    virtual bool isHandlingKeyRepeat() const { return false; }
+
+    /**
      * @brief Must return the current scale factor applied to the viewport. (Screen pixels / image pixels)
      **/
     virtual double getZoomFactor() const = 0;

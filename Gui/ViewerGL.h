@@ -154,6 +154,8 @@ public:
 
     virtual void clearPartialUpdateTextures() OVERRIDE FINAL;
     virtual bool isViewerUIVisible() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool isHandlingKeyRepeat() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    void setHandlingKeyRepeat(bool isRepeat);
 
     /**
      *@brief Copies the data stored in the  RAM buffer into the currently

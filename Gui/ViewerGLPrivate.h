@@ -197,6 +197,7 @@ struct ViewerGL::Implementation
     ///////Picker info, used only by the main-thread
     PickerStateEnum pickerState;
     QPointF lastPickerPos;
+    bool isHandlingKeyRepeat = false; //< see ViewerGL::isHandlingKeyRepeat()
     QRectF pickerRect;
     bool pickerRectFromInput; //< the rectangle picks from the input of the viewed node
 

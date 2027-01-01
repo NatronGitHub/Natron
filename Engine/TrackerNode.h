@@ -134,6 +134,9 @@ public:
 
     virtual void onKnobsLoaded() OVERRIDE FINAL;
 
+    /// Refreshes the overlay after the undo or the redo of an edit of tracks (EditTracksCommand)
+    void onTracksEdited();
+
 private:
 
     virtual void getPluginShortcuts(std::list<PluginActionShortcut>* shortcuts) OVERRIDE FINAL;

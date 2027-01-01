@@ -362,6 +362,8 @@ public:
     int shiftDown;
     int altDown;
     TrackerMouseStateEnum eventState;
+    // The edits of a drag are one undo step, and so are the nudges of a key held down: each has its number
+    unsigned int lastStep, dragStep, nudgeStep;
     TrackerDrawStateEnum hoverState;
     TrackMarkerPtr interactMarker, hoverMarker;
 
@@ -446,6 +448,9 @@ public:
      **/
     bool nudgeSelectedTracks(int x, int y);
 
+
+    /// The text of the undo step of the current drag (eventState)
+    std::string getDragText() const;
 
     void transformPattern(double time, TrackerMouseStateEnum state, const Point& delta);
 

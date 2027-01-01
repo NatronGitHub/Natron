@@ -196,6 +196,9 @@ public:
                               int dimension,
                               bool isSlave) OVERRIDE FINAL;
 
+    /// Whether a tracking, which writes the keyframes from its own threads, runs on this track
+    bool isTracking() const;
+
     void notifyTrackingStarted();
     void notifyTrackingEnded();
 

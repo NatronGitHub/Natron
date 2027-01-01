@@ -42,6 +42,12 @@ def tracks():
 
 check(tracks() == [], "a new Tracker has %d tracks" % len(tracks()))
 
+# without a track, and so without its magnified view, the keys that nudge the selected tracks do nothing (an assertion
+# failed)
+for key in ("Up", "Down", "Left", "Right"):
+    NatronGuiTest.sendKey("Viewer1", key)
+wait_idle()
+
 # Add Track, then a click on the corner
 click_widget("addTrack")
 wait_idle()
