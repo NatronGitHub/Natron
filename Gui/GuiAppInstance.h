@@ -198,6 +198,8 @@ public:
     virtual void updateProjectLoadStatus(const QString& str) OVERRIDE FINAL;
     virtual void closeLoadProjectSplashScreen() OVERRIDE FINAL;
     virtual void renderAllViewers(bool canAbort) OVERRIDE FINAL;
+    // not while a RotoPaint stroke is painted: its render shows the stroke
+    virtual bool holdRenders(const NodePtr& node) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void refreshAllPreviews() OVERRIDE FINAL;
     virtual void abortAllViewers() OVERRIDE FINAL;
     virtual void queueRedrawForAllViewers() OVERRIDE FINAL;

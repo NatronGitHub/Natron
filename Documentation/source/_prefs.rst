@@ -182,7 +182,7 @@ When checked, opens-up a file dialog when creating a Write node
 
 **Refresh viewer only when editing is finished**
 
-When checked, the viewer triggers a new render only when mouse is released when editing parameters, curves or the timeline. This setting doesn’t apply to roto splines editing.
+When checked, the viewer triggers a new render only when mouse is released when editing parameters, curves, the timeline or the overlays of the viewer (handles, tracks), also those of the nodes whose Interactive parameter is checked. A playback pauses during the drag of an overlay. Roto shapes are always rendered when the mouse is released, and the strokes of RotoPaint while they are painted.
 
 **Linear color pickers**
 

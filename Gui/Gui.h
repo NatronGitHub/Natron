@@ -471,6 +471,10 @@ public:
     /// Renders the current frame of the visible viewers, except `except` (a viewer being removed) if given
     void renderAllViewers(bool canAbort, const ViewerTab* except = nullptr);
 
+    /// Whether the overlay drag of a viewer holds back the renders that a change of node asks for
+    /// (ViewerTab::holdRenders())
+    bool holdRenders(const NodePtr& node, bool isPainting);
+
     void abortAllViewers();
 
     void toggleAutoHideGraphInputs();
