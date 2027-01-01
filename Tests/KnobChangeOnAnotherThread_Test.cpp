@@ -335,6 +335,43 @@ TEST(KnobChangeOnAnotherThread, QueuedValueChangeMarksTheProject)
     EXPECT_TRUE( marksTheProject(holder) ) << "a dequeued value that changed the knob didn't mark the project";
 }
 
+// A save rebases the file paths of the nodes on the new folder of the project, in a KnobHolder::UnchangedValuesScope:
+// that doesn't mark the project modified, also from another thread, whose changes are handled later, or during a render,
+// which queues them; but an edit made before it in the same bracket or render does
+TEST(KnobChangeOnAnotherThread, UnchangedValuesScopeDoesntMarkTheProject)
+{
+    for (const bool rendering : { false, true }) {
+        for (const bool edited : { false, true }) {
+            SCOPED_TRACE(std::string(rendering ? "during a render" : "no render") + (edited ? ", after an edit" : ""));
+            ChangeCountingHolder holder;
+            holder.initializeKnobsPublic();
+            KnobIntPtr knob = AppManager::createKnob<KnobInt>(&holder, std::string("value"), 1);
+            knob->setName("value");
+            knob->setValue(5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+            holder.projectMarks.clear();
+
+            holder.setCanSetValue(!rendering);
+            {
+                NatronTest::JoiningThread thread([&]() {
+                    KnobChanges_RAII changes(&holder);
+                    if (edited) {
+                        knob->setValue(6, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, NULL);
+                    }
+                    const KnobHolder::UnchangedValuesScope unchanged( knob.get() );
+                    knob->setValue(7, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, NULL);
+                });
+            }
+            holder.setCanSetValue(true);
+            KnobHolder::handleChangesPostedToMainThread();
+            holder.dequeueValuesSet();
+            KnobHolder::handleChangesPostedToMainThread();
+            EXPECT_EQ( 7, knob->getValue() );
+            EXPECT_FALSE( holder.projectMarks.empty() ) << "the change was not evaluated";
+            EXPECT_EQ( edited, marksTheProject(holder) );
+        }
+    }
+}
+
 // The knob changed handler of queued values that leave their knob as it was sets another knob: that knock-on change
 // marks the project modified (the UnchangedValuesScope covers the dequeued knob only)
 TEST(KnobChangeOnAnotherThread, KnockOnChangeOfUnchangedQueuedValuesMarksTheProject)

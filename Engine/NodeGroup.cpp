@@ -1313,6 +1313,8 @@ NodeCollection::fixRelativeFilePaths(const std::string& projectPathName,
         changes.emplace_back(nodes[i].first.get(), blockEval);
     }
     for (std::size_t i = 0; i < fixed.size(); ++i) {
+        // the same file: not a change of the project
+        const KnobHolder::UnchangedValuesScope unchanged(fixed[i].first);
         fixed[i].first->setValue(fixed[i].second);
     }
     for (KnobChanges_RAII& block : changes) {
