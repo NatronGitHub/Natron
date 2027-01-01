@@ -205,6 +205,8 @@ ActionWithShortcut::ActionWithShortcut(const std::string & group,
     }
     appPTR->addShortcutAction(_group, actionIDStr, this);
     setShortcutContext(Qt::WindowShortcut);
+    // by default, Qt hides the keys in the context menus on macOS
+    setShortcutVisibleInContextMenu(true);
     setText( tr( actionDescription.c_str() ) );
 }
 
@@ -237,6 +239,8 @@ ActionWithShortcut::ActionWithShortcut(const std::string & group,
     }
 
     setShortcutContext(Qt::WindowShortcut);
+    // by default, Qt hides the keys in the context menus on macOS
+    setShortcutVisibleInContextMenu(true);
     setText( tr( actionDescription.c_str() ) );
 }
 
