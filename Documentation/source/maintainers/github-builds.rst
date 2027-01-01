@@ -899,6 +899,12 @@ commits, or the list is empty, the job fails and nothing is deleted, and a
 failed prune fails it too (:doc:`sdk-source-mirror`).
 ``publish_weekly_test.sh`` tests it with a fake ``gh``, in ``ci.yml``.
 
+The page of natron-weekly starts with a table of links to the latest build of
+each platform (the stable names of natron_testing). The text is maintained by
+hand, with ``gh release edit natron-weekly --notes-file <file>``, and
+``publish_weekly.sh`` has a copy, for the page that it makes if the release
+doesn't exist: change both.
+
 .. _maint-tutorial-projects:
 
 The tutorial projects
@@ -1053,7 +1059,7 @@ to the x86_64 ones (and by hand with its ``msystem`` input); its package
 repository is built by hand (the ``msystem`` input of
 ``build_pacman_repo.yml``), and ``windows_arm64.yml`` runs its unit tests by
 hand. ARM64 isn't released yet: its weekly packages are published on
-``natron_testing`` only.
+``natron_testing`` and ``natron-weekly`` only.
 
 On x86-64, Natron, the plug-ins and Natron's own MSYS2 packages are built for
 x86-64-v2 (``-march=x86-64-v2 -mtune=generic``: SSE4.2, POPCNT), Natron 2.6's

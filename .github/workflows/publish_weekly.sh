@@ -101,8 +101,33 @@ fi
 # the package with its key (one gh upload: no order among them)
 "$dir/attach_to_prerelease.sh" -r "$build" "$stable" natron_testing "${files[@]}" ${key[@]+"${key[@]}"}
 
-"$dir/sdk_release.sh" upload -t "Natron weekly builds" \
-    -N "Dated weekly packages of Natron RB-2.6 with their Natron-Tests results, kept 30 days (the two newest of each platform and architecture are always kept). The latest ones are also on natron_testing, under stable names. Not releases. See \"The natron-weekly pre-release\" in Documentation/source/maintainers/github-builds.rst. Source code: SOURCES.txt in each package; the assets Natron-<commit>-* (the commit in its name) of the natron-sources release, with the upstream files on the natron-sources-upstream-<N> releases, uploaded with the packages; and the folder Natron-<commit> of https://sourceforge.net/projects/natron/files/Third_Party/Sources/." \
+# the page of a new natron-weekly (an existing one keeps its text, maintained by hand: change both)
+# (read returns 1 at the end of the text)
+IFS= read -r -d '' weekly_notes << 'EOF' || true
+Weekly test builds of Natron RB-2.6 (the future 2.6). These are not releases.
+
+## Latest builds
+
+| System | Processor | Download |
+|---|---|---|
+| **Windows** 10 or later | x86-64 | [Installer](https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Windows-x86_64-Setup.exe) or [portable zip](https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Windows-x86_64.zip) |
+| **Windows** 11 | ARM64 | [Installer](https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Windows-arm64-Setup.exe) or [portable zip](https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Windows-arm64.zip) |
+| **macOS** 14 or later | Apple Silicon (arm64) | [Disk image](https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-macOS-arm64.dmg) |
+| **macOS** 14 or later | Intel (x86-64) | [Disk image](https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-macOS-x86_64.dmg) |
+| **Linux** (glibc 2.34 or later) | x86-64 | [Portable archive](https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Linux-x86_64.tar.xz) |
+| **Linux** (glibc 2.34 or later) | aarch64 | [Portable archive](https://github.com/NatronGitHub/Natron/releases/download/natron_testing/Natron-RB-2.6-Linux-aarch64.tar.xz) |
+
+These links always give the latest build. On Linux, extract the archive and run `Natron` in the extracted folder; it does not need installing. The full requirements and the test results of these builds are on [natron_testing](https://github.com/NatronGitHub/Natron/releases/tag/natron_testing).
+
+## Older builds
+
+The assets below are the dated packages (`Natron-RB-2.6-<system>-<processor>-<date>-<commit>`) with their Natron-Tests results. They are kept 30 days, and the two newest of each system and processor are always kept. See "The natron-weekly pre-release" in Documentation/source/maintainers/github-builds.rst.
+
+## Source code
+
+`SOURCES.txt` in each package says where its source code is: the assets `Natron-<commit>-*` (the commit in its name) of the [natron-sources](https://github.com/NatronGitHub/Natron/releases/tag/natron-sources) release, with the upstream files on the `natron-sources-upstream-<N>` releases, uploaded with the packages; and the folder `Natron-<commit>` of https://sourceforge.net/projects/natron/files/Third_Party/Sources/.
+EOF
+"$dir/sdk_release.sh" upload -t "Natron weekly builds" -N "$weekly_notes" \
     -s -unit_tests_failures.zip=-tests-failures.zip -s -macos15-unit_tests_failures.zip=-macos15-tests-failures.zip \
     -b "$build" -a "$stable-$BUILD_DATE-${GITHUB_SHA:0:7}" natron-weekly \
     "${files[@]}" ${m15[@]+"${m15[@]}"} ${key[@]+"${key[@]}"}
