@@ -132,10 +132,21 @@ void
 LineEdit::focusOutEvent(QFocusEvent* e)
 {
     const bool committed = committedSinceFocusIn;
+    const bool edited = uncommittedEdit;
 
     QLineEdit::focusOutEvent(e); // editingFinished(), also when the field gets the focus back later
-    // the field keeps its state until the focus returns, else the next focus in starts afresh, whatever its reason
-    committedSinceFocusIn = isFocusReturning(e) ? committed : false;
+    // the field keeps its state until the focus returns, else the next focus in starts afresh, whatever its reason:
+    // text typed before a dialog opened is still being typed when the dialog closes, also after an earlier Return in
+    // the same focus, so the field keeps the focus that its window gives back (keepsHoverFocus(),
+    // Gui::isFieldFocusKeptInWindow()), also from the pointer over its panel
+    if ( isFocusReturning(e) ) {
+        committedSinceFocusIn = committed;
+        uncommittedEdit = edited;
+    } else {
+        // (Qt 6's QLineEdit emits no editingFinished() when nothing was typed since a focus out that returned)
+        committedSinceFocusIn = false;
+        uncommittedEdit = false;
+    }
 }
 
 void

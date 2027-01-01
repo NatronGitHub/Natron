@@ -1,5 +1,5 @@
 # NatronGuiTest: interactive
-# NatronGuiTest: timeout 420 (two modes of delivery, eighteen cases each, under a window manager)
+# NatronGuiTest: timeout 420 (two modes of delivery, twenty-four cases each, under a window manager)
 # With the real keyboard focus, after a modal dialog closes, the field that had the focus before it opened gets it
 # back, and the keys typed then go to that field, where its cursor was (#2852). Before each dialog, 15 is typed in a
 # parameter field of the main window and the cursor moved back between the digits (the dialog's focus out commits the
@@ -9,11 +9,13 @@
 # - the file dialog of a File parameter (Natron's SequenceFileDialog), opened by its button, which takes no focus and
 #   leaves it in the field, and the directory dialog of a Path parameter, opened by its button in the same way, each
 #   cancelled and accepted (each dialog is closed once it is the active window, as a user can: see wait_active());
-# - the dialog of a path table's Add... button answered at once, accepted and cancelled, as a user who presses Return
-#   or Escape as soon as the dialog shows: on macOS, Qt was then left with no active window, which neither
-#   activateWindow() nor a click on the main window gave back;
+# - the same two dialogs and that of a path table's Add... button answered at once, accepted and cancelled, as a user
+#   who presses Return or Escape as soon as the dialog shows: on macOS, Qt was then left with no active window, which
+#   neither activateWindow() nor a click on the main window gave back; and the File and Path dialogs cancelled at once
+#   after a value, Return and more typing in the field: with the pointer still over the open button when the dialog
+#   closes (XTest), the panel under it took the focus that the main window gives back to the field;
 # - a Python modal dialog: one of NatronGui (app.createModalDialog()), and a PySide QDialog without a parent, as
-#   scripts make them;
+#   scripts make them; the NatronGui one and the About window (Help > About) also answered at once;
 # - a dialog over a dialog: a message dialog, and the file dialog of a File parameter of the Python modal dialog,
 #   answered after keys and at once, over that dialog: the field of the Python dialog gets the focus back when the
 #   dialog over it closes, then the field of the main window when the Python dialog closes.
@@ -217,12 +219,19 @@ def check_no_errors(what):
     check(not errors, "%s: %s" % (what, "; ".join(errors)))
 
 
-def start_in_main_field(mode, what, select=False):
+def start_in_main_field(mode, what, select=False, after_return=False):
     """A click in the field of the main window, with 15 typed and not committed yet, the cursor between the digits,
-    or with select, the 5 selected."""
+    or with select, the 5 selected. With after_return, 7 and Return are typed first, in the same focus of the field."""
     field = param_field("tFocusValue", count=1)
     check(field.window() is main, "the field of tFocusValue is not in the main window")
     click_field(mode, field, what)
+    if after_return:
+        field.selectAll()
+        type_keys(mode, "7")
+        type_keys(mode, ["Return"])
+        wait_idle()
+        check(value.getValue() == 7.0, "%s: after 7 and Return, the value is %r" % (what, value.getValue()))
+        check_focus(field, what + ", after 7 and Return")
     field.selectAll()
     type_keys(mode, "15")
     if select:
@@ -413,9 +422,38 @@ def quick_answer(what, chosen, seen):
     return handler(body)
 
 
+def case_quick_dialog(mode, kind, accept):
+    """The file dialog of a File parameter, or the directory dialog of a Path parameter, answered at once (see
+    quick_answer()), from the active main window: the main window is active again after it, and its field has the
+    focus back."""
+    what = "%s, the dialog of a %s parameter answered at once, %s" % (mode, kind, "accepted" if accept else "cancelled")
+    if kind == "File":
+        param, chosen = file_param, os.path.join(scratch, "chosen.png")
+    else:
+        param, chosen = path_param, scratch
+    wait_active(main, what + ", before the dialog", "the main window")
+    # cancelled: after a Return in the field and more typing, the condition in which the panel under the pointer took
+    # the field's focus (LineEdit::focusOutEvent())
+    field = start_in_main_field(mode, what, after_return=not accept)
+    seen = []
+    NatronGuiTest.setDialogAnswers([quick_answer(what, chosen if accept else None, seen)])
+    click_button(mode, open_button(param.getScriptName(), main), what)
+    NatronGuiTest.setDialogAnswers([])
+    wait_idle()
+    check_no_errors(what)
+    check(seen == [False], "%s: the dialog did not close (%r)" % (what, seen))
+    expected = chosen if accept else ""
+    check(param.getValue().rstrip("/") == expected,
+          "%s: the value is %r, not %r" % (what, param.getValue(), expected))
+    wait_active(main, what + ", the dialog closed", "the main window")
+    check_back_in_main_field(mode, field, what)
+    param.setValue("")
+    wait_idle()
+
+
 def case_path_table_root(mode):
-    """"/" chosen at once (see quick_answer()) in the directory dialog of a path table's Add and Edit buttons: the row is
-    "/", not "". The Add button's dialog cancelled at once adds no row. The main window is active again after each."""
+    """"/" chosen at once (see quick_answer()) in the directory dialog of a path table's Add and Edit buttons: the row
+    is "/", not "". The Add button's dialog cancelled at once adds no row. The main window is active again after each."""
     view = [w for w in param_widgets("tFocusPaths", "TableView") if w.window() is main]
     check(len(view) == 1, "%d tables of tFocusPaths" % len(view))
     container = view[0].parentWidget()  # the table and its Add, Remove and Edit buttons
@@ -494,6 +532,29 @@ def case_python_dialog(mode):
     NatronGuiTest.setDialogAnswers([])
     dialog.deleteLater()
     wait_idle()
+    check_back_in_main_field(mode, field, what)
+
+
+def case_quick_window(mode, kind):
+    """A NatronGui modal dialog (PyModalDialog::exec()), or the About window (Gui::showAbout()), closed at once (see
+    quick_answer()), from the active main window: the main window is active again after it, and its field has the
+    focus back."""
+    what = "%s, %s closed at once" % (mode, "a NatronGui modal dialog" if kind == "python" else "the About window")
+    wait_active(main, what + ", before the dialog", "the main window")
+    field = start_in_main_field(mode, what)
+    seen = []
+    NatronGuiTest.setDialogAnswers([quick_answer(what, None, seen)])
+    if kind == "python":
+        dialog = make_python_dialog()
+        dialog.exec_()
+        dialog.deleteLater()
+    else:
+        check(QtCore.QMetaObject.invokeMethod(main, "showAbout"), "%s: showAbout() failed" % what)
+    NatronGuiTest.setDialogAnswers([])
+    wait_idle()
+    check_no_errors(what)
+    check(seen == [False], "%s: the dialog did not close (%r)" % (what, seen))
+    wait_active(main, what + ", the dialog closed", "the main window")
     check_back_in_main_field(mode, field, what)
 
 
@@ -645,11 +706,16 @@ try:
         case_file_dialog(mode, accept=True)
         case_path_dialog(mode)
         case_path_dialog(mode, accept=True)
+        for kind in ["File", "Path"]:
+            case_quick_dialog(mode, kind, accept=True)
+            case_quick_dialog(mode, kind, accept=False)
         case_typed_root(mode)
         case_path_table_root(mode)
         for kind, param in TYPED_PATH_CASES:
             case_typed_path(mode, kind, param)
         case_python_dialog(mode)
+        case_quick_window(mode, "python")
+        case_quick_window(mode, "about")
         case_pyside_dialog(mode)
         case_dialog_over_dialog(mode, "message dialog")
         case_dialog_over_dialog(mode, "file dialog")
