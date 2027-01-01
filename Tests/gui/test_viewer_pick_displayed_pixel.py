@@ -221,4 +221,25 @@ check(shown.getPixelAspectRatio() == 2.0, "the pixel aspect ratio is %g" % shown
 i, j = place(1.0, 0, 0)
 check_pixels(i, j, "pixel aspect ratio 2", par=2)
 
+# in the proxy mode too, the mark of a pick is on the pixel picked: here in the black part of the image
+shown.disconnectInput(0)
+check(shown.connectInput(0, edges), "the Grade is not connected to the edges")
+ui = app.getViewer("Viewer1")
+for proxy in (False, True):
+    ui.setProxyModeEnabled(proxy)
+    wait_idle()
+    i, j = place(8.0, 0, 0)
+    i, j = i - 12, j + 12
+    app.getViewer("Viewer1").redraw()
+    wait_idle()
+    before = displayed(i, j)
+    click(i, j, "Ctrl")
+    ui.redraw()
+    wait_idle()
+    x, y = ui.widgetToCanvas(i + 0.25, j + 0.25)
+    marked = NatronGuiTest.getDisplayedPixel("Viewer1", x, y)[0] > 127
+    compare((before, marked), ((False, False), True), "the mark of the pick, %s" % ("proxy mode" if proxy else "no proxy"))
+    click(i, j)
+ui.setProxyModeEnabled(False)
+
 check(not failures, "%d differences from the pixel displayed: %s" % (len(failures), "; ".join(failures)))

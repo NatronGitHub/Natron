@@ -1106,12 +1106,7 @@ ViewerGL::drawPickerPixel(double screenPixelRatio)
             zoomFactor = _imp->zoomCtx.factor();
         }
 
-        QPointF pos = _imp->lastPickerPos;
-        unsigned int mipmapLevel = getInternalNode()->getMipmapLevel();
-
-        if (mipmapLevel != 0) {
-            pos *= (1 << mipmapLevel);
-        }
+        const QPointF pos = _imp->lastPickerPos; // in canonical coordinates, as the projection
         glColor3f(0.9, 0.7, 0.);
         glPointSize(zoomFactor * screenPixelRatio);
         glBegin(GL_POINTS);
