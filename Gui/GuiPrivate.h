@@ -160,8 +160,6 @@ public:
     // a Gui::giveFocusToNewOverlaysLater() call is queued: one for all the panels opened in one go
     bool _newOverlaysFocusQueued;
 
-    ///Used when all viewers are synchronized to determine which one triggered the sync
-    ViewerTab* _masterSyncViewer;
     ViewerTab* _activeViewer;
 
     ///a list of ptrs to all histograms

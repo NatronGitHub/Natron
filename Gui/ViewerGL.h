@@ -497,6 +497,13 @@ public:
 
     QPointF toZoomCoordinates(const QPointF& position) const;
 
+    // The image position that the widget pixel under widgetPos displays, that of its center: toZoomCoordinates() gives
+    // that of its top left corner for the integer position of a mouse event, which at 100 % may be in the row above.
+    QPointF widgetPixelCenterToZoomCoordinates(const QPointF& widgetPos) const;
+
+    // The widget pixel that displays the image position imgPos
+    QPoint zoomCoordinatesToWidgetPixel(const QPointF& imgPos) const;
+
     QPointF toWidgetCoordinates(const QPointF& position) const;
 
     void getTopLeftAndBottomRightInZoomCoords(QPointF* topLeft, QPointF* bottomRight) const;
@@ -582,7 +589,7 @@ private:
 
     bool checkIfViewPortRoIValidOrRenderForInput(int texIndex);
 
-    bool penMotionInternal(int x, int y, double pressure, double timestamp, QInputEvent* event);
+    bool penMotionInternal(const QPointF& widgetPos, double pressure, double timestamp, QInputEvent* event);
 
     /**
      * @brief Returns the OpenGL handle of the PBO at the given index.
@@ -671,8 +678,8 @@ private:
                          double zoomScreenPixelWidth,
                          double zoomScreenPixelHeight);
 
-    void updateInfoWidgetColorPicker(const QPointF & imgPos,
-                                     const QPoint & widgetPos);
+    // imgPos in canonical coordinates
+    void updateInfoWidgetColorPicker(const QPointF & imgPos);
 
     void updateInfoWidgetColorPickerInternal(const QPointF & imgPos,
                                              const QPoint & widgetPos,
@@ -702,10 +709,10 @@ private:
 
 
     /**
-     * @brief X and Y are in widget coords!
+     * @brief imgPos is in canonical coordinates, see widgetPixelCenterToZoomCoordinates()
      **/
-    bool pickColor(double x, double y, bool pickInput);
-    bool pickColorInternal(double x, double y, bool pickInput, bool setParams); // setParams: see updateRectangleColorPickerInternal()
+    bool pickColor(const QPointF& imgPos, bool pickInput);
+    bool pickColorInternal(const QPointF& imgPos, bool pickInput, bool setParams); // setParams: see updateRectangleColorPickerInternal()
 
 
     static double currentTimeForEvent(QInputEvent* e);

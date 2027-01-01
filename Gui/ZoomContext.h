@@ -388,6 +388,10 @@ public:
                                 double zoomY) const
     {
         assert( std::isfinite(zoomX) && std::isfinite(zoomY) );
+        if ( (_screenWidth <= 0) || (_screenHeight <= 0) ) {
+            // a widget that was never shown: the division below would give NaN
+            return QPointF(0., 0.);
+        }
 
         return QPointF( ( ( zoomX - left() ) / ( right() - left() ) ) * screenWidth(),
                         ( ( zoomY - top() ) / ( bottom() - top() ) ) * screenHeight() );

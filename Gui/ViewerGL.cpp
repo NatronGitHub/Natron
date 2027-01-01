@@ -2026,7 +2026,7 @@ ViewerGL::mousePressEvent(QMouseEvent* e)
     if ( !overlaysCaught && pickColorClick && displayingImage() ) {
         // picker with single-point selection
         _imp->pickerState = ePickerStatePoint;
-        if ( pickColor( e->x(), e->y(), false ) ) {
+        if ( pickColor(widgetPixelCenterToZoomCoordinates( QMouseEventLocalPos(e) ), false) ) {
             _imp->ms = eMouseStatePickingColor;
             mustRedraw = true;
             overlaysCaught = true;
@@ -2036,7 +2036,7 @@ ViewerGL::mousePressEvent(QMouseEvent* e)
     if ( !overlaysCaught && pickInputColorClick && displayingImage() ) {
         // picker with single-point selection
         _imp->pickerState = ePickerStatePoint;
-        if ( pickColor( e->x(), e->y(), true ) ) {
+        if ( pickColor(widgetPixelCenterToZoomCoordinates( QMouseEventLocalPos(e) ), true) ) {
             _imp->ms = eMouseStatePickingInputColor;
             mustRedraw = true;
             overlaysCaught = true;
@@ -2248,7 +2248,7 @@ ViewerGL::mouseMoveEvent(QMouseEvent* e)
 {
     // mouse tracking is on: the pen is up (pressure 0) unless a button is down
     const double pressure = (e->buttons() == Qt::NoButton) ? 0. : 1.;
-    if ( !penMotionInternal(e->x(), e->y(), pressure, currentTimeForEvent(e), e) ) {
+    if ( !penMotionInternal(QMouseEventLocalPos(e), pressure, currentTimeForEvent(e), e) ) {
         QOpenGLWidget::mouseMoveEvent(e);
     }
 } // mouseMoveEvent
@@ -2266,6 +2266,11 @@ static constexpr QTabletEvent::PointerType kTabletPointerPen = QTabletEvent::Pen
 void
 ViewerGL::tabletEvent(QTabletEvent* e)
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QPointF localPos = e->position();
+#else
+    const QPointF localPos = e->posF();
+#endif
     qreal pressure = e->pressure();
     if (pressure <= 0.) {
         // Some tablets seem to return pressure between -0.5 and 0.5
@@ -2301,7 +2306,7 @@ ViewerGL::tabletEvent(QTabletEvent* e)
             // the pen hovers over the tablet (the pressure fix above turns its 0 into 1)
             pressure = 0.;
         }
-        if ( !penMotionInternal(e->x(), e->y(), pressure, currentTimeForEvent(e), e) ) {
+        if ( !penMotionInternal(localPos, pressure, currentTimeForEvent(e), e) ) {
             QOpenGLWidget::tabletEvent(e);
         } else {
             e->accept();
@@ -2314,8 +2319,7 @@ ViewerGL::tabletEvent(QTabletEvent* e)
 }
 
 bool
-ViewerGL::penMotionInternal(int x,
-                            int y,
+ViewerGL::penMotionInternal(const QPointF& widgetPos,
                             double pressure,
                             double timestamp,
                             QInputEvent* e)
@@ -2331,6 +2335,9 @@ ViewerGL::penMotionInternal(int x,
 
     _imp->hasMovedSincePress = true;
 
+    // rounded, as by QMouseEvent::pos()
+    const int x = qRound( widgetPos.x() );
+    const int y = qRound( widgetPos.y() );
     QPointF zoomPos;
 
     // if the picker was deselected, this fixes the picer State
@@ -2349,12 +2356,13 @@ ViewerGL::penMotionInternal(int x,
         zoomScreenPixelHeight = _imp->zoomCtx.screenPixelHeight();
     }
 
-    updateInfoWidgetColorPicker( zoomPos, QPoint(x, y) );
+    const QPointF pixelPos = widgetPixelCenterToZoomCoordinates(widgetPos);
+    updateInfoWidgetColorPicker(pixelPos);
     if ( _imp->viewerTab->isViewersSynchroEnabled() ) {
         const std::list<ViewerTab*>& allViewers = gui->getViewersList();
         for (std::list<ViewerTab*>::const_iterator it = allViewers.begin(); it != allViewers.end(); ++it) {
             if ( (*it)->getViewer() != this ) {
-                (*it)->getViewer()->updateInfoWidgetColorPicker( zoomPos, QPoint(x, y) );
+                (*it)->getViewer()->updateInfoWidgetColorPicker(pixelPos);
             }
         }
     }
@@ -2574,12 +2582,12 @@ ViewerGL::penMotionInternal(int x,
         break;
     }
     case eMouseStatePickingColor: {
-        pickColor( newClick.x(), newClick.y(), false );
+        pickColor(pixelPos, false);
         mustRedraw = true;
         break;
     }
     case eMouseStatePickingInputColor: {
-        pickColor( newClick.x(), newClick.y(), true );
+        pickColor(pixelPos, true);
         mustRedraw = true;
         break;
     }
@@ -2652,6 +2660,20 @@ ViewerGL::toZoomCoordinates(const QPointF& position) const
 }
 
 QPointF
+ViewerGL::widgetPixelCenterToZoomCoordinates(const QPointF& widgetPos) const
+{
+    return toZoomCoordinates( QPointF(std::floor( widgetPos.x() ) + 0.5, std::floor( widgetPos.y() ) + 0.5) );
+}
+
+QPoint
+ViewerGL::zoomCoordinatesToWidgetPixel(const QPointF& imgPos) const
+{
+    const QPointF pos = toWidgetCoordinates(imgPos);
+
+    return QPoint( (int)std::floor( pos.x() ), (int)std::floor( pos.y() ) );
+}
+
+QPointF
 ViewerGL::toWidgetCoordinates(const QPointF& position) const
 {
     QMutexLocker l(&_imp->zoomCtxMutex);
@@ -2713,24 +2735,22 @@ ViewerGL::updateColorPicker(int textureIndex,
 
     QPointF imgPosCanonical;
     if (!xInitialized || !yInitialized) {
-        if ( !_imp->viewerTab->isViewersSynchroEnabled() ) {
-            pos = mapFromGlobal( GuiTest::cursorPos() );
-            QMutexLocker l(&_imp->zoomCtxMutex);
-            imgPosCanonical = _imp->zoomCtx.toZoomCoordinates( pos.x(), pos.y() );
-        } else {
-            ViewerTab* masterViewer = getViewerTab()->getGui()->getMasterSyncViewer();
-            if (masterViewer) {
-                pos = masterViewer->getViewer()->mapFromGlobal( GuiTest::cursorPos() );
-                imgPosCanonical = masterViewer->getViewer()->toZoomCoordinates(pos);
-            } else {
-                pos = mapFromGlobal( GuiTest::cursorPos() );
-                QMutexLocker l(&_imp->zoomCtxMutex);
-                imgPosCanonical = _imp->zoomCtx.toZoomCoordinates( pos.x(), pos.y() );
+        // synchronized viewers show the position in the viewer under the pointer, which may be at another place of this one
+        const QPoint cursor = GuiTest::cursorPos();
+        const ViewerGL* pointerViewer = this;
+        if ( _imp->viewerTab->isViewersSynchroEnabled() ) {
+            const std::list<ViewerTab*>& allViewers = _imp->viewerTab->getGui()->getViewersList();
+            for (std::list<ViewerTab*>::const_iterator it = allViewers.begin(); it != allViewers.end(); ++it) {
+                const ViewerGL* viewer = (*it)->getViewer();
+                if ( viewer->isVisible() && viewer->rect().contains( viewer->mapFromGlobal(cursor) ) ) {
+                    pointerViewer = viewer;
+                }
             }
         }
+        imgPosCanonical = pointerViewer->widgetPixelCenterToZoomCoordinates( pointerViewer->mapFromGlobal(cursor) );
+        pos = zoomCoordinatesToWidgetPixel(imgPosCanonical);
     } else {
-        QMutexLocker l(&_imp->zoomCtxMutex);
-        imgPosCanonical = _imp->zoomCtx.toZoomCoordinates( pos.x(), pos.y() );
+        imgPosCanonical = widgetPixelCenterToZoomCoordinates(pos);
     }
 
     float r, g, b, a;
@@ -3966,17 +3986,11 @@ ViewerGL::getViewerTab() const
 }
 
 bool
-ViewerGL::pickColorInternal(double x,
-                            double y,
+ViewerGL::pickColorInternal(const QPointF& imgPos,
                             bool pickInput,
                             bool setParams)
 {
     float r, g, b, a;
-    QPointF imgPos;
-    {
-        QMutexLocker l(&_imp->zoomCtxMutex);
-        imgPos = _imp->zoomCtx.toZoomCoordinates(x, y);
-    }
 
     _imp->lastPickerPos = imgPos;
     bool linear = appPTR->getCurrentSettings()->getColorPickerLinear();
@@ -4060,8 +4074,7 @@ ViewerGL::hasInputOfViewedNode() const
 
 // used for the ctrl-click color picker (not the information bar at the bottom of the viewer)
 bool
-ViewerGL::pickColor(double x,
-                    double y,
+ViewerGL::pickColor(const QPointF& imgPos,
                     bool pickInput)
 {
     bool isSync = _imp->viewerTab->isViewersSynchroEnabled();
@@ -4070,7 +4083,7 @@ ViewerGL::pickColor(double x,
         bool res = false;
         const std::list<ViewerTab*>& allViewers = _imp->viewerTab->getGui()->getViewersList();
         for (std::list<ViewerTab*>::const_iterator it = allViewers.begin(); it != allViewers.end(); ++it) {
-            bool ret = (*it)->getViewer()->pickColorInternal(x, y, pickInput, (*it)->getViewer() == this);
+            bool ret = (*it)->getViewer()->pickColorInternal(imgPos, pickInput, (*it)->getViewer() == this);
             if ( (*it)->getViewer() == this ) {
                 res = ret;
             }
@@ -4078,14 +4091,15 @@ ViewerGL::pickColor(double x,
 
         return res;
     } else {
-        return pickColorInternal(x, y, pickInput, true);
+        return pickColorInternal(imgPos, pickInput, true);
     }
 }
 
 void
-ViewerGL::updateInfoWidgetColorPicker(const QPointF & imgPos,
-                                      const QPoint & widgetPos)
+ViewerGL::updateInfoWidgetColorPicker(const QPointF & imgPos)
 {
+    // in this viewer: a synchronized viewer of another height shows the same image position at another place
+    const QPoint widgetPos = zoomCoordinatesToWidgetPixel(imgPos);
     NodePtr rotoPaintNode;
     RotoStrokeItemPtr curStroke;
     bool isDrawing;
@@ -4843,12 +4857,13 @@ ViewerGL::getColorOfImageAtRect(const ImagePtr& image,
         *imgMm = mipmapLevel;
     }
 
-    ///Convert to pixel coords
+    // the pixels whose center is in the rectangle: at 100 %, those that the viewer displays inside it
+    const double scale = 1. / (1 << mipmapLevel);
     RectI rectPixel;
-    rectPixel.x1 = int( std::floor(rect.left() / par) ) >> mipmapLevel;
-    rectPixel.y1 = int( std::floor( rect.bottom() ) ) >> mipmapLevel;
-    rectPixel.x2 = int( std::floor(rect.right() / par) ) >> mipmapLevel;
-    rectPixel.y2 = int( std::floor( rect.top() ) ) >> mipmapLevel;
+    rectPixel.x1 = (int)std::floor(rect.left() * scale / par + 0.5);
+    rectPixel.y1 = (int)std::floor(rect.bottom() * scale + 0.5);
+    rectPixel.x2 = (int)std::floor(rect.right() * scale / par + 0.5);
+    rectPixel.y2 = (int)std::floor(rect.top() * scale + 0.5);
     assert( rect.bottom() <= rect.top() && rect.left() <= rect.right() );
     assert( rectPixel.y1 <= rectPixel.y2 && rectPixel.x1 <= rectPixel.x2 );
     double rSum = 0.;

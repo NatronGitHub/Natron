@@ -299,6 +299,9 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_viewer_pick_input_color``: Ctrl+Alt+click and Ctrl+Alt+Shift+drag, which pick the colour of the input of the
   viewed node: a Grade (also into its own white point), a Dot after it, the disabled Grade, a Merge, a Group, a Viewer
   inside a Group, an input that only renders at full scale, a pixel aspect ratio of 2, a node without input, and a wipe.
+- ``test_viewer_pick_displayed_pixel``: the information bar and the pickers give the pixel displayed under the pointer
+  at 50 %, 100 % and 400 %, with a pixel aspect ratio of 2, and with synchronized viewers of different heights, also
+  after a render; a rectangle averages the pixels displayed inside it.
 - ``test_viewer_pick_input_gil``: Ctrl+Alt+click from a script, while a render of the picked node evaluates an expression.
 - ``test_viewer_synchronized_pick``: the colour pickers with synchronized viewers: each viewer shows the colour of its
   image, the colour parameter gets that of the viewer clicked.
