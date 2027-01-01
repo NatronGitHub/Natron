@@ -237,7 +237,7 @@ createNodeForPresets(const NodeGuiPtr& node,
     for (int i = 0; i < created->getNInputs(); ++i) {
         const std::string label = created->getInputLabel(i);
         for (int j = 0; j < internalNode->getNInputs(); ++j) {
-            const NodePtr input = internalNode->getInput(j);
+            const NodePtr input = internalNode->getRealGuiInput(j); // as drawn: a Group, not the node inside it
             if ( input && (internalNode->getInputLabel(j) == label) ) {
                 created->connectInput(input, i);
                 break;

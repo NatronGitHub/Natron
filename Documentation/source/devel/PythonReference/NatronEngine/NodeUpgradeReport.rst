@@ -61,7 +61,8 @@ Member functions description
     :rtype: :class:`list` of :class:`str`
 
     The inputs of the old node that the new one lacks, with the nodes that were connected to them
-    (``"Extra (Blur1)"``).
+    (``"Extra (Blur1)"``), and the inputs of the other nodes that refuse the new node because of its size, with the name
+    of that node (``"Merge1.B (Blur1)"``): a node that doesn't support multi-resolution needs inputs of the same size.
 
 .. method:: NatronEngine.NodeUpgradeReport.getLinksNotRestored()
 

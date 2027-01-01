@@ -284,7 +284,7 @@ PythonUndoGroupCommand::recordInputs(const NodePtr& node,
     if ( _recordedInputs.insert( node.get() ).second ) {
         InputsRecord r;
         r.node = node;
-        r.before = before ? *before : node->getInputs_copy();
+        r.before = before ? *before : node->getGuiInputs(); // those of the graph: see restoreInputs()
         _inputs.push_back(r);
         record = &_inputs.back();
     } else {
@@ -349,19 +349,8 @@ PythonUndoGroupCommand::deleteNode(const NodePtr& node,
     // The connections that the deletion changes (Node::deactivate() disconnects the outputs, or reconnects them to
     // the input), as the inputs that the Python API changes: so they compose with the later commands too. Those of
     // the outputs are their inputs connected to the node.
-    NodesWList outputs;
-    node->getOutputs_mt_safe(outputs);
-    for (const NodeWPtr& o : outputs) {
-        const NodePtr output = o.lock();
-        if (!output) {
-            continue;
-        }
-        const int nInputs = output->getNInputs();
-        for (int i = 0; i < nInputs; ++i) {
-            if (output->getInput(i) == node) {
-                recordInputs(output, later, i);
-            }
-        }
+    for ( const std::pair<NodePtr, int>& link : node->getGuiOutputLinks() ) {
+        recordInputs(link.first, later, link.second);
     }
     recordInputs(node, later);
     // A later command that created the node, or a node inside it (a Group) at any depth, gives its record: this
@@ -422,7 +411,7 @@ PythonUndoGroupCommand::finish(const PythonUndoGroupCommands& later)
         if (!node) {
             continue;
         }
-        it->after = node->getInputs_copy();
+        it->after = node->getGuiInputs();
         for (auto command = later.rbegin(); command != later.rend(); ++command) {
             for (const InputsRecord& r : (*command)->_inputs) {
                 if ( !r.taken && (r.node.lock() == node) ) {
@@ -516,11 +505,12 @@ PythonUndoGroupCommand::restoreInputs(bool after)
         // after it, for undo; before it, for redo): an input changed since, outside the group (in the node graph, by
         // a script outside any group, or by a queued edit of a *Later() function), keeps its connection, as a knob
         // changed since keeps its value (restoreKnobs()). They were all set back, which reverted those (#2551).
+        // They are the inputs that the graph shows: those of a render get the changes made during it when it ends.
         const std::vector<NodeWPtr>& inputs = after ? it->after : it->before;
         const std::vector<NodeWPtr>& expected = after ? it->before : it->after;
         for (int i : it->changed) {
             NodePtr input = inputAt(inputs, i);
-            NodePtr current = node->getInput(i);
+            NodePtr current = node->getRealGuiInput(i);
             if (input == current) {
                 continue;
             }

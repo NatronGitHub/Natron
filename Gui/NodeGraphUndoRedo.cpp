@@ -537,7 +537,7 @@ ConnectCommand::doConnect(const NodeGuiPtr &oldSrc,
     if (isViewer) {
         ///if the node is an inspector  disconnect any current connection between the inspector and the _newSrc
         for (int i = 0; i < internalDst->getNInputs(); ++i) {
-            if ( (i != inputNb) && (internalDst->getInput(i) == internalNewSrc) ) {
+            if ( (i != inputNb) && (internalDst->getRealGuiInput(i) == internalNewSrc) ) {
                 internalDst->disconnectInput(i);
             }
         }
@@ -1384,21 +1384,8 @@ extractTreesFromNodes(const std::list<NodeGuiPtr> & nodes,
             ExtractedTree tree;
             tree.output.node = *it;
             NodePtr n = (*it)->getNode();
-            // An output node appears once per link in getGuiOutputs(), and it may be connected
-            // to n through several of its inputs: record every (input number, output node) link once.
-            const NodesWList& outputs = n->getGuiOutputs();
-            std::set<NodePtr> visitedOutputs;
-            for (NodesWList::const_iterator it2 = outputs.begin(); it2 != outputs.end(); ++it2) {
-                NodePtr output = it2->lock();
-                if ( !output || !visitedOutputs.insert(output).second ) {
-                    continue;
-                }
-                int nInputs = output->getNInputs();
-                for (int idx = 0; idx < nInputs; ++idx) {
-                    if (output->getRealInput(idx) == n) {
-                        tree.output.outputs.push_back( std::make_pair(idx, output) );
-                    }
-                }
+            for ( const std::pair<NodePtr, int>& link : n->getGuiOutputLinks() ) {
+                tree.output.outputs.push_back( std::make_pair(link.second, link.first) );
             }
 
             const std::vector<Edge*>& inputs = (*it)->getInputsArrows();
@@ -1784,7 +1771,7 @@ GroupFromSelectionCommand::redoEdit()
 
                 // For each connected input of the original node, create a corresponding Input node with the appropriate name
                 NodePtr originalNodeInternal = foundOriginalNode->getNode();
-                const std::vector<NodeWPtr>& originalNodeInputs = originalNodeInternal->getInputs();
+                const std::vector<NodeWPtr>& originalNodeInputs = originalNodeInternal->getGuiInputs();
                 // Create an Input node only for the inputs that are connected or not optional: RotoPaint
                 // has 11 optional inputs, and Merge several A inputs and a mask (#223). If that leaves no
                 // input at all, keep the first non-mask input, so that the group can still be connected.
@@ -1897,21 +1884,14 @@ GroupFromSelectionCommand::redoEdit()
                 hasCreatedOutput = true;
             }
             // Connect all outputs of the original node to the new Group
-            NodesWList originalOutputs;
-            foundOriginalOutputNode->getNode()->getOutputs_mt_safe(originalOutputs);
-            for (NodesWList::const_iterator it2 = originalOutputs.begin(); it2 != originalOutputs.end(); ++it2) {
-                NodePtr output = it2->lock();
-                if (!output) {
-                    continue;
-                }
-                int inputIdx = output->getInputIndex(foundOriginalOutputNode->getNode().get());
-                assert(inputIdx != -1);
-                output->replaceInput(isGrp->getNode(), inputIdx);
+            const NodePtr originalOutputNode = foundOriginalOutputNode->getNode();
+            for ( const std::pair<NodePtr, int>& output : originalOutputNode->getGuiOutputLinks() ) {
+                output.first->replaceInput(isGrp->getNode(), output.second);
                 // One entry per link: output may be connected to several of its inputs.
                 OutputLink link;
-                link.outputNode = output;
-                link.inputIdx = inputIdx;
-                link.inputNode = foundOriginalOutputNode->getNode();
+                link.outputNode = output.first;
+                link.inputIdx = output.second;
+                link.inputNode = originalOutputNode;
                 _outputLinks.push_back(link);
             }
         } // for all trees
@@ -2082,17 +2062,15 @@ InlineGroupCommand::inlineGroups()
         double inputY = std::numeric_limits<int>::min();
         int maxInputs = group->getNode()->getNInputs();
         assert( maxInputs == (int)groupInputs.size() );
-        // The links as they are drawn: getInput() would go through a Group feeding the group to the node inside it,
-        // and through a GroupInput of an enclosing group to that group's input, in other graphs (#2816).
+        // The links as they are drawn, those made during a render included. getInput() would go through a Group feeding
+        // the group to the node inside it, and through a GroupInput of an enclosing group to that group's input, in
+        // other graphs (#2816).
         for (int i = 0; i < maxInputs; ++i) {
-            NodePtr input = group->getNode()->getRealInput(i);
+            NodePtr input = group->getNode()->getRealGuiInput(i);
             if (input) {
                 NodeToConnect ntc;
 
                 assert(groupInputs[i]);
-                std::list<std::pair<NodePtr, int> > outputConnected;
-                groupInputs[i]->getOutputsConnectedToThisNode(&outputConnected);
-
                 NodeGuiIPtr inputGui_i = input->getNodeGui();
                 assert(inputGui_i);
                 NodeGuiPtr inputGui = std::dynamic_pointer_cast<NodeGui>(inputGui_i);
@@ -2104,8 +2082,8 @@ InlineGroupCommand::inlineGroups()
                     inputY = p.y();
                 }
 
-                for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
-                    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( it2->first->getEffectInstance().get() );
+                for ( const std::pair<NodePtr, int>& link : groupInputs[i]->getGuiOutputLinks() ) {
+                    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( link.first->getEffectInstance().get() );
                     if (isOutput) {
                         // the Output is connected to this Input: its link is made below, with the Output's
                         continue;
@@ -2113,13 +2091,13 @@ InlineGroupCommand::inlineGroups()
                     NodeGuiPtr outputGui;
                     ///Find the new node that was inlined, based on the script name of the old node in the group
                     for (std::list<std::pair<std::string, NodeGuiPtr> >::iterator it3 = newNodes.begin(); it3 != newNodes.end(); ++it3) {
-                        if ( it3->first == it2->first->getScriptName() ) {
+                        if ( it3->first == link.first->getScriptName() ) {
                             outputGui = it3->second;
                             break;
                         }
                     }
                     assert(outputGui);
-                    ntc.outputs.push_back( std::make_pair(outputGui, it2->second) );
+                    ntc.outputs.push_back( std::make_pair(outputGui, link.second) );
                 }
 
                 expandedGroup.connections[i] = ntc;
@@ -2131,7 +2109,7 @@ InlineGroupCommand::inlineGroups()
         // This is the y coord of the top most output
         double outputY = std::numeric_limits<int>::max();
         if (groupOutput) {
-            NodePtr groupOutputInput = groupOutput->getRealInput(0);
+            NodePtr groupOutputInput = groupOutput->getRealGuiInput(0);
             if (groupOutputInput) {
                 NodeToConnect outputConnection;
                 NodeGuiPtr inputGui;
@@ -2149,7 +2127,7 @@ InlineGroupCommand::inlineGroups()
                     // here left it unexpanded, with an undo step (#2816).
                     for (int i = 0; i < maxInputs; ++i) {
                         if (groupInputs[i] == groupOutputInput) {
-                            NodePtr input = group->getNode()->getRealInput(i);
+                            NodePtr input = group->getNode()->getRealGuiInput(i);
                             if (input) {
                                 inputGui = std::dynamic_pointer_cast<NodeGui>( input->getNodeGui() );
                                 assert(inputGui);
@@ -2161,10 +2139,8 @@ InlineGroupCommand::inlineGroups()
                 if (inputGui) {
                     outputConnection.input = inputGui;
 
-                    std::list<std::pair<NodePtr, int> > outputConnected;
-                    group->getNode()->getOutputsConnectedToThisNode(&outputConnected);
-                    for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
-                        NodeGuiIPtr outputGui_i = it2->first->getNodeGui();
+                    for ( const std::pair<NodePtr, int>& link : group->getNode()->getGuiOutputLinks() ) {
+                        NodeGuiIPtr outputGui_i = link.first->getNodeGui();
                         assert(outputGui_i);
                         NodeGuiPtr outputGui = std::dynamic_pointer_cast<NodeGui>(outputGui_i);
                         assert(outputGui);
@@ -2177,7 +2153,7 @@ InlineGroupCommand::inlineGroups()
                         if (p.y() < outputY) {
                             outputY = p.y();
                         }
-                        outputConnection.outputs.push_back( std::make_pair(outputGui, it2->second) );
+                        outputConnection.outputs.push_back( std::make_pair(outputGui, link.second) );
                     }
                     expandedGroup.connections[-1] = outputConnection;
                 }

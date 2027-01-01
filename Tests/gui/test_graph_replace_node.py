@@ -79,18 +79,6 @@ def open_replace_dialog(node, target="NodeGraph"):
     check(len(found) == 1, "%s opened %d node creation dialogs" % (MENU_ITEM, len(found)))
 
 
-def held(nodes, action):
-    """Runs action() with nodes, and the nodes upstream of them, held as being rendered, then releases them and waits
-    (no wait while they are held: a held node counts as being rendered)."""
-    for node in nodes:
-        NatronGuiTest.holdRenderingOf(node.getScriptName())
-    try:
-        action()
-    finally:
-        NatronGuiTest.holdRenderingOfNewNodes(False)  # releases them
-    wait_idle()
-
-
 def replace(node, text, key="Return", answers=(), group=app, target="NodeGraph", rendered=(),
             during=lambda send: send()):
     """Replaces node, of the project or of group, whose graph is target, with the plug-in of the entry text of the
@@ -419,6 +407,8 @@ viewer.disconnectInput(1)
 viewer.disconnectInput(2)
 
 # the viewer renders the new node: a red image, then its inverse
+# (it fills the format: the viewer draws the coordinates of the corners of a smaller image, over it on a small screen)
+source.getParam("size").set(1920, 1080)
 source.getParam("color").set(1, 0, 0, 1)
 shown = create(GRADE, "Shown", -500, 300)
 connect(shown, "Source", source)
@@ -428,14 +418,15 @@ v.setAInput(0)
 v.setBInput(0)
 wait_idle()
 fit_viewer()
-check(displayed_red(100, 50) == 255, "the viewer shows %r instead of Shown" % displayed_red(100, 50))
+check(displayed_red(960, 540) == 255, "the viewer shows %r instead of Shown" % displayed_red(960, 540))
 check(replace(shown, "Invert") is not None, "Shown wasn't replaced")
-check(displayed_red(100, 50) == 0, "after the replacement, the viewer shows %r" % displayed_red(100, 50))
+check(displayed_red(960, 540) == 0, "after the replacement, the viewer shows %r" % displayed_red(960, 540))
 undo()
-check(displayed_red(100, 50) == 255, "after the undo, the viewer shows %r" % displayed_red(100, 50))
+check(displayed_red(960, 540) == 255, "after the undo, the viewer shows %r" % displayed_red(960, 540))
 redo()
-check(displayed_red(100, 50) == 0, "after the redo, the viewer shows %r" % displayed_red(100, 50))
+check(displayed_red(960, 540) == 0, "after the redo, the viewer shows %r" % displayed_red(960, 540))
 undo()
+source.getParam("size").set(200, 100)
 viewer.disconnectInput(0)
 check(viewer.connectInput(0, app.getNode("Old")), "couldn't connect the viewer to Old")
 wait_idle()

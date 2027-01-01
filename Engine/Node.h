@@ -574,8 +574,8 @@ public:
     std::vector<NodeWPtr> getInputs_copy() const WARN_UNUSED_RETURN;
 
     /**
-     * @brief Returns the input index of the node n if it exists,
-     * -1 otherwise.
+     * @brief Returns the input that the node n is connected to in the graph (getGuiInputs()), for an edit of it,
+     * -1 if none.
      **/
     int inputIndex(const NodePtr& n) const;
 
@@ -614,7 +614,8 @@ public:
      * on which input it should connect a new node.
      * It returns the first non optional empty input or the first optional
      * empty input if they are all optionals, or -1 if nothing matches the 2 first conditions..
-     * if all inputs are connected.
+     * if all inputs are connected (in the graph: getGuiInputs()). getPreferredInput(), which renders call, returns a
+     * connected input of the render.
      **/
     virtual int getPreferredInputForConnection()  const;
     virtual int getPreferredInput() const;
@@ -729,6 +730,12 @@ public:
      **/
     void getOutputsConnectedToThisNode(std::list<std::pair<NodePtr, int> >* outputs);
 
+    /**
+     * @brief The same for the links that the graph shows, which differ from those of the render while a change made
+     * during a render waits for its end (dequeueActions()): an edit of the graph uses these. Main thread only.
+     **/
+    std::vector<std::pair<NodePtr, int> > getGuiOutputLinks() const;
+
     const NodesWList & getOutputs() const;
     const NodesWList & getGuiOutputs() const;
     void getOutputs_mt_safe(NodesWList& outputs) const;
@@ -808,6 +815,12 @@ public:
      **/
     bool replaceInput(const NodePtr& input, int inputNumber);
 
+    /**
+     * @brief replaceInput() for a connection that the graph already had (an undo, a change that is taken back): a node
+     * that doesn't support multi-resolution doesn't check the size of input again, which may have changed since.
+     **/
+    bool restoreInput(const NodePtr& input, int inputNumber);
+
     void setNodeGuiPointer(const NodeGuiIPtr& gui);
 
     NodeGuiIPtr getNodeGui() const;
@@ -820,9 +833,11 @@ public:
 
 private:
 
-    bool replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiValues);
+    bool replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiValues, bool checkSize = true);
 
     int disconnectInputInternal(Node* input, bool useGuiInputs);
+
+    void disconnectInputInternal(int inputNumber, bool useGuiInputs);
 
 
     bool isSettingsPanelVisibleInternal(std::set<const Node*>& recursionList) const;
@@ -2143,7 +2158,7 @@ Q_SIGNALS:
 
     void mustDequeueActions();
 
-protected:
+public:
 
     /**
      * @brief Recompute the hash value of this node and notify all the clone effects that the values they store in their

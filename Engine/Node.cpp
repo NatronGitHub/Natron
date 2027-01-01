@@ -4734,42 +4734,35 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
 
     ///For each output node we remember that the output node  had its input number inputNb connected
     ///to this node
-    NodesWList outputsQueueCopy;
-    {
-        QMutexLocker l(&_imp->outputsMutex);
-        outputsQueueCopy = _imp->guiOutputs;
-    }
-
-
-    for (NodesWList::iterator it = outputsQueueCopy.begin(); it != outputsQueueCopy.end(); ++it) {
-        NodePtr output = it->lock();
-        if (!output) {
+    std::vector<std::pair<std::pair<NodePtr, int>, bool> > refused; // the link, and guiInputOnly
+    for ( const std::pair<NodePtr, int>& link : getGuiOutputLinks() ) {
+        const NodePtr& output = link.first;
+        const int inputNb = link.second;
+        if (output->getRealGuiInput(inputNb).get() != this) {
+            continue; // changed since by a callback run for another link
+        }
+        const bool isListed = std::find(outputsToDisconnect.begin(), outputsToDisconnect.end(), output) !=
+                              outputsToDisconnect.end();
+        if (!disconnectAll && !isListed) {
             continue;
         }
-        bool dc = false;
-        if (disconnectAll) {
-            dc = true;
-        } else {
-            for (NodesList::const_iterator found = outputsToDisconnect.begin(); found != outputsToDisconnect.end(); ++found) {
-                if (*found == output) {
-                    dc = true;
-                    break;
-                }
-            }
-        }
-        if (dc) {
-            int inputNb = output->getInputIndex(this);
-            if (inputNb != -1) {
-                _imp->deactivatedState.push_back( std::make_pair(*it, inputNb) );
+        _imp->deactivatedState.push_back( std::make_pair(NodeWPtr(output), inputNb) );
+        // The render doesn't read this node yet if it was connected during the render: the end of the render applies
+        // the change
+        const bool guiInputOnly = output->getRealInput(inputNb).get() != this;
 
-                ///reconnect if inputToConnectTo is not null
-                if (inputToConnectTo) {
-                    output->replaceInputInternal(inputToConnectTo, inputNb, false);
-                } else {
-                    ignore_result( output->disconnectInputInternal(this, false) );
-                }
+        ///reconnect if inputToConnectTo is not null; if the output refuses it, it isn't left connected to this node
+        if ( !inputToConnectTo || !output->replaceInputInternal(inputToConnectTo, inputNb, guiInputOnly) ) {
+            output->disconnectInputInternal(inputNb, guiInputOnly);
+            if (inputToConnectTo) {
+                refused.push_back( std::make_pair(link, guiInputOnly) );
             }
         }
+    }
+    // An output without multi-resolution refuses an input of another size than its other inputs: if they read this node
+    // too, it accepts it now that they have changed
+    for (const std::pair<std::pair<NodePtr, int>, bool>& link : refused) {
+        ignore_result( link.first.first->replaceInputInternal(inputToConnectTo, link.first.second, link.second) );
     }
 
     // If the effect was doing OpenGL rendering and had context(s) bound, detach them.
@@ -4946,14 +4939,10 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
             ///before connecting the outputs to this node, disconnect any link that has been made
             ///between the outputs by the user. This should normally never happen as the undo/redo
             ///stack follow always the same order.
-            if ( output->getRealInput(it->second) ) {
-                int dc = output->disconnectInput(it->second);
-                assert(dc == it->second);
-                Q_UNUSED(dc);
-            }
+            ignore_result( output->disconnectInput(it->second) );
 
             ///and connect the output to this node
-            output->connectInput(thisShared, it->second);
+            ignore_result( output->restoreInput(thisShared, it->second) );
         }
     }
 

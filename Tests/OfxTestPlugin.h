@@ -98,6 +98,8 @@
 #define kNatronTestPluginEdgeCopy "net.natron.test.EdgeCopy"
 #define kNatronTestPluginThreadedFetch "net.natron.test.ThreadedFetch"
 #define kNatronTestPluginChoiceRestore "net.natron.test.ChoiceRestore"
+// Tests/OfxTestPlugin/NatronTestPluginGLDraw.cpp: two inputs, Source and Other, which must have the same size
+#define kNatronTestPluginPairFetcherNoMultiResolution "net.natron.test.PairFetcherNoMultiResolution"
 // Tests/OfxTestPlugin/NatronTestPluginOverlayDrag.cpp: its overlay sets its parameters x and y; its render takes
 // "delay" milliseconds
 #define kNatronTestPluginOverlayDrag "net.natron.test.OverlayDrag"
