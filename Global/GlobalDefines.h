@@ -97,7 +97,8 @@ typedef OfxRangeD RangeD;
 // 5: viewer tile files could share tiles before #1125/#1126
 // 6: viewer tiles that the image only partly covered kept stale pixels before #2143
 // 7: one-channel planes that aren't alpha (depth.Z) were cached black in color before #2554
-#define NATRON_CACHE_VERSION 7
+// 8: the images converted to 16 bits were too bright, and white was black in them
+#define NATRON_CACHE_VERSION 8
 #define kNatronCacheVersionSettingsKey "NatronCacheVersionSettingsKey"
 // The cache version of a disk cache folder that is not the default one (see AppManager::exchangeCacheVersionInFolder())
 #define kNatronCacheVersionFileName "NatronCacheVersion.txt"

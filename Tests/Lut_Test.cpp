@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <cstdlib>
 #include <regex>
 #include <string>
@@ -62,6 +63,52 @@ TEST(Lut, IntConversions) {
         //printf("%x -> %x,%x\n", i, charToUint8xx(i), floatToInt<0xff01>(intToFloat<256>(i)));
         EXPECT_EQ( charToUint8xx(i), floatToInt<0xff01>( intToFloat<256>(i) ) );
         EXPECT_EQ( i, uint8xxToChar( charToUint8xx(i) ) );
+    }
+}
+
+// The conversion of a linear float to 16 bits interpolates between 8-bit values. Over the floats of 0..1, it is at most
+// 3 (of 65535) from the sRGB curve and 1 from the Rec.709 one, and 81 from the BT.1886 one, near 3.4e-7: the slope of
+// that curve is infinite at 0. The bounds below leave 1 more for the rounding of pow(). The conversion never decreases,
+// is the exact inverse of the one from 16 bits, and keeps the values out of 0..1 at the ends. It was up to 508 too
+// large, which made white wrap around to black.
+TEST(Lut, LinearFloatToUint16)
+{
+    const struct
+    {
+        const Color::Lut* lut;
+        int bound;
+    } curves[] = { { Color::LutManager::sRGBLut(), 4 }, { Color::LutManager::Rec709Lut(), 2 }, { Color::LutManager::BT1886Lut(), 82 } };
+    const float infinity = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+
+    for (const auto& curve : curves) {
+        const Color::Lut* lut = curve.lut;
+        lut->validate();
+        int largestError = 0, decreases = 0, previous = 0;
+        // one float in 1021 of those from 0 to 1, in increasing order: as many in each power of 2
+        for (std::uint32_t bits = 0; bits <= 0x3f800000u; bits += 1021) {
+            float v;
+            std::memcpy( &v, &bits, sizeof(v) );
+            const int converted = lut->toColorSpaceUint16FromLinearFloatFast(v);
+            largestError = std::max( largestError, std::abs( converted - floatToInt<65536>( lut->toColorSpaceFloatFromLinearFloat(v) ) ) );
+            decreases += (converted < previous) ? 1 : 0;
+            previous = converted;
+        }
+        EXPECT_LE(largestError, curve.bound) << lut->getName();
+        EXPECT_EQ(0, decreases) << lut->getName();
+
+        int changed = 0;
+        for (int i = 0; i < 0x10000; ++i) {
+            changed += (lut->toColorSpaceUint16FromLinearFloatFast( lut->fromColorSpaceUint16ToLinearFloatFast(i) ) != i) ? 1 : 0;
+        }
+        EXPECT_EQ(0, changed) << lut->getName() << ": 16-bit values changed by a round trip";
+
+        for (float v : { 1.f, 1.0001f, 2.f, 1000.f, infinity }) {
+            EXPECT_EQ( 65535, lut->toColorSpaceUint16FromLinearFloatFast(v) ) << lut->getName() << " at " << v;
+        }
+        for (float v : { 0.f, -0.0001f, -1.f, -1000.f, -infinity, nan }) {
+            EXPECT_EQ( 0, lut->toColorSpaceUint16FromLinearFloatFast(v) ) << lut->getName() << " at " << v;
+        }
     }
 }
 
