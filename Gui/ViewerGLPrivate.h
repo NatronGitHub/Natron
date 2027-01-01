@@ -166,6 +166,17 @@ struct ViewerGL::Implementation
     ViewerTab* const viewerTab; /*!< Pointer to the viewer tab GUI*/
     bool zoomOrPannedSinceLastFit; //< true if the user zoomed or panned the image since the last call to fitToRoD
     QPoint oldClick;
+    // the moves of the cursor to the opposite edge of the screen during a pan (continuePanAtScreenEdge())
+    enum PanCursorStateEnum
+    {
+        ePanCursorStateNotMoved = 0,
+        ePanCursorStateAsked, // asked to move from panCursorFrom to panCursorTarget: no event came from there yet
+        ePanCursorStateMoved, // an event came from there, and the mouse didn't move since
+        ePanCursorStateCantMove // the cursor doesn't move, or comes back, or the user prefers so: it isn't moved (again) during this pan
+    };
+
+    PanCursorStateEnum panCursorState;
+    QPoint panCursorFrom, panCursorTarget; // the last move (widget coordinates)
     ViewerColorSpaceEnum displayingImageLut;
     float ditherAmplitude; //< one quantisation step of the framebuffer, see updateDitherAmplitude()
     MouseStateEnum ms; /*!< Holds the mouse state*/
@@ -288,6 +299,20 @@ public:
                                              QPolygonF & texCoords);
 
     void refreshSelectionRectangle(const QPointF & pos);
+
+    /**
+     * @brief The image is panned with the mouse at pos (in widget coordinates): if the cursor is at an edge of its
+     * screen with no other screen beyond it, moves it to the opposite edge, so that the pan can go on. At most one
+     * move at a time: if the window system ignores it, the pan stops at the edge.
+     **/
+    void continuePanAtScreenEdge(const QPoint& pos);
+
+    /**
+     * @brief Called for each position of the mouse (in widget coordinates) during a pan, before it moves the image:
+     * sets oldClick to where the motion to pos started if the cursor was moved by continuePanAtScreenEdge(), or came
+     * back from there by itself, so that these jumps don't move the image.
+     **/
+    void followPanCursor(const QPoint& pos);
 
     void drawSelectionRectangle();
 

@@ -71,6 +71,15 @@ void clearFocus(QWidget* w);
 QPoint cursorPos();
 
 /**
+ * @brief Asks the window system to move the mouse cursor to the global position pos (QCursor::setPos()), or, in test
+ * mode without the focus (NATRON_TEST_NO_FOCUS), moves only the position that cursorPos() returns. Returns false if it
+ * can't be asked: only X11 and Windows let an application move the cursor (Wayland doesn't, and macOS may ask the user
+ * for a permission first). true doesn't mean that the cursor moves: an X server may ignore the request (Xwayland), and
+ * the mouse events already queued have the old position.
+ **/
+bool moveCursor(const QPoint& pos);
+
+/**
  * @brief The widget that has the keyboard focus: QApplication::focusWidget(), or in test mode without the focus
  * (NATRON_TEST_NO_FOCUS) the widget of the last synthetic FocusIn (the target of the last NatronGuiTest key event
  * or press). As in Qt, it is already the new focus widget when the old one gets its FocusOut.

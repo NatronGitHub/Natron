@@ -2715,6 +2715,16 @@ py_wheelEvent(PyObject* /*self*/,
     Py_RETURN_NONE;
 }
 
+// cursorPos(): the position of the mouse cursor for Natron (GuiTest::cursorPos()), in global coordinates
+PyObject*
+py_cursorPos(PyObject* /*self*/,
+             PyObject* /*args*/)
+{
+    const QPoint p = GuiTest::cursorPos();
+
+    return Py_BuildValue( "(ii)", p.x(), p.y() );
+}
+
 PyMethodDef guiTestMethods[] = {
     { "waitIdle", (PyCFunction)(void (*)(void))py_waitIdle, METH_VARARGS | METH_KEYWORDS,
       "waitIdle(timeout=30.0, settle=0.2) -> bool\n"
@@ -2869,6 +2879,10 @@ PyMethodDef guiTestMethods[] = {
       "wheelEvent(target, x, y, delta, modifiers='')\n"
       "Turn the mouse wheel by delta (120 is one notch, positive away from the user) at (x, y) in target (as for "
       "penEvent())." },
+    { "cursorPos", py_cursorPos, METH_NOARGS,
+      "cursorPos() -> (x, y)\n"
+      "The global position of the mouse cursor for Natron: that of the last pen event, or where Natron moved the "
+      "cursor since." },
     { "getTreeItemPosition", py_getTreeItemPosition, METH_VARARGS,
       "getTreeItemPosition(tree, path) -> (x, y)\n"
       "The centre of the visible item at path (the item texts separated by '/', e.g. 'Transform1/Translate/x') "
@@ -3170,6 +3184,24 @@ cursorPos()
     }
 
     return QCursor::pos();
+}
+
+bool
+moveCursor(const QPoint& pos)
+{
+    if ( appPTR && appPTR->isTestMode() && GuiApplicationManager::isGuiTestNoFocus() ) {
+        state().cursorPos = pos;
+        state().cursorPosSet = true;
+
+        return true;
+    }
+    const QString platform = QGuiApplication::platformName();
+    if ( ( platform != QLatin1String("xcb") ) && ( platform != QLatin1String("windows") ) ) {
+        return false;
+    }
+    QCursor::setPos(pos);
+
+    return true;
 }
 
 QWidget*

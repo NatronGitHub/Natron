@@ -303,6 +303,12 @@ When checked, the wipe tool of the viewer will be automatically enabled when the
 
 When checked, the proxy mode will be at least at the level indicated by the auto-proxy parameter.
 
+**Continue a pan of the viewer past the edge of the screen**
+
+When checked, a pan of the image with the mouse goes on when the mouse pointer reaches the edge of the screen: the pointer jumps to the opposite edge. When unchecked, the pan stops at the edge.
+
+This has no effect on macOS, on Wayland and with a tablet pen, where the pan always stops at the edge, nor on the Node Graph, the Curve Editor and the Dope Sheet.
+
 **Max. opened node viewer interface**
 
 Controls the maximum amount of nodes that can have their interface showing up at the same time in the viewer

@@ -1664,6 +1664,16 @@ Settings::initializeKnobsViewers()
 
     _viewersTab->addKnob(_autoProxyLevel);
 
+    _viewerPanPastScreenEdge = AppManager::createKnob<KnobBool>( this, tr("Continue a pan of the viewer past the edge of the screen") );
+    _viewerPanPastScreenEdge->setName("viewerPanPastScreenEdge");
+    _viewerPanPastScreenEdge->setHintToolTip( tr("When checked, a pan of the image with the mouse goes on when the mouse pointer "
+                                                 "reaches the edge of the screen: the pointer jumps to the opposite edge. "
+                                                 "When unchecked, the pan stops at the edge.\n"
+                                                 "This has no effect on macOS, on Wayland and with a tablet pen, where the pan "
+                                                 "always stops at the edge, nor on the Node Graph, the Curve Editor and the Dope "
+                                                 "Sheet.") );
+    _viewersTab->addKnob(_viewerPanPastScreenEdge);
+
     _maximumNodeViewerUIOpened = AppManager::createKnob<KnobInt>( this, tr("Max. opened node viewer interface") );
     _maximumNodeViewerUIOpened->setName("maxNodeUiOpened");
     _maximumNodeViewerUIOpened->setMinimum(1);
@@ -2096,6 +2106,7 @@ Settings::setDefaultValues()
     _autoWipe->setDefaultValue(true);
     _autoProxyWhenScrubbingTimeline->setDefaultValue(true);
     _autoProxyLevel->setDefaultValue(1);
+    _viewerPanPastScreenEdge->setDefaultValue(true);
     _maximumNodeViewerUIOpened->setDefaultValue(2);
     _viewerNumberKeys->setDefaultValue(true);
     _viewerOverlaysPath->setDefaultValue(true);
@@ -3347,6 +3358,12 @@ unsigned int
 Settings::getAutoProxyMipmapLevel() const
 {
     return (unsigned int)_autoProxyLevel->getValue() + 1;
+}
+
+bool
+Settings::isViewerPanPastScreenEdgeEnabled() const
+{
+    return _viewerPanPastScreenEdge->getValue();
 }
 
 int

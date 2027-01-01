@@ -1957,6 +1957,8 @@ ViewerGL::mousePressEvent(QMouseEvent* e)
          !modifierHasControl(e) ) {
         // middle (or Alt + left) or Alt + right = pan
         _imp->ms = eMouseStateDraggingImage;
+        _imp->panCursorState = appPTR->getCurrentSettings()->isViewerPanPastScreenEdgeEnabled() ?
+                               Implementation::ePanCursorStateNotMoved : Implementation::ePanCursorStateCantMove;
         overlaysCaught = true;
     }
     if ( !overlaysCaught &&
@@ -2313,6 +2315,23 @@ ViewerGL::tabletEvent(QTabletEvent* e)
     }
 }
 
+// Whether e is a motion of a mouse or a touchpad, whose next motions start from where the cursor is moved: not of a pen
+// or a finger, which give the cursor their own position
+static bool
+isMouseMotion(const QInputEvent* e)
+{
+    if ( !e || (e->type() != QEvent::MouseMove) ) {
+        return false;
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QInputDevice::DeviceType type = e->deviceType();
+
+    return (type == QInputDevice::DeviceType::Mouse) || (type == QInputDevice::DeviceType::TouchPad);
+#else
+    return static_cast<const QMouseEvent*>(e)->source() == Qt::MouseEventNotSynthesized;
+#endif
+}
+
 bool
 ViewerGL::penMotionInternal(int x,
                             int y,
@@ -2419,6 +2438,9 @@ ViewerGL::penMotionInternal(int x,
     }
 
     QPoint newClick(x, y);
+    if (_imp->ms == eMouseStateDraggingImage) {
+        _imp->followPanCursor(newClick);
+    }
     QPoint oldClick = _imp->oldClick;
     QPointF newClick_opengl, oldClick_opengl, oldPosition_opengl;
     {
@@ -2446,6 +2468,9 @@ ViewerGL::penMotionInternal(int x,
         }
 
         checkIfViewPortRoIValidOrRender();
+        if ( isMouseMotion(e) ) {
+            _imp->continuePanAtScreenEdge(newClick);
+        }
 
         //  else {
         mustRedraw = true;

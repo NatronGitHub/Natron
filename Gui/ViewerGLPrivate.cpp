@@ -35,6 +35,7 @@
 #include <QApplication> // qApp
 
 #include <QOpenGLShaderProgram>
+#include <QScreen>
 
 #include "Engine/Lut.h" // Color
 #include "Engine/Settings.h"
@@ -42,6 +43,7 @@
 
 #include "Gui/Gui.h"
 #include "Gui/GuiApplicationManager.h" // appFont
+#include "Gui/GuiTest.h" // moveCursor
 #include "Gui/Menu.h"
 #include "Gui/ViewerTab.h"
 
@@ -80,6 +82,9 @@ ViewerGL::Implementation::Implementation(ViewerGL* this_,
     , viewerTab(parent)
     , zoomOrPannedSinceLastFit(false)
     , oldClick()
+    , panCursorState(ePanCursorStateNotMoved)
+    , panCursorFrom()
+    , panCursorTarget()
     , displayingImageLut(eViewerColorSpaceSRGB)
     , ditherAmplitude(1.f / 255)
     , ms(eMouseStateUndefined)
@@ -970,6 +975,118 @@ ViewerGL::Implementation::refreshSelectionRectangle(const QPointF & pos)
     double ymax = std::max( pos.y(), lastDragStartPos.y() );
 
     selectionRectangle.setRect(xmin, ymin, xmax - xmin, ymax - ymin);
+}
+
+// The position, on one axis, where the cursor goes from pos: min and max are the first and last positions of the
+// screen, isScreenBefore and isScreenAfter whether another screen is next to them
+static int
+wrapAtScreenEdge(int pos,
+                 int min,
+                 int max,
+                 bool isScreenBefore,
+                 bool isScreenAfter)
+{
+    const int slack = 1; // the last position may be out of reach with a fractional scale factor
+    const int margin = 10; // away from the opposite edge, so that a small motion back doesn't move the cursor again
+
+    if (max - min <= 4 * margin) {
+        return pos;
+    }
+    if ( (pos <= min + slack) && !isScreenBefore ) {
+        return max - margin;
+    }
+    if ( (pos >= max - slack) && !isScreenAfter ) {
+        return min + margin;
+    }
+
+    return pos;
+}
+
+// The scale from the geometry of a screen to the units in which the screens touch each other. With the high-DPI scaling
+// of Qt, the position of a screen is in pixels, but its size is divided by the scale factor: there is a gap between two
+// screens that touch each other. On macOS, both are in points, without a gap.
+static double
+getScreenScale(const QScreen& screen)
+{
+#ifdef __APPLE__
+    Q_UNUSED(screen);
+
+    return 1.;
+#else
+
+    return screen.devicePixelRatio();
+#endif
+}
+
+// A screen on the desktop, in the units in which the screens touch each other
+static QRect
+getDesktopRect(const QScreen& screen)
+{
+    const QRect r = screen.geometry();
+
+    return QRect( r.topLeft(), ( QSizeF( r.size() ) * getScreenScale(screen) ).toSize() );
+}
+
+void
+ViewerGL::Implementation::continuePanAtScreenEdge(const QPoint& pos)
+{
+    if ( (panCursorState == ePanCursorStateAsked) || (panCursorState == ePanCursorStateCantMove) ) {
+        return;
+    }
+    const QPoint global = _this->mapToGlobal(pos);
+    const QScreen* screen = QGuiApplication::screenAt(global);
+    if (!screen) {
+        return;
+    }
+    const QRect r = screen->geometry();
+    const QRect rect = getDesktopRect(*screen);
+    const QPoint p = rect.topLeft() + ( QPointF( global - r.topLeft() ) * getScreenScale(*screen) ).toPoint();
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    const auto isOtherScreenAt = [&screens, screen](int x, int y) {
+        return std::any_of( screens.begin(), screens.end(), [screen, x, y](const QScreen* s) {
+            // (within a pixel, for the rounding of the sizes)
+            return (s != screen) && getDesktopRect(*s).adjusted(-1, -1, 1, 1).contains(x, y);
+        } );
+    };
+    const QPoint target( wrapAtScreenEdge( global.x(), r.left(), r.right(),
+                                           isOtherScreenAt( rect.left() - 1, p.y() ),
+                                           isOtherScreenAt( rect.right() + 1, p.y() ) ),
+                         wrapAtScreenEdge( global.y(), r.top(), r.bottom(),
+                                           isOtherScreenAt( p.x(), rect.top() - 1 ),
+                                           isOtherScreenAt( p.x(), rect.bottom() + 1 ) ) );
+    if ( (target != global) && GuiTest::moveCursor(target) ) {
+        panCursorFrom = pos;
+        panCursorTarget = pos + (target - global);
+        panCursorState = ePanCursorStateAsked;
+    }
+}
+
+void
+ViewerGL::Implementation::followPanCursor(const QPoint& pos)
+{
+    const int jump = (panCursorTarget - panCursorFrom).manhattanLength();
+    const int motion = (pos - oldClick).manhattanLength();
+
+    if (panCursorState == ePanCursorStateAsked) {
+        if ( (pos - panCursorTarget).manhattanLength() < motion ) {
+            oldClick = panCursorTarget;
+            panCursorState = ePanCursorStateMoved;
+        } else if ( (pos - panCursorFrom).manhattanLength() > jump / 4 ) {
+            // The events queued before the move are near the edge: the window system ignored it. Without this, the
+            // events near the target would be taken for the move once the mouse comes there by itself.
+            panCursorState = ePanCursorStateCantMove;
+        }
+    } else if ( (panCursorState == ePanCursorStateMoved) && (motion > 0) ) {
+        // the first motion after the move
+        if ( (motion > jump / 2) && ( (pos - panCursorFrom).manhattanLength() < motion ) ) {
+            // Back where the cursor was before the move: the device gives positions, not motions (the pointer of a
+            // virtual machine or of a remote desktop)
+            oldClick = panCursorFrom;
+            panCursorState = ePanCursorStateCantMove;
+        } else {
+            panCursorState = ePanCursorStateNotMoved; // a later motion may be as long: a fast one
+        }
+    }
 }
 
 NATRON_NAMESPACE_EXIT

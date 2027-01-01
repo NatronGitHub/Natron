@@ -691,6 +691,12 @@ their delivery is dropped: Qt's own record of the pointer, its position and its 
    that a test can check that something is shown: it is in the widget if ``0 <= wx < width`` and
    ``0 <= wy < height``.
 
+.. function:: cursorPos()
+
+   The global position ``(x, y)`` of the mouse cursor for Natron: that of the last pen event, or where Natron moved
+   the cursor since (a pan that reaches the edge of the screen). With the synthetic focus, the real cursor doesn't
+   move.
+
 .. function:: getTreeItemPosition(tree, path)
 
    Return the centre ``(x, y)`` of the visible item at *path* (the item texts separated by ``/``, e.g.
