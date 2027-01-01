@@ -44,6 +44,7 @@ GCC_ONLY_DIAG_OFF(class-memaccess)
 GCC_ONLY_DIAG_ON(class-memaccess)
 #include <QGraphicsItem>
 #include <QDialog>
+#include <QPointer>
 #include <QMutex>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
@@ -737,7 +738,7 @@ private:
     NodeGuiIndicatorPtr _passThroughIndicator;
     NodeWPtr _identityInput;
     bool identityStateSet;
-    NATRON_PYTHON_NAMESPACE::PyModalDialog* _activeNodeCustomModalDialog;
+    QPointer<NATRON_PYTHON_NAMESPACE::PyModalDialog> _activeNodeCustomModalDialog; // null when no dialog is open
 };
 
 NATRON_NAMESPACE_EXIT
