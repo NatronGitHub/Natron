@@ -1038,7 +1038,9 @@ file is missing (a 404), the check offers nothing.
 
 A snapshot build compares its build date (``NATRON_BUILD_DATE``, which
 ``build-natron.sh`` sets from the date of the build) and its commit with
-those of the weekly build, and is offered the newer of the two files.
+those of the weekly build, and is offered the newer of the two files. The
+dialog links to the page of natron-weekly for a weekly build (`The natron-weekly
+pre-release`_), and to the website for a stable release.
 
 Windows
 -------
