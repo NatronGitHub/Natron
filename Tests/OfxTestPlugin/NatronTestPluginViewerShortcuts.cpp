@@ -27,6 +27,8 @@
 //   OFX::ShortcutModifierEnum (Shift 1, Control 2): nudge is Shift+4, tool is Control+J, kp5 is kOfxKey_KP_5;
 // - New, as it writes them since: the keypad property too, and the modifiers as 0 or 1: nudge is 4 with the keypad
 //   modifier, tool is Control+J, kp5 is kOfxKey_KP_5 (a keypad symbol, without the keypad modifier).
+// "nudge" also adds 1 to the double parameter "value", in an edit block. "kp5" adds 1 to "value", reports its progress,
+// which makes the host process the events that wait, then adds 1 to "value2", in one edit block.
 // net.natron.test.ViewerShortcutsNoOverlay is New without an overlay interact. kOfxActionInstanceChanged counts the
 // changes of each parameter: counter "<plug-in>.<name>.changed", where <plug-in> is ViewerShortcutsOld,
 // ViewerShortcutsNew or ViewerShortcutsNoOverlay.
@@ -40,6 +42,7 @@
 #include <ofxKeySyms.h>
 #include <ofxNatron.h>
 #include <ofxParam.h>
+#include <ofxProgress.h>
 #include <ofxProperty.h>
 
 #include "NatronTestPluginRegistry.h"
@@ -49,6 +52,7 @@ OfxHost* gHost = nullptr;
 const OfxPropertySuiteV1* gPropSuite = nullptr;
 const OfxImageEffectSuiteV1* gEffectSuite = nullptr;
 const OfxParameterSuiteV1* gParamSuite = nullptr;
+const OfxProgressSuiteV1* gProgressSuite = nullptr;
 
 // Old and New have an overlay that does nothing, so that their shortcuts go through the overlay key path
 // (ViewerTab::notifyOverlaysKeyDown_internal()); NoOverlay's go through the lookup for the nodes without an overlay.
@@ -156,7 +160,61 @@ describeInContext(OfxImageEffectHandle effect)
         gPropSuite->propSetString(effectProps, kNatronOfxImageEffectPropInViewerContextParamsOrder, i++, p.name);
     }
 
-    return kOfxStatOK;
+    stat = gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "value", &props);
+
+    return (stat != kOfxStatOK) ? stat : gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "value2", &props);
+}
+
+// adds 1 to the parameter
+OfxStatus
+increment(OfxParamSetHandle paramSet,
+          const char* name)
+{
+    OfxParamHandle param = nullptr;
+    double value = 0.;
+
+    if ( (gParamSuite->paramGetHandle(paramSet, name, &param, nullptr) != kOfxStatOK) ||
+         (gParamSuite->paramGetValue(param, &value) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+
+    return gParamSuite->paramSetValue(param, value + 1.);
+}
+
+// adds 1 to "value" in an edit block
+OfxStatus
+incrementValue(OfxImageEffectHandle effect)
+{
+    OfxParamSetHandle paramSet = nullptr;
+
+    if (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gParamSuite->paramEditBegin(paramSet, "nudge");
+    const OfxStatus stat = increment(paramSet, "value");
+    gParamSuite->paramEditEnd(paramSet);
+
+    return stat;
+}
+
+// adds 1 to "value" then to "value2" in an edit block, with a progress update between them
+OfxStatus
+incrementBothValues(OfxImageEffectHandle effect)
+{
+    OfxParamSetHandle paramSet = nullptr;
+
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gProgressSuite->progressStart(effect, "kp5") != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    gParamSuite->paramEditBegin(paramSet, "kp5");
+    const OfxStatus stat = increment(paramSet, "value");
+    gProgressSuite->progressUpdate(effect, 0.5);
+    const OfxStatus stat2 = increment(paramSet, "value2");
+    gParamSuite->paramEditEnd(paramSet);
+    gProgressSuite->progressEnd(effect);
+
+    return (stat != kOfxStatOK) ? stat : stat2;
 }
 
 OfxStatus
@@ -175,8 +233,9 @@ shortcutsMain(const char* action,
         gPropSuite = static_cast<const OfxPropertySuiteV1*>( gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1) );
         gEffectSuite = static_cast<const OfxImageEffectSuiteV1*>( gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1) );
         gParamSuite = static_cast<const OfxParameterSuiteV1*>( gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1) );
+        gProgressSuite = static_cast<const OfxProgressSuiteV1*>( gHost->fetchSuite(gHost->host, kOfxProgressSuite, 1) );
 
-        return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+        return (gPropSuite && gEffectSuite && gParamSuite && gProgressSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
     }
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
         return describe(effect, newForm, withOverlay);
@@ -194,6 +253,12 @@ shortcutsMain(const char* action,
              (std::strcmp(type, kOfxTypeParameter) == 0) &&
              (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) == kOfxStatOK) && name ) {
             natronTestIncrementCounter(std::string( variantName(newForm, withOverlay) ) + "." + name + ".changed");
+            if (std::strcmp(name, "nudge") == 0) {
+                return incrementValue(effect);
+            }
+            if (std::strcmp(name, "kp5") == 0) {
+                return incrementBothValues(effect);
+            }
         }
 
         return kOfxStatOK;

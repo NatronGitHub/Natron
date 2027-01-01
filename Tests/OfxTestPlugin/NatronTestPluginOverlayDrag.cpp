@@ -31,7 +31,9 @@
 // parameters, which queues them (#1955). When its parameter "rodDelay" is set, its region of definition is the
 // project's extent, which it reads from the host after that many milliseconds off the main thread, so that a viewer
 // render still asks the host for it while the application quits (Tests/gui/test_exit_viewer_render_running.py), or so
-// that a Write render lasts (Tests/gui/test_exit_write_render_running.py).
+// that a Write render lasts (Tests/gui/test_exit_write_render_running.py). Its push button "increment" adds 1 to y then
+// to x in one edit block, from kOfxActionInstanceChanged, and its parameter "pad" has a parameter interact that does
+// what the overlay does (Tests/gui/test_undo_plugin_edit_block_steps.py).
 
 #include <chrono>
 #include <cstring>
@@ -307,6 +309,41 @@ defineParams(OfxImageEffectHandle effect)
         }
         gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     }
+    OfxPropertySetHandle props;
+    if ( (gParamSuite->paramDefine(paramSet, kOfxParamTypePushButton, "increment", &props) != kOfxStatOK) ||
+         (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "pad", &props) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetPointer(props, kOfxParamPropInteractV1, 0, (void*)&overlayMain);
+
+    return kOfxStatOK;
+}
+
+// the push button "increment": adds 1 to y then to x in one edit block
+OfxStatus
+instanceChanged(OfxImageEffectHandle effect,
+                OfxPropertySetHandle inArgs)
+{
+    const char* name = 0;
+    OfxParamSetHandle paramSet = 0;
+
+    if ( (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) || !name ||
+         (std::strcmp(name, "increment") != 0) ) {
+        return kOfxStatReplyDefault;
+    }
+    if (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gParamSuite->paramEditBegin(paramSet, "increment");
+    for (const char* param : { "y", "x" }) {
+        OfxParamHandle handle = 0;
+        double value = 0.;
+        if ( (gParamSuite->paramGetHandle(paramSet, param, &handle, 0) == kOfxStatOK) &&
+             (gParamSuite->paramGetValue(handle, &value) == kOfxStatOK) ) {
+            gParamSuite->paramSetValue(handle, value + 1.);
+        }
+    }
+    gParamSuite->paramEditEnd(paramSet);
 
     return kOfxStatOK;
 }
@@ -378,6 +415,9 @@ overlayDragPluginMain(const char* action,
         }
 
         return defineParams(effect);
+    }
+    if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
+        return instanceChanged(effect, inArgs);
     }
     if (std::strcmp(action, kOfxImageEffectActionIsIdentity) == 0) {
         if (getDelay(effect) > 0) {

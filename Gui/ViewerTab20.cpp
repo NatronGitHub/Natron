@@ -912,6 +912,8 @@ ViewerTab::checkNodeViewerContextShortcuts(const NodePtr& node,
                 KnobButton* isButton = dynamic_cast<KnobButton*>( it->get() );
                 KnobGroup* isGrp = dynamic_cast<KnobGroup*>( it->get() );
                 bool ret = false;
+                // the edits that the plug-in answers with, while the key is held down, make one undo command
+                const GestureAction_RAII action( effect.get() );
 
                 if (isButton) {
                     if ( isButton->getIsCheckable() ) {
@@ -1021,6 +1023,10 @@ ViewerTab::notifyOverlaysKeyDown(const RenderScale & renderScale,
     _imp->beginOverlayEvent();
 
     for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( !e->isAutoRepeat() ) {
+            // the edits of a held key, until its key up, make one undo command
+            MultipleKnobEditsUndoCommand::beginKeyGesture( (*it)->getEffectInstance().get(), qKey );
+        }
         if ( notifyOverlaysKeyDown_internal(*it, renderScale, natronKey, natronMod, e->text(), qKey, qMods) ) {
             if (isModifier) {
                 continue;
@@ -1042,10 +1048,16 @@ ViewerTab::notifyOverlaysKeyDown(const RenderScale & renderScale,
                  node->getParentMultiInstance() || !node->isSettingsPanelVisible() || node->isSettingsPanelMinimized() ) {
                 continue;
             }
+            if ( !e->isAutoRepeat() ) {
+                MultipleKnobEditsUndoCommand::beginKeyGesture( node->getEffectInstance().get(), qKey );
+            }
             if ( checkNodeViewerContextShortcuts(node, qKey, qMods) ) {
                 return true;
             }
         }
+    }
+    if ( !e->isAutoRepeat() ) {
+        MultipleKnobEditsUndoCommand::endKeyGesture(qKey); // nothing caught the key
     }
 
     if (isModifier) {
@@ -1111,6 +1123,7 @@ ViewerTab::notifyOverlaysKeyUp(const RenderScale & renderScale,
             didSomething |= caught;
         }
     }
+    MultipleKnobEditsUndoCommand::endKeyGesture( e->key() );
 
     /*
        Do not catch the event if this is a modifier, let it propagate to the Gui
@@ -1524,6 +1537,10 @@ ViewerTab::notifyOverlaysFocusLost(const RenderScale & renderScale)
         return false;
     }
 
+    if (!_imp->hasPenDown) {
+        // a held key, whose key up goes elsewhere
+        MultipleKnobEditsUndoCommand::endOverlayGesture();
+    }
     // a drag whose pen up never came ends with one, before the LoseFocus
     bool ret = sendActionsPutOffByDialog(renderScale);
 

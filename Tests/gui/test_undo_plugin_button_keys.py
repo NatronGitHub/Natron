@@ -3,8 +3,7 @@
 # Key button pressed at two frames must. The push button "setKey" of net.natron.test.ManyKeysSmall
 # (Tests/OfxTestPlugin/NatronTestPluginManyKeys.cpp) sets a key of its first "count" parameters at the time of the
 # press. The panel pushes the block in a step of its own (EditorUndoStepCommand), which merges as the block does: the
-# drags of a slider, and a plug-in's edit blocks that repeat the same changes at the same time, still merge
-# (Tests/gui/test_param_edit.py, Tests/gui/test_overlay_key_undo.py).
+# drags of a slider still merge (Tests/gui/test_param_edit.py).
 import NatronGuiTest
 from natrontest import *
 

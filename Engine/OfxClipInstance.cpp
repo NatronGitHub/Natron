@@ -987,8 +987,11 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
 
             std::list<ImagePlaneDesc> availableLayers;
             effect->getAvailableLayers(time, ViewIdx(0), inputnb, &availableLayers);
-            if (!effect->getNode()->getSelectedLayer(inputnb, availableLayers, &processChannels, &isAll, &comp)) {
-                //There's no selector...fallback on the basic components indicated on the clip
+            const bool hasSelector = effect->getNode()->getSelectedLayer(inputnb, availableLayers, &processChannels, &isAll, &comp);
+            if ( !hasSelector || isAll || (comp.getNumComponents() == 0) ) {
+                // There's no selector, or it selects no single layer: with "All Planes" checked, no layer is
+                // returned. Fall back on the basic components indicated on the clip, as
+                // EffectInstance::getComponentsNeededDefault() does for a render.
                 ImagePlaneDesc pairedComp;
                 ImagePlaneDesc::mapOFXComponentsTypeStringToPlanes( thisClipComponents, &comp, &pairedComp );
             }
