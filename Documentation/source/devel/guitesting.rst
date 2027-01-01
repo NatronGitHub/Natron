@@ -104,6 +104,10 @@ Tips
   ``QCoreApplication.processEvents()``, which Natron doesn't know about. For the same reason, a
   request to close the main window during such a loop is not deferred: wait with timers
   (``QTimer.singleShot()``), as in the example above, rather than with such loops.
+  Prefer ``natron.quit()`` to PySide's ``QApplication.quit()``, which quits without these
+  precautions and without asking to save the projects: the changes made since the last auto-save
+  are lost. Natron offers that auto-save when the project is opened again, or at the next start if
+  it was never saved.
 - In the GUI, the output of the script (``print``) goes to the Script Editor. To see it in the
   terminal, write to ``sys.__stderr__``.
 - A crash at exit, after the projects were closed, changes the exit status (139 for a

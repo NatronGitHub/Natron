@@ -26,7 +26,9 @@ Usage: run_gui_smoke_test.py /path/to/Natron [--keep] [--strict-exit] [--debugge
    calls natron.quit(42) from a timer, without OFX plug-ins: the exit status must be 42.
 2. Same, but the script closes the main window: "Save changes?" must not block (it is
    answered Discard with --no-dialogs) and the exit status must be 0.
-3. Natron runs gui_smoke_test_script.py, which creates Read -> Transform -> Viewer1,
+3. Same, but the script calls QApplication.quit(), which ends the event loop with the project
+   open: the exit status must be 0 (Natron crashed when it deleted the main window).
+4. Natron runs gui_smoke_test_script.py, which creates Read -> Transform -> Viewer1,
    saves screenshots of the main window and of Viewer1 (checking that they are not
    black) and of the other tabs, changes the Transform while the node previews render,
    and calls natron.quit(status). (The overlay drag, undo and viewer shortcuts are
@@ -94,7 +96,9 @@ def autosaveFiles():
         return []
 
 def quit():
-    if MODE == "close":
+    if MODE == "qapplication":
+        QtWidgets.QApplication.quit()
+    elif MODE == "close":
         for w in QtWidgets.QApplication.topLevelWidgets():
             if isinstance(w, QtWidgets.QMainWindow) and w.isVisible():
                 w.close()  # asks "Save changes?"
@@ -120,7 +124,10 @@ def start():
     dot = app.createNode("fr.inria.built-in.Dot")
     param = dot.createDoubleParam("smokeTestValue", "Smoke test value")
     param.set(param.get() + 0.25)
-    waitForAutosave()
+    if MODE == "qapplication":
+        quit()  # before the auto-save, which this way of quitting would leave for the next session
+    else:
+        waitForAutosave()
 
 before = autosaveFiles()
 QtCore.QTimer.singleShot(200, start)
@@ -187,11 +194,16 @@ def main(argv):
         os.environ["NATRON_DISK_CACHE_PATH"] = os.path.join(out_dir, "cache")
     try:
         # 1. natron.quit(exitCode) sets the exit status, and
-        # 2. closing the main window doesn't block on "Save changes?"
+        # 2. closing the main window doesn't block on "Save changes?", and
+        # 3. QApplication.quit() quits cleanly with the project open
         # (no OFX plug-ins: no crash at exit, see #1253)
         env = dict(os.environ)
         env.pop("OFX_PLUGIN_PATH", None)
-        for mode, expected in (("quit", 42), ("close", 0)):
+        # the allocator (glibc, macOS) fills the freed memory: a use of it at exit (3.) crashes, instead of passing by luck
+        env["MALLOC_PERTURB_"] = "165"
+        env["MallocScribble"] = "1"
+        for mode, expected, what in (("quit", 42, "natron.quit(42)"), ("close", 0, "closing the main window"),
+                                     ("qapplication", 0, "QApplication.quit()")):
             quit_script = os.path.join(out_dir, "quit_%s.py" % mode)
             with open(quit_script, "w") as f:
                 f.write("MODE = %r\nOUTDIR = %r\n" % (mode, out_dir) + QUIT_SCRIPT)
@@ -200,12 +212,12 @@ def main(argv):
                                        "--setting", "autoSaveDelay=1", quit_script], env)
             print("Natron exited with status %s" % status)
             if status != expected:
-                print("FAILED: %s should exit with status %d" % ("natron.quit(42)" if mode == "quit" else "closing the main window", expected))
+                print("FAILED: %s should exit with status %d" % (what, expected))
                 return 1
-            if not check_autosaves(out_dir, mode):
+            if mode != "qapplication" and not check_autosaves(out_dir, mode):
                 return 1
 
-        # 3. the smoke test
+        # 4. the smoke test
         image = os.path.join(out_dir, "input.png")
         natronrunner.write_png(image)
         env = dict(os.environ)
@@ -236,7 +248,7 @@ def main(argv):
                     return 1
             print("GUI smoke test passed")
         elif script_status == natronrunner.SKIP:
-            print("GUI smoke test: runs 1 and 2 passed, run 3 (the smoke test script) skipped")
+            print("GUI smoke test: runs 1 to 3 passed, run 4 (the smoke test script) skipped")
         if keep:
             print("screenshots kept in " + out_dir)
         return script_status

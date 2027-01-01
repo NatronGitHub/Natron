@@ -588,7 +588,8 @@ AppManager::loadW(int argc,
     return loadFromArgs(cl);
 }
 
-AppManager::~AppManager()
+void
+AppManager::quitInstancesAtExit()
 {
     // The atexit hook of Python, run by Py_Finalize() in tearDownPython() below, must not clean up: this does it
     _imp->destroying = true;
@@ -613,6 +614,8 @@ AppManager::~AppManager()
             front = _imp->_appInstances.front();
         }
         if (front) {
+            // an auto-save running in its thread reads the nodes that quitNow() deletes
+            front->getProject()->stopAutoSave();
             front->quitNow();
         }
         {
@@ -620,6 +623,11 @@ AppManager::~AppManager()
             appsEmpty = _imp->_appInstances.empty();
         }
     }
+} // AppManager::quitInstancesAtExit
+
+AppManager::~AppManager()
+{
+    quitInstancesAtExit();
 
     // the effects left to destroy on the main thread (GPUContextPool::EffectDeleter), if the event loop did not run
     // since (a command-line render, a quit right after an effect was released on another thread): before their plug-ins are unloaded (here,

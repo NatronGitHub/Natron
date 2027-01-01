@@ -134,8 +134,9 @@ of Natron's own widgets (``GuiApp.saveScreenshot()``, never a screen capture) an
 exits with ``natron.quit(status)``. The Developers Guide chapter :ref:`guiTesting` has a
 complete example. ``Tests/gui/run_gui_smoke_test.py`` is the smoke test of the
 sources, a longer version of that example: it also checks that the screenshots are not
-black, and that quitting with ``natron.quit()`` or by closing the main window does not
-block on "Save changes?" and leaves no auto-save behind. CTest runs it as *GuiSmokeTest*::
+black, that quitting with ``natron.quit()`` or by closing the main window does not
+block on "Save changes?" and leaves no auto-save behind, and that a script can also quit
+with ``QApplication.quit()``. CTest runs it as *GuiSmokeTest*::
 
     cd build
     OFX_PLUGIN_PATH=/path/to/Plugins OCIO=/path/to/config.ocio ctest -R GuiSmokeTest -V

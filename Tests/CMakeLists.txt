@@ -645,7 +645,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME GuiSmokeTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_gui_smoke_test.py $<TARGET_FILE:Natron>)
     # one Natron GUI at a time, as the gui.* tests (ctest -j)
-    set_tests_properties(GuiSmokeTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 960 LABELS gui RESOURCE_LOCK NatronGui)
+    set_tests_properties(GuiSmokeTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1260 LABELS gui RESOURCE_LOCK NatronGui)
     # a GUI test run by hand (Natron --test without --cache-dir or NATRON_DISK_CACHE_PATH) has disk caches of its
     # own, removed at exit, never the user's
     add_test(NAME GuiTestCacheDirByHand
