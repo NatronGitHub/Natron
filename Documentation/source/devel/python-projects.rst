@@ -231,7 +231,8 @@ Limitations
   in the order the script meets them, get ``_natronPyPlug_fr_inria_Glow_v2_2``, and so on. The
   function doesn't write the value of a parameter that an expression, a link or an alias gives,
   such as the parameters of its nodes that a PyPlug shows as its own: the node's own parameter
-  gives it. A node whose graph links to a node outside its Group,
+  gives it. The text that a plug-in with such a parameter shows on its node, e.g. the operation of a
+  Merge, is set after the call, by each PyPlug node. A node whose graph links to a node outside its Group,
   or that was edited (it is then a Group), is written in full. The
   installed PyPlug's ``createInstance()`` and ``createInstanceExt()`` don't run, even when it has the
   saved version, where a *.ntp* file runs them: what they set that the node's parameters don't hold
