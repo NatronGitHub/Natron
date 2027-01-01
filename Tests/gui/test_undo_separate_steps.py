@@ -2,8 +2,7 @@
 # checkbox, and a plug-in's edit that sets a key of its parameters at frame 1 then at frame 10 (as the Set Key button of
 # a warp grid does) were each merged into one undo step: one Undo undid both picks, the two clicks made a step that
 # changed nothing, and the undo of the keys removed those of both frames. The steps of a drag, of the arrow keys and of
-# the wheel still merge (Tests/gui/test_param_edit.py, Tests/gui/test_overlay_drag_undo.py), and so do two edit blocks
-# of a plug-in that change the same parameters at the same time (Tests/gui/test_overlay_key_undo.py). The keys are set
+# the wheel still merge (Tests/gui/test_param_edit.py, Tests/gui/test_overlay_drag_undo.py). The keys are set
 # by the overlay of net.natron.test.ManyKeys (Tests/OfxTestPlugin/NatronTestPluginManyKeys.cpp) when K is pressed.
 import NatronGuiTest
 from natrontest import *

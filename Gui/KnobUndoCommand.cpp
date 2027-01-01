@@ -54,6 +54,8 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/ViewIdx.h"
 
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/GuiTest.h" // mouseButtons()
+#include "Gui/QtEnumConvert.h" // isModifierKey()
 
 
 NATRON_NAMESPACE_ENTER
@@ -271,10 +273,26 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
 } // redo
 
 namespace {
-// The overlay drag in progress (see MultipleKnobEditsUndoCommand::beginOverlayGesture()): its effect, or NULL, and
-// its number. The holder is only compared, never used: it may be deleted during the drag.
+// The overlay drag, or the held key, in progress (see MultipleKnobEditsUndoCommand::beginOverlayGesture()): its effect,
+// or NULL, and its number. The holder is only compared, never used: it may be deleted during the drag.
 const KnobHolder* gOverlayGestureHolder = 0;
 unsigned int gOverlayGestureSerial = 0;
+// The held key (a Qt::Key) of the gesture, 0 for a drag
+int gOverlayGestureKey = 0;
+// The effect that answers an event of the gesture outside its overlay actions, or NULL (see GestureAction_RAII)
+const KnobHolder* gGestureActionHolder = 0;
+}
+
+GestureAction_RAII::GestureAction_RAII(const KnobHolder* holder)
+    : _previous(gGestureActionHolder)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    gGestureActionHolder = holder;
+}
+
+GestureAction_RAII::~GestureAction_RAII()
+{
+    gGestureActionHolder = _previous;
 }
 
 void
@@ -282,6 +300,7 @@ MultipleKnobEditsUndoCommand::beginOverlayGesture(const KnobHolder* holder)
 {
     assert( QThread::currentThread() == qApp->thread() );
     gOverlayGestureHolder = holder;
+    gOverlayGestureKey = 0;
     ++gOverlayGestureSerial;
     if (gOverlayGestureSerial == 0) { // 0 means no drag
         gOverlayGestureSerial = 1;
@@ -293,6 +312,24 @@ MultipleKnobEditsUndoCommand::endOverlayGesture()
 {
     assert( QThread::currentThread() == qApp->thread() );
     gOverlayGestureHolder = 0;
+}
+
+void
+MultipleKnobEditsUndoCommand::beginKeyGesture(const KnobHolder* holder,
+                                              int key)
+{
+    if ( (key != 0) && (GuiTest::mouseButtons() == Qt::NoButton) && !QtEnumConvert::isModifierKey( (Qt::Key)key ) ) {
+        beginOverlayGesture(holder);
+        gOverlayGestureKey = key;
+    }
+}
+
+void
+MultipleKnobEditsUndoCommand::endKeyGesture(int key)
+{
+    if ( (gOverlayGestureKey != 0) && (gOverlayGestureKey == key) ) {
+        endOverlayGesture();
+    }
 }
 
 MultipleKnobEditsUndoCommand::MultipleKnobEditsUndoCommand(const KnobGuiPtr& knob,
@@ -328,8 +365,9 @@ MultipleKnobEditsUndoCommand::MultipleKnobEditsUndoCommand(const KnobGuiPtr& kno
     vlist.push_back(v);
 
     KnobHolder* holder = knob->getKnob()->getHolder();
-    // an edit made by an overlay action of the effect that the user drags
-    if ( holder && (holder == gOverlayGestureHolder) && holder->isDoingInteractAction() ) {
+    // an edit made by an action of the overlay or of the parameter interact that the user drags, or by a held key
+    if ( holder && (holder == gOverlayGestureHolder) &&
+         ( holder->isDoingInteractAction() || (holder == gGestureActionHolder) ) ) {
         _overlayGesture = gOverlayGestureSerial;
     }
     EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
@@ -780,50 +818,14 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
         return false;
     }
 
-    // The edits of one overlay drag make one undo command, whatever parameters each edit block changes first: e.g.
-    // the Transform overlay sets all its parameters at each pen motion, the first changed one starts a new command,
-    // which the rule below merged only if it changed no other parameter (#839). The edits of two drags, or of a drag
-    // and anything else, are never merged.
-    if (knobCommand->_overlayGesture != _overlayGesture) {
+    // The first change of an edit block starts its command (createNew), the others merge into it: each edit block is one
+    // undo step (paramEditBegin(), ofxParam.h: "part of a single undo/redo block"), also when it changes the same
+    // parameters as the previous one, e.g. at two presses of a button. The blocks of one gesture make one step, whatever
+    // parameters each changes first: e.g. the Transform overlay sets all its parameters at each pen motion, in one block
+    // per motion (#839). Only the first change is compared: the gesture may end inside a block, when the plug-in reports
+    // its progress (ProgressPanel::updateTask() processes the events), and the rest of the block stays in its step.
+    if ( knobCommand->createNew && ( (_overlayGesture == 0) || (knobCommand->_overlayGesture != _overlayGesture) ) ) {
         return false;
-    }
-
-    // A new edit block is merged into the previous command only if its first change (the only one of its createNew
-    // command; the rest of the block merges unconditionally) repeats one of the previous command: the same
-    // parameter, dimension and time, and both a key or both a value, e.g. a plug-in that sets the same parameters in
-    // one block at each event of a gesture. A block that changes the same parameters at another time, e.g. a Set Key
-    // button pressed at frame 1 then at frame 10, is another undo step, which gives back the keys of its own frame.
-    // The lookup uses the map's own ordering (std::owner_less), so that the result doesn't depend on heap addresses
-    // (#1445).
-    if ( knobCommand->createNew && (_overlayGesture == 0) ) {
-        // A new edit block whose first change deletes a key is its own undo step (a deletion later in a block merges
-        // with the block's first change)
-        for (ParamsMap::const_iterator otherIt = knobCommand->knobs.begin(); otherIt != knobCommand->knobs.end(); ++otherIt) {
-            for (std::list<ValueToSet>::const_iterator vit = otherIt->second.begin(); vit != otherIt->second.end(); ++vit) {
-                if (vit->deleteKey) {
-                    return false;
-                }
-            }
-        }
-        for (ParamsMap::const_iterator otherIt = knobCommand->knobs.begin(); otherIt != knobCommand->knobs.end(); ++otherIt) {
-            const ParamsMap::const_iterator found = knobs.find(otherIt->first);
-            if ( found == knobs.end() ) {
-                return false;
-            }
-            const std::list<ValueToSet>& previous = found->second;
-            for (std::list<ValueToSet>::const_iterator vit = otherIt->second.begin(); vit != otherIt->second.end();
-                 ++vit) {
-                bool repeated = false;
-                for (std::list<ValueToSet>::const_iterator wit = previous.begin(); wit != previous.end() && !repeated;
-                     ++wit) {
-                    repeated = !wit->deleteKey && (wit->dimension == vit->dimension) && (wit->time == vit->time) &&
-                               (wit->setKeyFrame == vit->setKeyFrame);
-                }
-                if (!repeated) {
-                    return false;
-                }
-            }
-        }
     }
     //qDebug() << "mergeWith: list of existing knob/values:";
     //for (ParamsMap::const_iterator thisIt = knobs.begin(); thisIt != knobs.end(); ++thisIt) {

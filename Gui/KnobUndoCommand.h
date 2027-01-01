@@ -375,6 +375,25 @@ private:
 
 
 /**
+ * @brief Lives while the effect holder answers an event of the user outside its overlay actions: an action of a parameter
+ * interact (kOfxParamPropInteractV1), or a shortcut of one of its parameters in the viewer. The edits that it makes are
+ * part of the gesture in progress, if any (MultipleKnobEditsUndoCommand::beginOverlayGesture()), as those of the overlay
+ * actions (KnobHolder::isDoingInteractAction()). The main thread only.
+ **/
+class GestureAction_RAII
+{
+public:
+    explicit GestureAction_RAII(const KnobHolder* holder);
+    ~GestureAction_RAII();
+
+    GestureAction_RAII(const GestureAction_RAII&) = delete;
+    GestureAction_RAII& operator=(const GestureAction_RAII&) = delete;
+
+private:
+    const KnobHolder* const _previous;
+};
+
+/**
  * @brief This class is used by the internal knob when it wants to group multiple edits into a single undo/redo action.
  * It is not used by the GUI
  **/
@@ -421,9 +440,18 @@ public:
     static void endOverlayGesture();
 
     /**
+     * @brief The same for a key (a Qt::Key) held down in the viewer or in a parameter interact of the effect holder, from
+     * its key down to its key up: the edits of its repeats make one undo command. The last key pressed has the gesture,
+     * and only its own key up ends it. A modifier key, or a key pressed during a drag, has none: the gesture in progress
+     * goes on.
+     **/
+    static void beginKeyGesture(const KnobHolder* holder, int key);
+    static void endKeyGesture(int key);
+
+    /**
      * @brief Make a new command
      * @param createNew If true, this command is the first change of an edit block: it merges with the previous command
-     * only if that one changed the same parameter, or both are edits of the same overlay drag (see mergeWith())
+     * only if both are edits of the same gesture (see beginOverlayGesture())
      * @param setKeyFrame if true, the command will use setValueAtTime instead of setValue in the redo() command.
      * @param deleteKey if true, the change deletes the key at time (a plug-in's paramDeleteKey()): value is unused
      * @param allKeys with deleteKey, the change deletes all the keys of the dimension (a plug-in's
