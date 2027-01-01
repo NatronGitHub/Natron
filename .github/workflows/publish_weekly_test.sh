@@ -184,7 +184,7 @@ else
     echo "PASS -m on Linux: refused"
 fi
 
-# new releases: their notes say where the source code is
+# new releases: their notes say where the source code is, and natron-weekly's link to the latest build of each platform
 src=https://sourceforge.net/projects/natron/files/Third_Party/Sources
 b=Natron-RB-2.6-202612060317-0123456-Linux-x86_64
 touch "$tmp/missing-natron_testing" "$tmp/missing-natron-weekly"
@@ -192,10 +192,18 @@ touch "$tmp/missing-natron_testing" "$tmp/missing-natron-weekly"
 "$here/publish_weekly.sh" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
 if grep -q -F "natron_testing create --prerelease --title Natron RB-2.6 builds for testing --notes " "$tmp/log" &&
     grep "^natron_testing create" "$tmp/log" | grep -q -F "Source code: SOURCES.txt in each package; the assets Natron-<commit>-* (the commit of its -commit.txt) of the natron-sources release, with the upstream files on the natron-sources-upstream-<N> releases, uploaded with the packages; and the folder Natron-<commit> of $src/." &&
-    grep "^natron-weekly create" "$tmp/log" | grep -q -F "Source code: SOURCES.txt in each package; the assets Natron-<commit>-* (the commit in its name) of the natron-sources release, with the upstream files on the natron-sources-upstream-<N> releases, uploaded with the packages; and the folder Natron-<commit> of $src/."; then
+    grep -q "^natron-weekly create --prerelease --title Natron weekly builds --notes " "$tmp/log" &&
+    grep -q -F "says where its source code is: the assets \`Natron-<commit>-*\` (the commit in its name) of the [natron-sources](https://github.com/NatronGitHub/Natron/releases/tag/natron-sources) release, with the upstream files on the \`natron-sources-upstream-<N>\` releases, uploaded with the packages; and the folder \`Natron-<commit>\` of $src/." "$tmp/log"; then
     echo "PASS new natron_testing and natron-weekly: the source code in their notes"
 else
     echo "FAIL new releases' notes:"; cat "$tmp/log"; fails=$((fails + 1))
+fi
+links=$(grep -o 'https://github.com/NatronGitHub/Natron/releases/download/natron_testing/[^)]*' "$tmp/log" | sed 's,.*/,,' || true)
+if [ "$links" = "$(printf 'Natron-RB-2.6-%s\n' Windows-x86_64-Setup.exe Windows-x86_64.zip Windows-arm64-Setup.exe \
+    Windows-arm64.zip macOS-arm64.dmg macOS-x86_64.dmg Linux-x86_64.tar.xz Linux-aarch64.tar.xz)" ]; then
+    echo "PASS new natron-weekly: the links to the latest builds"
+else
+    echo "FAIL new natron-weekly: the links to the latest builds: $links"; fails=$((fails + 1))
 fi
 touch "$tmp/missing-v2.6.0-rc1"
 : > "$tmp/log"

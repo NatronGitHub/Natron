@@ -713,8 +713,8 @@ AppInstance::showNewVersionDialog(const VersionFeed& update) const
     if (snapshot && update.buildDate > 0) {
         latest += QChar::fromLatin1(' ') + QString::number(update.buildDate);
     }
-    // the weekly builds are on natron_testing under stable names (and dated on natron-weekly)
-    const QString site = snapshot ? QString::fromUtf8("github.com/NatronGitHub/Natron/releases/tag/natron_testing") :
+    // the page of natron-weekly starts with the links to the latest weekly build of each platform
+    const QString site = snapshot ? QString::fromUtf8("github.com/NatronGitHub/Natron/releases/tag/natron-weekly") :
                          QString::fromUtf8("natrongithub.github.io");
     const QString url = snapshot ? QString::fromUtf8("https://") + site :
                         QString::fromUtf8("https://natrongithub.github.io/#download");
