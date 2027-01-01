@@ -3323,16 +3323,18 @@ EffectInstance::evaluate(bool isSignificant,
 
     double time = getCurrentTime();
     std::list<ViewerInstance* > viewers = node->getConnectedViewers();
+    // not before the end of an overlay drag, if the user prefers: the viewers only redraw their overlays until then
+    const bool mustRender = isSignificant && !getApp()->holdRenders(node);
     for (std::list<ViewerInstance* >::iterator it = viewers.begin();
          it != viewers.end();
          ++it) {
-        if (isSignificant) {
+        if (mustRender) {
             (*it)->renderCurrentFrame(true);
         } else {
             (*it)->redrawViewer();
         }
     }
-    if (isSignificant) {
+    if (mustRender) {
         node->refreshPreviewsRecursivelyDownstream(time);
     }
 } // evaluate

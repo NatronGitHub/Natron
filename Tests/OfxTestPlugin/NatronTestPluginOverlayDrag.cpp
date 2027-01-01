@@ -452,6 +452,7 @@ overlayDragPluginMain(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        natronTestIncrementCounter("OverlayDrag.render"); // (Tests/gui/test_overlay_drag_hold_renders.py)
         std::this_thread::sleep_for( std::chrono::milliseconds( getDelay(effect) ) );
 
         return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);

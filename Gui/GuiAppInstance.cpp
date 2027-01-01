@@ -1149,6 +1149,22 @@ GuiAppInstance::renderAllViewers(bool canAbort)
     _imp->_gui->renderAllViewers(canAbort);
 }
 
+bool
+GuiAppInstance::holdRenders(const NodePtr& node)
+{
+    // (a render thread may set a parameter: no overlay does)
+    if ( !_imp->_gui || ( QThread::currentThread() != qApp->thread() ) ) {
+        return false;
+    }
+    bool isPainting;
+    {
+        QMutexLocker k(&_imp->rotoDataMutex);
+        isPainting = _imp->rotoData.isPainting;
+    }
+
+    return _imp->_gui->holdRenders(node, isPainting);
+}
+
 void
 GuiAppInstance::refreshAllPreviews()
 {

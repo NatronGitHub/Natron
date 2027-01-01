@@ -90,6 +90,20 @@ Once the files are written, check **Read back file** to make the Write node
 output the images read from disk instead of its input: this is a quick way to
 look at the rendered files in the Viewer.
 
+To get separate Read nodes instead, for example to compare several versions of
+a render, select the Write nodes in the Node Graph and press :kbd:`I`
+(:menuselection:`Edit --> Create Read Nodes from Write Nodes` in the
+right-click menu). Each Write node that has a file name gets a Read node of
+the same file, below it; the others are skipped. The Read nodes are not linked
+to the Write nodes: they keep reading the same file when you change the file
+name of a Write node, and one undo removes them all. If the file isn't rendered
+yet, the Read node gets the frame range of the Write node. The range isn't
+updated later: if you then render other frames, change **First Frame** and
+**Last Frame** in the Read node.
+The Read node also can't look into a file that doesn't exist yet: for an image
+with an alpha channel or with several layers, create it after the render, or
+check its parameters then (the premultiplication, the layers).
+
 See :ref:`fr.inria.built-in.Write` for all the parameters of the Write node,
 and :doc:`thenodes-image-write` for an overview. To choose the file format
 for an editor, a web site or a GIF, see :doc:`tutorials-delivery`.

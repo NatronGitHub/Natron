@@ -226,6 +226,25 @@ ViewerTab::clearDrawnOverlays()
 }
 
 bool
+ViewerTab::holdRenders(const NodePtr& node,
+                       bool isPainting)
+{
+    // no button: a menu that the pen down opened took the pen up (the right-click menu of an overlay), no drag goes on
+    if ( !_imp->holdsRenders || (GuiTest::mouseButtons() == Qt::NoButton) ) {
+        return false;
+    }
+    if (isPainting) {
+        // the render of a stroke shows the changes held back before it (the parameters set when the stroke was created)
+        _imp->heldNodes.clear();
+
+        return false;
+    }
+    _imp->heldNodes.insert(node);
+
+    return true;
+}
+
+bool
 ViewerTab::notifyOverlaysPenDown_internal(const NodePtr& node,
                                           const RenderScale & renderScale,
                                           PenType pen,
@@ -352,6 +371,10 @@ ViewerTab::notifyOverlaysPenDown(const RenderScale & renderScale,
     _imp->recordLastPen(viewportPos, pos, timestamp, modifiers);
     _imp->hasCaughtPenMotionWhileDragging = false;
     _imp->beginOverlayEvent();
+    // before the overlays get the pen down, which may edit too (a point added to a shape); true already if this is a
+    // second button pressed during the drag
+    const bool wasHoldingRenders = _imp->holdsRenders;
+    _imp->holdsRenders = wasHoldingRenders || appPTR->getCurrentSettings()->getRenderOnEditingFinishedOnly();
 
     ViewIdx view = getCurrentView();
     for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
@@ -368,6 +391,10 @@ ViewerTab::notifyOverlaysPenDown(const RenderScale & renderScale,
         if ( notifyOverlaysPenDown_internal(*it, renderScale, pen, viewportPos, pos, pressure, timestamp, modifiers) ) {
             return true;
         }
+    }
+    if ( !wasHoldingRenders && _imp->endHoldingRenders() ) {
+        // no overlay is dragged
+        getGui()->renderAllViewers(true);
     }
 
     if (getGui()->getApp()->getOverlayRedrawRequestsCount() > 0) {
@@ -705,6 +732,8 @@ ViewerTab::notifyOverlaysPenUp(const RenderScale & renderScale,
 {
     if ( !getGui()->getApp() || getGui()->getApp()->isClosing() ) {
         _imp->hasPenDown = false;
+        _imp->holdsRenders = false;
+        _imp->heldNodes.clear();
         MultipleKnobEditsUndoCommand::endOverlayGesture();
 
         return false;
@@ -763,12 +792,14 @@ ViewerTab::sendOverlaysPenUp(const RenderScale & renderScale,
     // the drag is over
     _imp->hasPenDown = false;
 
+    // before the pen up actions: their edits render
+    bool mustTriggerRender = _imp->endHoldingRenders();
+
     ///Reset draft
-    bool mustTriggerRender = false;
     _imp->draftRenderByDrag = false;
     if ( getGui()->isDraftRenderEnabled() ) {
         getGui()->setDraftRenderEnabled(false);
-        mustTriggerRender = _imp->hasCaughtPenMotionWhileDragging;
+        mustTriggerRender |= _imp->hasCaughtPenMotionWhileDragging;
     }
 
     _imp->hasCaughtPenMotionWhileDragging = false;
@@ -865,8 +896,8 @@ ViewerTab::sendOverlaysPenUp(const RenderScale & renderScale,
     getGui()->getApp()->clearOverlayRedrawRequests();
 
     if (mustTriggerRender) {
-        //We had draft enabled but penRelease didn't trigger any render, trigger one to refresh the viewer (not a
-        //viewer being removed, #2875)
+        //We had draft enabled, or held back the renders, but penRelease didn't trigger any render, trigger one to
+        //refresh the viewer (not a viewer being removed, #2875)
         getGui()->renderAllViewers(true, viewerRemoved ? this : nullptr);
     }
 
@@ -1452,12 +1483,15 @@ ViewerTab::endDragWithoutPenUp(bool viewerRemoved)
 {
     _imp->hasPenDown = false;
     MultipleKnobEditsUndoCommand::endOverlayGesture();
+    bool mustTriggerRender = _imp->endHoldingRenders();
     if ( _imp->draftRenderByDrag && getGui()->isDraftRenderEnabled() ) {
         getGui()->setDraftRenderEnabled(false);
-        if (_imp->hasCaughtPenMotionWhileDragging) {
-            // the drag's pen motions rendered in draft mode (not in a viewer being removed, #2875)
-            getGui()->renderAllViewers(true, viewerRemoved ? this : nullptr);
-        }
+        // the drag's pen motions rendered in draft mode
+        mustTriggerRender |= _imp->hasCaughtPenMotionWhileDragging;
+    }
+    if (mustTriggerRender) {
+        // (not in a viewer being removed, #2875)
+        getGui()->renderAllViewers(true, viewerRemoved ? this : nullptr);
     }
     _imp->draftRenderByDrag = false;
     _imp->hasCaughtPenMotionWhileDragging = false;

@@ -26,6 +26,7 @@
 #include "NodeGraph.h"
 #include "NodeGraphPrivate.h"
 
+#include <algorithm> // any_of
 #include <cmath>
 #include <stdexcept>
 
@@ -453,6 +454,14 @@ NodeGraph::showMenu(const QPoint & pos)
                                                     kShortcutDescActionGraphReplaceNode, editMenu);
     replaceAction->setEnabled( (_imp->_selection.size() == 1) && isNodeReplaceable( _imp->_selection.front()->getNode() ) );
     editMenu->addAction(replaceAction);
+
+    QAction* readWrittenFilesAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphReadWrittenFiles,
+                                                             kShortcutDescActionGraphReadWrittenFiles, editMenu);
+    readWrittenFilesAction->setEnabled( std::any_of( _imp->_selection.begin(), _imp->_selection.end(), [](const NodeGuiPtr& n) {
+        return !getWrittenFile( n->getNode() ).empty();
+    } ) );
+    QObject::connect( readWrittenFilesAction, SIGNAL(triggered()), this, SLOT(createReadNodesFromSelectedWriteNodes()) );
+    editMenu->addAction(readWrittenFilesAction);
 
 
     //QFont font(appFont,appFontSize);

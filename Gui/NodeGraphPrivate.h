@@ -193,6 +193,10 @@ public:
 };
 
 
+/// The file name of a Write node, as typed (with its frame number and view patterns and its project variables), empty if
+/// it has none or if node is not a Write node
+std::string getWrittenFile(const NodePtr& node);
+
 class NodeGraphPrivate
 {
 public:

@@ -233,6 +233,10 @@ struct ViewerTabPrivate
     // this viewer's drag switched the draft render on (the flag is global: the timeline, the sliders and the curve
     // editor use it for their own drags)
     bool draftRenderByDrag;
+    // the overlay drag of this viewer holds back the renders (ViewerTab::holdRenders()), and the nodes whose changes
+    // were held back
+    bool holdsRenders;
+    std::set<NodeWPtr, std::owner_less<NodeWPtr> > heldNodes;
 
     // The keyboard focus of the overlays: "An interact instance should be issued a gain focus action before any key
     // or pen actions are issued, and a lose focus action when it goes" (ofxInteracts.rst). overlaysFocused is true
@@ -255,6 +259,10 @@ struct ViewerTabPrivate
 
     ViewerTabPrivate(ViewerTab* publicInterface,
                      ViewerInstance* node);
+
+    // the overlay drag no longer holds back the renders: starts those of the previews, and returns whether the caller
+    // must render the viewers
+    bool endHoldingRenders();
 
     // the position of the pen up that the overlays get if a dialog takes the drag's one (lastPenPos...)
     void recordLastPen(const QPointF & viewportPos,

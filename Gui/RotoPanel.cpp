@@ -2341,6 +2341,11 @@ RotoPanel::showItemMenu(QTreeWidgetItem* item,
     ///The base layer cannot be duplicated
     duplicateAct->setEnabled(it->rotoItem->getParentLayer() != NULL);
 
+    const QList<QAction*> actions = menu.actions();
+    for (QAction* action : actions) {
+        action->setShortcutVisibleInContextMenu(true); // as ActionWithShortcut
+    }
+
     menu.exec(globalPos);
 }
 

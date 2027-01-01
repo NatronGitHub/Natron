@@ -41,7 +41,8 @@ more information.
    * or select the Write node and choose **Render > Render Selected Writers**.
 
 See :doc:`Rendering projects <compositing-projects-render>` for the other ways
-to render, including from the command line.
+to render, including from the command line, and for how to read the rendered
+files back into the project.
 
 Format Type
 -----------

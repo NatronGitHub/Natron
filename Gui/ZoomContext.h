@@ -119,6 +119,15 @@ public:
     {
     }
 
+    /// The min and max zoom factors on both axes. They apply to the next changes of the zoom.
+    void setZoomLimits(double zoomMin,
+                       double zoomMax)
+    {
+        assert(std::isfinite(zoomMin) && std::isfinite(zoomMax) && zoomMin > 0 && zoomMin <= zoomMax);
+        _zoomMin = zoomMin;
+        _zoomMax = zoomMax;
+    }
+
     /// width of a screen pixel in zoom coordinates
     double screenPixelWidth() const
     {

@@ -449,6 +449,9 @@ CLANG_DIAG_ON(uninitialized)
 #define kShortcutIDActionGraphReplaceNode "replaceNode"
 #define kShortcutDescActionGraphReplaceNode "Replace With..."
 
+#define kShortcutIDActionGraphReadWrittenFiles "readWrittenFiles"
+#define kShortcutDescActionGraphReadWrittenFiles "Create Read Nodes from Write Nodes"
+
 #define kShortcutIDActionGraphAutoHideInputs "autoHideInputs"
 #define kShortcutDescActionGraphAutoHideInputs "Auto-Hide Optional Inputs"
 

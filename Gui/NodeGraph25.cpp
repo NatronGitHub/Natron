@@ -290,6 +290,8 @@ NodeGraph::keyPressEvent(QKeyEvent* e)
         upgradeSelectedNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphReplaceNode, modifiers, key) ) {
         replaceSelectedNode();
+    } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphReadWrittenFiles, modifiers, key) ) {
+        createReadNodesFromSelectedWriteNodes();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphMakeGroup, modifiers, key) ) {
         createGroupFromSelection();
     } else if ( isKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphExpandGroup, modifiers, key) ) {

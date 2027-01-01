@@ -182,7 +182,7 @@ When checked, opens-up a file dialog when creating a Write node
 
 **Refresh viewer only when editing is finished**
 
-When checked, the viewer triggers a new render only when mouse is released when editing parameters, curves or the timeline. This setting doesn’t apply to roto splines editing.
+When checked, the viewer triggers a new render only when mouse is released when editing parameters, curves, the timeline or the overlays of the viewer (handles, tracks), also those of the nodes whose Interactive parameter is checked. A playback pauses during the drag of an overlay. Roto shapes are always rendered when the mouse is released, and the strokes of RotoPaint while they are painted.
 
 **Linear color pickers**
 
@@ -302,6 +302,12 @@ When checked, the wipe tool of the viewer will be automatically enabled when the
 **Automatically enable proxy when scrubbing the timeline**
 
 When checked, the proxy mode will be at least at the level indicated by the auto-proxy parameter.
+
+**Continue a pan of the viewer past the edge of the screen**
+
+When checked, a pan of the image with the mouse goes on when the mouse pointer reaches the edge of the screen: the pointer jumps to the opposite edge. When unchecked, the pan stops at the edge.
+
+This has no effect on macOS, on Wayland and with a tablet pen, where the pan always stops at the edge, nor on the Node Graph, the Curve Editor and the Dope Sheet.
 
 **Max. opened node viewer interface**
 

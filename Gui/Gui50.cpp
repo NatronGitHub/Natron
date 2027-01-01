@@ -935,6 +935,19 @@ Gui::renderAllViewers(bool canAbort,
     }
 }
 
+bool
+Gui::holdRenders(const NodePtr& node,
+                 bool isPainting)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    bool held = false;
+    for (std::list<ViewerTab*>::const_iterator it = _imp->_viewerTabs.begin(); it != _imp->_viewerTabs.end(); ++it) {
+        held |= (*it)->holdRenders(node, isPainting);
+    }
+
+    return held;
+}
+
 void
 Gui::abortAllViewers()
 {
