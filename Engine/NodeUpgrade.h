@@ -30,6 +30,7 @@
 #include <list>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <QString>
@@ -88,8 +89,11 @@ struct NodeUpgradeResult
     // The links and expressions that the upgrade could not restore, with why ("Blur1.size: ..."): those of other nodes
     // that read a parameter of the old node, and those of the node itself
     std::vector<std::string> linksNotRestored;
-    // The inputs of the old node that the new one lacks, with their nodes ("Extra (Blur1)")
+    // The inputs of the old node that the new one lacks, with their nodes ("Extra (Blur1)"), and the inputs of the other
+    // nodes that refuse the new one, for its size, with the name of the node ("Merge1.B (Blur1)")
     std::vector<std::string> inputsNotReconnected;
+    // The latter: the node and its input, for the undo
+    std::vector<std::pair<NodeWPtr, int> > refusedReaders;
     bool isPyPlug = false; // the node of a PyPlug: the nodes inside the new node are those of the new version
     // the error of upgradeInstance(app, group, fromVersion, old), which a PyPlug's new version may define (empty: none)
     std::string upgradeInstanceError;

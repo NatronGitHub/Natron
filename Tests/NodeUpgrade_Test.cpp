@@ -1470,6 +1470,85 @@ TEST(NodeUpgrade, ReplacementOfAnotherSizeKeepsAReaderAndTheDotThatItReads)
     }
 }
 
+// An upgrade that changes the size disconnects a reader without multi-resolution whose other input keeps its size, and
+// reports it; the undo connects it again, and the redo disconnects it again.
+TEST(NodeUpgrade, UpgradeOfAnotherSizeReportsTheReaderThatRefusesIt)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    for (bool all : { false, true }) {
+        SCOPED_TRACE( ::testing::Message() << "all " << all );
+        const NatronTest::ProjectResetScope reset;
+        const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        project->resetProject();
+        const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+        const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+        const NodePtr reader = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "reader");
+        ASSERT_TRUE(small && old && reader);
+        doubleKnob(old, "shared")->setValue(32.); // 32x32 once upgraded
+        ASSERT_TRUE( old->connectInput(small, old->getInputNumberFromLabel("Source")) );
+        ASSERT_TRUE( reader->connectInput(old, 0) && reader->connectInput(small, 1) );
+
+        NodeUpgradeUndo undo;
+        const NodeUpgradeResult result = all ? upgradeNodesToLatestMajors(project, &undo).front() : upgradeNodeToLatestMajor(old, &undo);
+        ASSERT_TRUE(result.upgraded) << result.reason.toStdString();
+        EXPECT_FALSE( reader->getInput(0) );
+        EXPECT_EQ( (std::vector<std::string> { "reader.Source (old)" }), result.inputsNotReconnected );
+        for (int i = 0; i < 2; ++i) {
+            undo.undo();
+            EXPECT_EQ( old, reader->getInput(0) );
+            undo.redo();
+            EXPECT_FALSE( reader->getInput(0) );
+            EXPECT_EQ( small, reader->getInput(1) );
+        }
+    }
+}
+
+// The upgrade of all the nodes, two of which change to the same size: the readers without multi-resolution of both (one
+// reads the second through a Dot) refuse the first while the second is still small, and read both in the end.
+TEST(NodeUpgrade, UpgradeOfAllNodesKeepsTheReadersOfTwoNodesOfAnotherSize)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+    const NodePtr first = createNamed(kNatronTestPluginMajors, 1, project, "first");
+    const NodePtr second = createNamed(kNatronTestPluginMajors, 1, project, "second");
+    const NodePtr dot = createNamed(PLUGINID_NATRON_DOT, -1, project, "dot");
+    const NodePtr direct = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "direct");
+    const NodePtr throughDot = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "throughDot");
+    ASSERT_TRUE(small && first && second && dot && direct && throughDot);
+    for (const NodePtr& node : { first, second }) {
+        doubleKnob(node, "shared")->setValue(32.); // 32x32 once upgraded
+        ASSERT_TRUE( node->connectInput(small, node->getInputNumberFromLabel("Source")) );
+    }
+    ASSERT_TRUE( dot->connectInput(second, 0) );
+    ASSERT_TRUE( direct->connectInput(first, 0) && direct->connectInput(second, 1) );
+    ASSERT_TRUE( throughDot->connectInput(first, 0) && throughDot->connectInput(dot, 1) );
+    const auto read = [&](const NodePtr& one, const NodePtr& two) {
+        return (direct->getInput(0) == one) && (direct->getInput(1) == two) && (throughDot->getInput(0) == one) &&
+               (throughDot->getInput(1) == dot) && (dot->getInput(0) == two);
+    };
+
+    NodeUpgradeUndo undo;
+    const std::list<NodeUpgradeResult> results = upgradeNodesToLatestMajors(project, &undo);
+    ASSERT_EQ( 2u, results.size() );
+    const NodePtr newFirst = results.front().node.lock();
+    const NodePtr newSecond = results.back().node.lock();
+    EXPECT_TRUE( read(newFirst, newSecond) );
+    for (const NodeUpgradeResult& result : results) {
+        EXPECT_TRUE( result.inputsNotReconnected.empty() ) << describeNodeUpgrade(result).toStdString();
+    }
+    undo.undo();
+    EXPECT_TRUE( read(first, second) );
+    undo.redo();
+    EXPECT_TRUE( read(newFirst, newSecond) );
+}
+
 // "Replace With..." refused by one reader, once another one has accepted the new node: that one reads the old node again,
 // even if it would refuse it now.
 TEST(NodeUpgrade, RefusedReplacementLeavesTheOtherReaders)

@@ -457,6 +457,7 @@ struct Replacement
     std::vector<Dependent> newDependents; // those of the new node, when the last undo took it out
     bool newInGraph = true; // which of the two nodes this record put in the graph last
     bool isUpgrade = true; // else the new node is of another plug-in (replaceNode())
+    std::vector<std::pair<NodeWPtr, int> > refusedReaders; // the inputs that read the old node and refuse the new one
 };
 
 // dependents without the links of the clones of the node that they read, when it leaves the graph for a node of
@@ -562,8 +563,8 @@ canLinkTo(const Dependent& dependent,
 
 // Connects to node the inputs readers of other nodes. A node without multi-resolution refuses an input of another size than
 // its other inputs, which may be among readers, or read one of them: the inputs refused are disconnected, then connected
-// once the others have moved. False if some are refused again: they stay disconnected.
-bool
+// once the others have moved. Returns those that are refused again: they stay disconnected.
+std::vector<std::pair<NodePtr, int> >
 connectReaders(const std::vector<std::pair<NodePtr, int> >& readers,
                const NodePtr& node)
 {
@@ -582,12 +583,11 @@ connectReaders(const std::vector<std::pair<NodePtr, int> >& readers,
             reader.first->computeHash();
         }
     }
-    bool connected = true;
-    for (const std::pair<NodePtr, int>& reader : refused) {
-        connected = reader.first->replaceInput(node, reader.second) && connected;
-    }
+    refused.erase( std::remove_if( refused.begin(), refused.end(), [&node](const std::pair<NodePtr, int>& reader) {
+        return reader.first->replaceInput(node, reader.second);
+    } ), refused.end() );
 
-    return connected;
+    return refused;
 }
 
 // The undo and the redo of an upgrade: to, out of the graph, takes the place of from, which leaves the graph as a node
@@ -1175,7 +1175,7 @@ connectOutputsOfReplaced(const NodePtr& oldNode,
     if ( !outputs.empty() && !newNode->canOthersConnectToThisNode() ) {
         return false;
     }
-    if ( connectReaders(outputs, newNode) ) {
+    if ( connectReaders(outputs, newNode).empty() ) {
         return true;
     }
     for (const std::pair<NodePtr, int>& output : outputs) {
@@ -1207,7 +1207,9 @@ takePlaceInGraph(const Node& oldNode,
             report->inputsNotReconnected.push_back( oldNode.getInputLabel(i) + " (" + input->getFullyQualifiedName() + ')' );
         }
     }
-    ignore_result( connectReaders(oldNode.getGuiOutputLinks(), newNode) );
+    for ( const std::pair<NodePtr, int>& reader : connectReaders(oldNode.getGuiOutputLinks(), newNode) ) {
+        report->refusedReaders.push_back(reader);
+    }
     if ( oldNode.hasGuiData() ) {
         double x, y, w, h, r, g, b;
         oldNode.getPosition(&x, &y);
@@ -1895,6 +1897,38 @@ appendUpgrades(const NodeCollectionPtr& group,
     }
 }
 
+// Once all the nodes are upgraded: tries again the inputs that refused a new node, since the size of the other inputs of
+// their node may have changed too, reports those still refused, and keeps them in replaced for the undo
+void
+finishRefusedReaders(std::list<NodeUpgradeResult>* reports,
+                     std::vector<Replacement>* replaced)
+{
+    for (NodeUpgradeResult& report : *reports) {
+        std::vector<std::pair<NodeWPtr, int> > refused;
+        refused.swap(report.refusedReaders);
+        for (const std::pair<NodeWPtr, int>& link : refused) {
+            const NodePtr reader = link.first.lock();
+            if (!reader) {
+                continue;
+            }
+            for ( const NodePtr& node : createdNodes(*reports) ) {
+                node->computeHash(); // (as in connectReaders())
+            }
+            // (a reader that was upgraded too is out of the graph)
+            if ( reader->isActivated() && reader->replaceInput(report.node.lock(), link.second) ) {
+                continue;
+            }
+            report.refusedReaders.push_back(link);
+            report.inputsNotReconnected.push_back( reader->getFullyQualifiedName() + '.' + reader->getInputLabel(link.second) + " (" + report.nodeName + ')' );
+        }
+        for (std::size_t i = 0; replaced && !report.refusedReaders.empty() && i < replaced->size(); ++i) {
+            if ( (*replaced)[i].newNode.lock() == report.node.lock() ) {
+                (*replaced)[i].refusedReaders = report.refusedReaders;
+            }
+        }
+    }
+}
+
 // Whether group, or a Group in it, has a node that upgradeNodesToLatestMajors() would upgrade
 bool
 hasUpgradableNode(const NodeCollection& group)
@@ -2002,6 +2036,13 @@ NodeUpgradeUndo::undo()
             const NodePtr newNode = it->newNode.lock();
             if ( Implementation::canSwap(newNode, oldNode) && it->newInGraph ) {
                 swapNodes(newNode, oldNode, it->isUpgrade, it->oldDependents, &it->newDependents);
+                // the inputs that the upgrade disconnected, unless they were connected since
+                for (const std::pair<NodeWPtr, int>& link : it->refusedReaders) {
+                    const NodePtr reader = link.first.lock();
+                    if ( reader && reader->isActivated() && !reader->getRealGuiInput(link.second) ) {
+                        ignore_result( reader->restoreInput(oldNode, link.second) );
+                    }
+                }
                 it->newInGraph = false;
                 restored.push_back(oldNode);
             }
@@ -2030,6 +2071,13 @@ NodeUpgradeUndo::redo()
             const NodePtr newNode = replacement.newNode.lock();
             if ( Implementation::canSwap(oldNode, newNode) && !replacement.newInGraph ) {
                 swapNodes(oldNode, newNode, replacement.isUpgrade, replacement.newDependents, &replacement.oldDependents);
+                // (swapNodes() doesn't check the sizes: the upgrade disconnected them)
+                for (const std::pair<NodeWPtr, int>& link : replacement.refusedReaders) {
+                    const NodePtr reader = link.first.lock();
+                    if ( reader && (reader->getRealGuiInput(link.second) == newNode) ) {
+                        ignore_result( reader->disconnectInput(link.second) );
+                    }
+                }
                 replacement.newInGraph = true;
                 upgraded.push_back(newNode);
             }
@@ -2048,14 +2096,16 @@ upgradeNodeToLatestMajor(const NodePtr& node,
 {
     assert( QThread::currentThread() == qApp->thread() );
     assert( !undo || !undo->isUndone() );
-    NodeUpgradeResult report;
+    std::list<NodeUpgradeResult> reports;
     upgradeAsNodeTree(node ? node->getApp() : AppInstancePtr(), [&]() {
-        report = upgradeNode(node, undo ? &undo->_imp->replacements : nullptr);
+        std::vector<Replacement>* const replaced = undo ? &undo->_imp->replacements : nullptr;
+        reports.push_back( upgradeNode(node, replaced) );
+        finishRefusedReaders(&reports, replaced);
 
-        return createdNodes( std::list<NodeUpgradeResult>(1, report) );
+        return createdNodes(reports);
     });
 
-    return report;
+    return reports.front();
 }
 
 std::list<NodeUpgradeResult>
@@ -2067,7 +2117,9 @@ upgradeNodesToLatestMajors(const NodeCollectionPtr& group,
     std::list<NodeUpgradeResult> reports;
     if (group) {
         upgradeAsNodeTree(group->getApplication(), [&]() {
-            appendUpgrades(group, &reports, undo ? &undo->_imp->replacements : nullptr);
+            std::vector<Replacement>* const replaced = undo ? &undo->_imp->replacements : nullptr;
+            appendUpgrades(group, &reports, replaced);
+            finishRefusedReaders(&reports, replaced);
 
             return createdNodes(reports);
         });

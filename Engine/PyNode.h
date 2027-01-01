@@ -255,6 +255,7 @@ public:
     std::list<QString> getDefaultsChanged() const;
     /// the links and expressions, of other nodes or of the node itself, that the upgrade could not restore
     std::list<QString> getLinksNotRestored() const;
+    /// the inputs of the old node that the new one lacks, and those of other nodes that refuse the new one for its size
     std::list<QString> getInputsNotReconnected() const;
     /// the node now (the new node if it was upgraded), None if it was deleted since; the caller owns it
     Effect* getNode() const;
