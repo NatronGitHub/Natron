@@ -1413,7 +1413,8 @@ Project::saveProject_imp(const QString & pathArg,
                          bool updateProjectProperties,
                          QString* newFilePath,
                          QString* errorMessage,
-                         ProjectFileFormatEnum format)
+                         ProjectFileFormatEnum format,
+                         bool onlyIfModified)
 {
     // A background auto-save (see autoSave()) may be dropped: the project will be saved again later.
     // Any other save (user save, Save As, saveTemp, render save) must not be dropped silently (#825).
@@ -1441,11 +1442,8 @@ Project::saveProject_imp(const QString & pathArg,
         }
     }
 
-    if (!autoS && updateProjectProperties && isMainThread) {
-        // We are saving the project, do not auto-save (QTimer can only be stopped from its thread).
-        // A copy (saveTemp()) doesn't save the project's changes: their auto-save stays scheduled.
-        _imp->autoSaveTimer->stop();
-    }
+    // A scheduled auto-save stays scheduled: it is needed if this save fails or is a copy (saveTemp()), and does nothing
+    // if the project has no change since it was saved (onlyIfModified, see autoSave()).
 
     bool aborted = false;
     {
@@ -1483,8 +1481,9 @@ Project::saveProject_imp(const QString & pathArg,
                 aborted = true;
             }
         } else if (_imp->isSavingProject) {
-            // A background auto-save while another save is running (that save is at least as
-            // recent), or a save from within a save on the same thread (e.g. from the beforeProjectSave callback).
+            // A background auto-save while another save is running, which started since onAutoSaveTimerTriggered()
+            // tested for one: if that save fails or is a copy, the changes are auto-saved only after the next change.
+            // Or a save from within a save on the same thread (e.g. from the beforeProjectSave callback).
             l.unlock();
             QString message = tr("The project cannot be saved while it is being saved.");
             if (!autoS) {
@@ -1509,6 +1508,12 @@ Project::saveProject_imp(const QString & pathArg,
         if (errorMessage) {
             *errorMessage = message;
         }
+
+        return false;
+    }
+
+    if ( onlyIfModified && isSaveUpToDate() ) {
+        SavingProjectFlagResetter savingFlagResetter( _imp.get() );
 
         return false;
     }
@@ -1871,6 +1876,13 @@ Project::saveProjectInternal(const QString & path,
         _imp->natronVersion->setValue( generateUserFriendlyNatronVersionName() );
     }
 
+    // A change of the project from now on may not be in the file
+    unsigned int savedChangesCount;
+    {
+        QMutexLocker l(&_imp->projectLock);
+        savedChangesCount = _imp->changesCount;
+    }
+
     // Same contents for both formats (see loadProjectInternal())
     auto saveToArchive = [&](auto & oArchive) {
         bool bgProject = getApp()->isBackground();
@@ -2046,8 +2058,17 @@ Project::saveProjectInternal(const QString & path,
             _imp->ageSinceLastSave = time;
             // a project saved by the user keeps its format, also if it came from the preference
             _imp->fileFormat = projectFormat;
+            if (_imp->resetCount == resetCount) {
+                // Modified if it changed while another thread saved it. The main thread handles the changes: those that
+                // it handles during its own save are of the save itself (e.g. the private data of a plug-in).
+                const bool changed = ( QThread::currentThread() != qApp->thread() ) && (_imp->changesCount != savedChangesCount);
+                _imp->lastAutoSave = changed ? QDateTime() : time;
+            }
         }
-        Q_EMIT projectNameChanged(path + name, false); //< notify the gui so it can update the title
+        // notify the gui so it can update the title; on the main thread, which may mark a change before it gets there
+        QMetaObject::invokeMethod(this, [this, path, name]() {
+            Q_EMIT projectNameChanged( path + name, !isSaveUpToDate() );
+        });
 
         //Create the lock file corresponding to the project
         createLockFile();
@@ -2064,8 +2085,6 @@ Project::saveProjectInternal(const QString & path,
             QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
             Q_EMIT projectNameChanged(projectPath + projectFilename, true);
         }
-    }
-    if (updateProjectProperties) {
         // (the auto-save runs in another thread, and the main thread marks changes: ProjectPrivate::markModified());
         // not if the project was reset since the save started: the auto-save was of the closed project, and the
         // stamp would make the new project count as modified
@@ -2095,7 +2114,8 @@ Project::autoSave()
 
     QString path = QString::fromUtf8( _imp->getProjectPath().c_str() );
     QString name = QString::fromUtf8( _imp->getProjectFilename().c_str() );
-    saveProject_imp(path, name, true, true, 0);
+    // not if the project was saved since the auto-save was scheduled: it would mark the saved project as modified
+    saveProject_imp(path, name, true, true, 0, 0, eProjectFileFormatNone, true /*onlyIfModified*/);
 }
 
 void
@@ -2143,14 +2163,14 @@ Project::onAutoSaveTimerTriggered()
     if ( !getApp() ) {
         return;
     }
-    // no auto-save of a project being closed (see autoSave())
-    if ( _imp->resetting || isProjectClosing() ) {
+    // no auto-save of a project being closed, or without changes since its last save (see autoSave())
+    if ( _imp->resetting || isProjectClosing() || isSaveUpToDate() ) {
         return;
     }
 
-    ///check that all schedulers are not working.
+    ///check that all schedulers are not working, and that no save is running, which may fail.
     ///If so launch an auto-save, otherwise, restart the timer.
-    bool canAutoSave = !hasNodeRendering() && !getApp()->isShowingDialog();
+    bool canAutoSave = !hasNodeRendering() && !getApp()->isShowingDialog() && !isSaveInProgress();
 
     if (canAutoSave) {
         // "SyncPrivateData ... generally occurs when an effect is about to be saved or copied"
@@ -2163,7 +2183,7 @@ Project::onAutoSaveTimerTriggered()
         watcher->setFuture( QtConcurrent::run( [this]() { autoSave(); } ) );
         _imp->autoSaveFutures.push_back(watcher);
     } else {
-        ///If the auto-save failed because a render is in progress, try every 2 seconds to auto-save.
+        ///If the auto-save failed because a render or a save is in progress, try every 2 seconds to auto-save.
         ///We don't use the user-provided timeout interval here because it could be an inapropriate value.
         _imp->autoSaveTimer->start(2000);
     }
@@ -3401,7 +3421,7 @@ Project::onKnobValueChanged(KnobI* knob,
     }
 
     // a change of the project's settings: modified (triggerAutoSave() shows it in the title), and auto-saved
-    if (shouldAutoSave) {
+    if ( shouldAutoSave && !UnchangedValuesScope::contains(knob) ) {
         if ( QThread::currentThread() == qApp->thread() ) {
             triggerAutoSave();
         }

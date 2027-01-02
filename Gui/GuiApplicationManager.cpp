@@ -85,12 +85,17 @@ GuiApplicationManager::GuiApplicationManager()
 
 GuiApplicationManager::~GuiApplicationManager()
 {
+    // no preview may be computed while the nodes are deleted (see quitWhenIdle())
+    _imp->previewRenderThread.quitThread(false);
+    _imp->previewRenderThread.waitForThreadToQuit_enforce_blocking();
+    // the windows left use the shortcuts
+    quitInstancesAtExit();
+
     for (AppShortcuts::iterator it = _imp->_actionShortcuts.begin(); it != _imp->_actionShortcuts.end(); ++it) {
         for (GroupShortcuts::iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
             delete it2->second;
         }
     }
-    _imp->previewRenderThread.quitThread(false);
 }
 
 void

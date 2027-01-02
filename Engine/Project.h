@@ -137,10 +137,12 @@ public:
      * @param errorMessage If not null, set to the reason of the failure.
      * @param format See saveProject(). Ignored for auto-saves, which are always binary. It becomes the format
      * of the project only for a save that updates the project properties.
+     * @param onlyIfModified Do nothing, and return false, if the project has no change since its last save, tested once
+     * no other save runs.
      * @returns false if the project could not be saved.
      **/
     bool saveProject_imp(const QString & path, const QString & name, bool autoSave, bool updateProjectProperties, QString* newFilePath = 0, QString* errorMessage = 0,
-                         ProjectFileFormatEnum format = eProjectFileFormatNone);
+                         ProjectFileFormatEnum format = eProjectFileFormatNone, bool onlyIfModified = false);
 
     /**
      * @brief True while the project is being saved (also by the background auto-save), or a save waits to start.

@@ -1019,6 +1019,7 @@ struct Knob<T>::QueuedSetValuePrivate
     bool valueChangeTold;
     bool keyOnGuiCurve;
     bool loadedValue;
+    bool unchangedValue;
 
     QueuedSetValuePrivate(ViewSpec view, int dimension, const T &value, const KeyFrame &key_, bool useKey, ValueChangedReasonEnum reason_,
                           bool blockValueChanges)
@@ -1032,6 +1033,7 @@ struct Knob<T>::QueuedSetValuePrivate
         , valueChangeTold(false)
         , keyOnGuiCurve(false)
         , loadedValue(false)
+        , unchangedValue(false)
     {
     }
 };
@@ -1080,6 +1082,20 @@ void
 Knob<T>::QueuedSetValue::setLoadedValue()
 {
     _imp->loadedValue = true;
+}
+
+template<typename T>
+bool
+Knob<T>::QueuedSetValue::isUnchangedValue() const
+{
+    return _imp->unchangedValue;
+}
+
+template<typename T>
+void
+Knob<T>::QueuedSetValue::setUnchangedValue()
+{
+    _imp->unchangedValue = true;
 }
 
 template<typename T>
@@ -1344,6 +1360,9 @@ Knob<T>::setValue(const T & v,
             if ( _queueingLoadedValues || ( loadingProject && !KnobHolder::ValueChangesRecorder::current() ) ) {
                 qv->setLoadedValue();
             }
+        }
+        if ( KnobHolder::UnchangedValuesScope::contains(this) ) {
+            qv->setUnchangedValue();
         }
         bool keyAdded = false;
         if ( qv->useKey() && addQueuedKeyFrameToGuiCurve(k, view, dimension, reason, &keyAdded) ) {
@@ -3316,11 +3335,13 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     // Whether the queue changed the project (KnobHolder::UnchangedValuesScope): not if the knob is not saved, nor if
     // each dimension that changed has no keyframe and no curve edit, and its last queued value is a value of a project
     // load (QueuedSetValue::isLoadedValue(): e.g. the saved one that the load gave back over a value that a plug-in
-    // replaced during a render that overlapped the load), or it ends with the value that it had (e.g. a value that a
-    // plug-in's render set, then set back). A curve edited during the render (a key moved or deleted) changed it.
+    // replaced during a render that overlapped the load), or its queued values are only such values or values set in an
+    // UnchangedValuesScope (a file path that a save made relative to the new folder of the project), or it ends with
+    // the value that it had (e.g. a value that a plug-in's render set, then set back). A curve edited during the render
+    // (a key moved or deleted) changed it.
     std::vector<T> valuesBefore;
     std::set<int> keyChanged;
-    std::map<int, bool> lastIsLoaded; // the dimensions set by a value, and whether the last one is the load's
+    std::map<int, bool> lastIsUnchanged; // the dimensions set by a value, and whether it is one of those above
     {
         // the curves edited during the render and the queued values, of all the dimensions as one, for
         // readDimensionsAsOne(); not the handlers that the changes call below
@@ -3340,7 +3361,9 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
             if ( isAtTime || (*it)->useKey() ) {
                 keyChanged.insert( (*it)->dimension() );
             } else {
-                lastIsLoaded[(*it)->dimension()] = (*it)->isLoadedValue();
+                // (an unchanged value is the one before it in another form: an edit queued before it still counts)
+                bool& isUnchanged = lastIsUnchanged.emplace( (*it)->dimension(), true ).first->second;
+                isUnchanged = (*it)->isLoadedValue() || ( (*it)->isUnchangedValue() && isUnchanged );
             }
             std::map<int, ValueChangedReasonEnum>* changed = &dimensionChanged;
             if ( (*it)->valueChangeTold() ) {
@@ -3415,9 +3438,9 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
         for (const std::map<int, ValueChangedReasonEnum>* dimensions : { &blockedChanged, &toldChanged, &dimensionChanged }) {
             for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensions->begin(); unchanged && it != dimensions->end(); ++it) {
                 const int dim = it->first;
-                const std::map<int, bool>::const_iterator last = lastIsLoaded.find(dim);
+                const std::map<int, bool>::const_iterator last = lastIsUnchanged.find(dim);
                 const std::size_t index = static_cast<std::size_t>(dim);
-                unchanged = ( guiCurveCopied.count(dim) == 0 ) && ( keyChanged.count(dim) == 0 ) && ( last != lastIsLoaded.end() ) &&
+                unchanged = ( guiCurveCopied.count(dim) == 0 ) && ( keyChanged.count(dim) == 0 ) && ( last != lastIsUnchanged.end() ) &&
                             ( last->second || ( ( index < valuesBefore.size() ) && ( index < _values.size() ) && (_values[index] == valuesBefore[index]) ) );
             }
         }
@@ -3425,7 +3448,7 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     if (!disableEvaluation && changed) {
         std::unique_ptr<KnobHolder::UnchangedValuesScope> unchangedScope;
         if (unchanged) {
-            unchangedScope.reset( new KnobHolder::UnchangedValuesScope(getHolder(), this) );
+            unchangedScope.reset( new KnobHolder::UnchangedValuesScope(this) );
         }
         const KnobChanges_RAII changes( getHolder() );
         const double time = getCurrentTime();

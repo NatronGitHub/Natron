@@ -135,6 +135,7 @@ public:
     bool fileLoadedWithErrors GUARDED_BY(projectLock) = false; //< see Project::fileLoadedWithErrors(), protected by projectLock
     QDateTime ageSinceLastSave GUARDED_BY(projectLock); //< the last time the user saved
     QDateTime lastAutoSave GUARDED_BY(projectLock); //< the last time since autosave
+    unsigned int changesCount GUARDED_BY(projectLock) = 0; //< the changes of the project (markModified())
     QDateTime projectCreationTime GUARDED_BY(projectLock); //< the project creation time, see newCreationTime()
     quint32 cacheIDTag; //< see Project::getCacheIDTag()
     std::list<Format> builtinFormats;
@@ -299,8 +300,9 @@ public:
     /**
      * @brief Marks the project modified, unless it is already. The project is up to date when ageSinceLastSave and
      * lastAutoSave are equal (Project::isSaveUpToDate()), and all invalid QDateTimes are equal: lastAutoSave becomes
-     * invalid, or the current time if ageSinceLastSave is invalid (e.g. a project that loaded modified). Returns
-     * whether it was up to date. Takes projectLock.
+     * invalid, or the current time if ageSinceLastSave is invalid (e.g. a project that loaded modified). The change is
+     * counted (changesCount) in any case: a save leaves the project modified if a change came after it started to
+     * write the project (Project::saveProjectInternal()). Returns whether it was up to date. Takes projectLock.
      **/
     bool markModified();
 

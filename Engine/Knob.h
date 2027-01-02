@@ -381,6 +381,7 @@ struct KnobChange
     ViewSpec view;
     std::set<int> dimensionChanged;
     bool valueChangeBlocked;
+    bool unchangedValue = false; // the change leaves the project as it was (KnobHolder::UnchangedValuesScope)
 };
 
 typedef std::list<KnobChange> KnobChanges;
@@ -2881,6 +2882,10 @@ private:
         bool isLoadedValue() const;
         void setLoadedValue();
 
+        // set in a KnobHolder::UnchangedValuesScope
+        bool isUnchangedValue() const;
+        void setUnchangedValue();
+
     private:
         std::unique_ptr<QueuedSetValuePrivate> _imp;
     };
@@ -3255,19 +3260,21 @@ public:
     bool isDequeueingValuesSet() const;
 
     /**
-     * @brief While it exists, the changes of the knob are those of values that a render queued and that leave the
-     * project as it was (Knob<T>::dequeueValuesSet()): they are evaluated (the plug-in is told, the node hash changes)
-     * but don't mark the project modified (endChanges()). The changes of the other knobs, e.g. those that the
-     * plug-in or a Python callback makes in response, still do. Main thread only.
+     * @brief While it exists, the changes of the knob that this thread makes leave the project as it was: values that a
+     * render queued (Knob<T>::dequeueValuesSet()), or the project's folder and the file paths relative to it, which a
+     * save changes (ProjectPrivate::autoSetProjectDirectory()). They are evaluated (the plug-in is told, the node hash
+     * changes) but don't mark the project modified (endChanges()), also when they are handled later: made on another
+     * thread than the main one, or queued during a render. The changes of the other knobs, e.g. those that the plug-in
+     * or a Python callback makes in response, still do.
      **/
     class UnchangedValuesScope
     {
-        KnobHolder* const _holder;
-        const KnobI* const _knob;
-
     public:
-        UnchangedValuesScope(KnobHolder* holder, const KnobI* knob);
+        explicit UnchangedValuesScope(const KnobI* knob);
         ~UnchangedValuesScope();
+
+        // whether this thread is in such a scope of the knob
+        static bool contains(const KnobI* knob);
 
         UnchangedValuesScope(const UnchangedValuesScope&) = delete;
         UnchangedValuesScope& operator=(const UnchangedValuesScope&) = delete;

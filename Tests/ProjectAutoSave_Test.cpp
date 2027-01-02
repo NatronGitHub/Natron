@@ -390,6 +390,52 @@ TEST(ProjectAutoSave, SaveFromAnotherThreadFixesRelativePaths)
     QCoreApplication::processEvents();
 }
 
+// A project edited while another thread writes it is modified once it is saved: the edit is not in the file. It was
+// saved as far as Natron knew, and closed without asking. Without an edit, it is saved, although that save, in another
+// folder, changed [Project] (ProjectPrivate::changesCount).
+TEST(ProjectAutoSave, EditDuringASaveFromAnotherThreadIsKept)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const KnobBoolPtr lockRange = std::dynamic_pointer_cast<KnobBool>( project->getKnobByName("lockRange") );
+    ASSERT_TRUE(lockRange);
+    for (const bool edit : { false, true }) {
+        SCOPED_TRACE(edit ? "with an edit" : "without an edit");
+        const QString dir = tmpDir.path() + QString::fromUtf8(edit ? "/edit/" : "/none/");
+        ASSERT_TRUE( QDir().mkpath(dir) );
+        lockRange->setValue(false);
+        // the edit is made while the save is about to replace the project file, which is written
+        std::promise<void> written, edited;
+        std::future<void> editedFuture = edited.get_future();
+        Project::setSaveCommitHookForTesting([&]() {
+            written.set_value();
+            editedFuture.wait();
+
+            return true;
+        });
+        std::future<bool> saved = std::async(std::launch::async, [&]() {
+            return project->saveProject( dir, QString::fromUtf8("a.ntp"), 0 );
+        });
+        const bool held = written.get_future().wait_for( std::chrono::seconds(60) ) == std::future_status::ready;
+        if (edit) {
+            lockRange->setValue(true);
+        }
+        edited.set_value();
+        EXPECT_TRUE( saved.get() );
+        Project::setSaveCommitHookForTesting( std::function<bool()>() );
+        ASSERT_TRUE(held) << "the save didn't get to the project file";
+        // the handlers of the changes that the save made
+        QCoreApplication::processEvents();
+        EXPECT_EQ( !edit, project->isSaveUpToDate() );
+    }
+    // the next save has the edit
+    EXPECT_TRUE( project->saveProject( tmpDir.path() + QString::fromUtf8("/edit/"), QString::fromUtf8("a.ntp"), 0 ) );
+    EXPECT_TRUE( project->isSaveUpToDate() );
+}
+
 // A Save As to another folder rebases each file path relative to the project's folder ([Project]) once, also the file
 // of a Read node, whose decoder's knobs are the Read node's, and also between folders at other depths: the path of
 // the Read node was rebased twice, and named another file ([Project]/../a/a/b/... for [Project]/../a/b/...)

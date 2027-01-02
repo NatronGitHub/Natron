@@ -821,6 +821,8 @@ ProjectPrivate::autoSetProjectDirectory(const QString& path)
         if ( appPTR->getCurrentSettings()->isAutoFixRelativeFilePathEnabled() ) {
             _publicInterface->fixRelativeFilePaths(NATRON_PROJECT_ENV_VAR_NAME, pathCpy, false);
         }
+        // the folder of the project file, which the save or the load that sets it knows: not a change of the project
+        const KnobHolder::UnchangedValuesScope unchanged( envVars.get() );
         envVars->setValue(newEnv);
     }
 }
@@ -1235,6 +1237,7 @@ bool
 ProjectPrivate::markModified()
 {
     QMutexLocker l(&projectLock);
+    ++changesCount;
     if (ageSinceLastSave != lastAutoSave) {
         return false;
     }

@@ -7540,7 +7540,6 @@ struct KnobHolder::KnobHolderPrivate
     QMutex overlayRedrawStackMutex;
     int overlayRedrawStack;
     bool isDequeingValuesSet;
-    std::multiset<const KnobI*> unchangedValuesKnobs; // (main thread only, UnchangedValuesScope)
     mutable QMutex paramsEditLevelMutex;
     KnobHolder::MultipleParamsEditEnum paramsEditLevel;
     int paramsEditRecursionLevel;
@@ -7573,7 +7572,6 @@ struct KnobHolder::KnobHolderPrivate
         , overlayRedrawStackMutex()
         , overlayRedrawStack(0)
         , isDequeingValuesSet(false)
-        , unchangedValuesKnobs()
         , paramsEditLevel(eMultipleParamsEditOff)
         , paramsEditRecursionLevel(0)
         , paramsEditLabel()
@@ -7603,7 +7601,6 @@ struct KnobHolder::KnobHolderPrivate
         , overlayRedrawStackMutex()
         , overlayRedrawStack(0)
         , isDequeingValuesSet(other.isDequeingValuesSet)
-        , unchangedValuesKnobs()
         , paramsEditLevel(other.paramsEditLevel)
         , paramsEditRecursionLevel(other.paramsEditRecursionLevel)
         , paramsEditLabel(other.paramsEditLabel)
@@ -8420,7 +8417,7 @@ KnobHolder::endChanges(bool discardRendering)
     bool thisChangeSignificant = false;
     bool thisBracketHadChange = false;
     // a change of the project: not a knob that follows a link or an expression (its saved state is the link, which
-    // didn't change), nor values that a render queued and that leave the project as it was (UnchangedValuesScope)
+    // didn't change), nor values that leave the project as it was (UnchangedValuesScope)
     bool marksProjectModified = false;
     KnobChanges knobChanged;
     {
@@ -8430,7 +8427,7 @@ KnobHolder::endChanges(bool discardRendering)
         for (KnobChanges::iterator it = knobChanged.begin(); it != knobChanged.end(); ++it) {
             if ( it->knob->getEvaluateOnChange() ) {
                 thisChangeSignificant = true;
-                if ( (it->reason != eValueChangedReasonSlaveRefresh) && ( _imp->unchangedValuesKnobs.count( it->knob.get() ) == 0 ) ) {
+                if ( (it->reason != eValueChangedReasonSlaveRefresh) && !it->unchangedValue ) {
                     marksProjectModified = true;
                 }
             }
@@ -8491,6 +8488,11 @@ KnobHolder::endChanges(bool discardRendering)
     for (KnobChanges::iterator it = knobChanged.begin(); it != knobChanged.end(); ++it) {
         if (it->knob && !it->valueChangeBlocked && !isLoadingProject) {
             group.setReason(it->originalReason);
+            // for the handler, also of a change made on another thread (Project::onKnobValueChanged())
+            std::optional<UnchangedValuesScope> unchangedScope;
+            if (it->unchangedValue) {
+                unchangedScope.emplace( it->knob.get() );
+            }
             ret |= onKnobValueChanged_public(it->knob.get(), it->originalReason, it->time, it->view, it->originatedFromMainThread);
         }
 
@@ -8590,10 +8592,14 @@ KnobHolder::appendValueChange(const KnobIPtr& knob,
                 break;
             }
         }
+        const bool unchangedValue = UnchangedValuesScope::contains( knob.get() );
         if (!foundChange) {
             KnobChange p;
+            p.unchangedValue = unchangedValue;
             _imp->knobChanged.push_back(p);
             foundChange = &_imp->knobChanged.back();
+        } else if (!unchangedValue) {
+            foundChange->unchangedValue = false;
         }
         assert(foundChange);
 
@@ -9250,22 +9256,23 @@ KnobHolder::isDequeueingValuesSet() const
     }
 }
 
-KnobHolder::UnchangedValuesScope::UnchangedValuesScope(KnobHolder* holder,
-                                                       const KnobI* knob)
-    : _holder(holder)
-    , _knob(knob)
+// the knobs of the scopes of this thread, the innermost last
+static thread_local std::vector<const KnobI*> gUnchangedValuesKnobs;
+
+KnobHolder::UnchangedValuesScope::UnchangedValuesScope(const KnobI* knob)
 {
-    assert( QThread::currentThread() == qApp->thread() );
-    _holder->_imp->unchangedValuesKnobs.insert(_knob);
+    gUnchangedValuesKnobs.push_back(knob);
 }
 
 KnobHolder::UnchangedValuesScope::~UnchangedValuesScope()
 {
-    const std::multiset<const KnobI*>::iterator found = _holder->_imp->unchangedValuesKnobs.find(_knob);
-    assert( found != _holder->_imp->unchangedValuesKnobs.end() );
-    if ( found != _holder->_imp->unchangedValuesKnobs.end() ) {
-        _holder->_imp->unchangedValuesKnobs.erase(found);
-    }
+    gUnchangedValuesKnobs.pop_back();
+}
+
+bool
+KnobHolder::UnchangedValuesScope::contains(const KnobI* knob)
+{
+    return std::find(gUnchangedValuesKnobs.begin(), gUnchangedValuesKnobs.end(), knob) != gUnchangedValuesKnobs.end();
 }
 
 bool
