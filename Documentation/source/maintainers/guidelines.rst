@@ -259,6 +259,25 @@ Code (plug-ins)
   few-ulp rule covers changes to one path, not a second one; a GPU path
   often sums in float where its CPU path sums in double, and a render that
   changed from run to run couldn't be tested.*
+- **GPU renders follow animated parameters:** a GPU render supports animated
+  parameters as much as possible.
+
+  - The values of floating-point parameters (Double, RGB and RGBA, in any
+    dimension) are never compiled into a kernel. They are read at the
+    render's time and passed to the kernel (arguments, uniforms, or a buffer
+    computed from them), so a new value compiles nothing.
+  - An animated parameter doesn't send the node to the CPU by itself: only
+    the frames whose values the GPU can't render go there. For them, the GPU
+    render returns ``kOfxStatGPURenderFailed`` (see :ref:`maint-gpu-plugins`).
+  - Each GPU port has render tests with keyed parameters, on several frames.
+    They check that the output changes between the frames, and that the
+    frames that the GPU can render were rendered there.
+
+  *Why: where the driver compiles the kernels, a value compiled into one
+  makes it compile again at each new value, so at each frame of an
+  animation, which takes from a fraction of a second to many seconds. A node
+  that leaves the GPU as soon as a parameter is animated loses the speed of
+  its GPU render for the whole animation.*
 - **Tutorials:** a plug-in's tutorial that Natron includes follows the
   tutorial-projects rule of `Code (Natron)`_.
 
@@ -2497,3 +2516,8 @@ and the rule each one replaced, so that the rules themselves need no dates:
        only the jobs that the guide lists for its repository, such as
        openfx-misc's two more builds (it replaced "exactly three" for every
        repository).
+   * - 2027-01-02
+     - GPU renders support animated parameters as much as possible:
+       floating-point values are never compiled into a kernel, an animated parameter
+       sends to the CPU only the frames that the GPU can't render, and each
+       GPU port has render tests with keyed parameters.
