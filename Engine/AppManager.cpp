@@ -4638,7 +4638,7 @@ AppManager::reprobeGPUApi(GPUApi api,
 
         return false;
     }
-    const bool ok = backend->probe(why);
+    const bool ok = probeGPUApi(*backend, why);
     // the host properties of the API follow its devices, as at startup (OfxHost): the renders' sessions check them
     // (HostSupport's "If a plug-in and host have both set kOfxImageEffectProp<API>RenderSupported="true"")
     if (_imp->ofxHost) {

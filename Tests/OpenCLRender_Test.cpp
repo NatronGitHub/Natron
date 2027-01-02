@@ -349,10 +349,21 @@ TEST_F(OpenCLRender, NextApiWhenOpenGLCannotRender)
             ASSERT_TRUE( setBool(node, param, true) );
             const int attach = counter(std::string(label) + ".attach");
             const int gl = counter(std::string(label) + ".OpenGL");
+            const NatronTest::ScopedGPURenderLog log;
+            testing::internal::CaptureStderr();
             for (double time : { 1., 2. }) {
                 ImagePtr image = NatronTestPlugin::renderFrame(node, time);
                 EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance ) << "frame " << time;
                 EXPECT_FALSE( node->hasPersistentMessage() ) << "frame " << time;
+            }
+            // NATRON_GPU_RENDER_LOG=1: the failure of the first frame only, with the next API
+            const std::string err = testing::internal::GetCapturedStderr();
+            const std::size_t first = err.find("OpenGL render failed: ");
+            if (param == std::string("failAttach")) {
+                EXPECT_NE( std::string::npos, err.find("OpenGL render failed: " + node->getScriptName_mt_safe() + " frame 1, next: OpenCL\n") ) << err;
+                EXPECT_EQ( first, err.rfind("OpenGL render failed: ") ) << err;
+            } else {
+                EXPECT_EQ(std::string::npos, first) << err;
             }
             EXPECT_EQ( (param == std::string("failAttach")) ? 1 : 0, counter(std::string(label) + ".attach") - attach );
             EXPECT_EQ( 0, counter(std::string(label) + ".OpenGL") - gl );
@@ -913,6 +924,8 @@ TEST_F(OpenCLRender, NextApiWhenAnInputOfTheOpenGLActionIsBusy)
         return counter(name) >= n;
     };
     NatronTest::Watchdog watchdog("OpenCLRender.NextApiWhenAnInputOfTheOpenGLActionIsBusy");
+    const NatronTest::ScopedGPURenderLog log;
+    testing::internal::CaptureStderr();
     std::atomic<bool> renderedX(false), renderedDown(false);
     {
         NatronTest::JoiningThread renderX([&]() {
@@ -925,6 +938,8 @@ TEST_F(OpenCLRender, NextApiWhenAnInputOfTheOpenGLActionIsBusy)
         EXPECT_TRUE( waitUntilCounted("GPUApisNoCPU.fetchFailed", fetchFailed + 1) ) << "the OpenGL action waited for X";
         NatronTestPlugin::setCounter("RenderLock.Test.inRender", 1);
     }
+    const std::string err = testing::internal::GetCapturedStderr();
+    EXPECT_EQ( std::string::npos, err.find(" render failed: ") ) << "busy, not failed: " << err;
     EXPECT_TRUE(renderedX);
     EXPECT_TRUE(renderedDown);
     EXPECT_EQ( 0, counter("RenderLock.InstanceSafe.waitTimeout") );

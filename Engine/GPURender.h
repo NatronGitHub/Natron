@@ -734,9 +734,17 @@ void logGPUMessage(GPUApi api, OFX::Host::LogLevel level, const std::string& mes
 /// while true (the probe at startup), Info messages go to stderr
 void setGPUStartupLogging(bool startup);
 
-/// NATRON_GPU_RENDER_LOG=1 (or NATRON_OPENGL_RENDER_LOG=1 for OpenGL): a line per GPU render action
+/// GPUApiBackend::probe(), and an Info message with the reason if the API has no usable device
+bool probeGPUApi(GPUApiBackend& backend, std::string* why);
+
+/// NATRON_GPU_RENDER_LOG=1 (or NATRON_OPENGL_RENDER_LOG=1 for OpenGL): a line per GPU render action, and one per GPU
+/// render that failed, with what renders next: the choice of chooseGPUApi() without the API that failed, or nothing (null)
+/// when the plug-in's error doesn't ask for another render
 bool gpuRenderLogEnabled(GPUApi api);
 void logGPURender(GPUApi api, const std::string& node, double time, const std::string& device);
+void logGPURenderFailed(GPUApi api, const std::string& node, double time, const GPUApiChoice* next);
+/// for the tests: as if NATRON_GPU_RENDER_LOG=1 was set when Natron started
+void setGPURenderLogForTests(bool enabled);
 
 NATRON_NAMESPACE_EXIT
 

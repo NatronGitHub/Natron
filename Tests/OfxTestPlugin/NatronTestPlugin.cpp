@@ -101,7 +101,9 @@
 //   asks for them in getFramesNeeded), and counts its renders.
 // - net.natron.test.GPURenderFailed: supports OpenGL render, returns kOfxStatGPURenderFailed from the
 //   OpenGL render, and renders on the CPU otherwise. net.natron.test.GPUOnlyRenderFailed does the same,
-//   but sets kOfxImageEffectPropCPURenderSupported to "false".
+//   but sets kOfxImageEffectPropCPURenderSupported to "false". While the counter "<id>.statFailed" is set, the OpenGL
+//   render of these plug-ins and of the next ones returns kOfxStatFailed; if it is 2, only once the host aborts the render
+//   (10 s at most), counted in "<id>.abortSeen".
 // - net.natron.test.GLErrMemory and net.natron.test.GLOnlyErrMemory (#1945): the same, but return
 //   kOfxStatErrMemory from the OpenGL render.
 // - net.natron.test.GLTextureFailed and net.natron.test.GLOnlyTextureFailed (#1945): the same, with a region
@@ -1814,6 +1816,19 @@ gpuRenderFailedMain(const char* action,
         if ( (gPropSuite->propGetInt(inArgs, kOfxImageEffectPropOpenGLEnabled, 0, &openGLEnabled) == kOfxStatOK) &&
              openGLEnabled ) {
             incrementCounter(id + ".glRenders");
+            const int statFailed = natronTestGetCounter(id + ".statFailed");
+            if (statFailed != 0) {
+                const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while ( (statFailed == 2) && (std::chrono::steady_clock::now() < deadline) ) {
+                    if (gEffectSuite->abort(effect) == 1) {
+                        incrementCounter(id + ".abortSeen");
+                        break;
+                    }
+                    std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+                }
+
+                return kOfxStatFailed; // an error that doesn't ask for another render
+            }
             switch (failure) {
             case eGLFailureGPURenderFailed:
                 // "the host should retry the render with OpenGL rendering disabled" (ofxGPURender.h)

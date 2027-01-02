@@ -722,8 +722,16 @@ with one mechanism for all of them:
   in one action, as for OpenGL above.
 - **Logging.** HostSupport's messages: errors and warnings in the error log,
   information on the terminal at startup only, debug messages to ``qDebug``.
+  At startup, a line names each device found, or says that an API isn't
+  available, and why (``probeGPUApi()``).
   ``NATRON_GPU_RENDER_LOG=1`` prints a line per GPU render action
-  ("<API> render: <node> frame <t> (<device>)").
+  ("<API> render: <node> frame <t> (<device>)"), and one per GPU render that
+  fails, with what ``chooseGPUApi()`` gives without that API ("<API> render
+  failed: <node> frame <t>, next: <API>", "next: CPU", or "next: none" for a
+  plug-in that can't render on the CPU, or whose error, such as
+  ``kOfxStatFailed``, doesn't ask for another render). A render that didn't try
+  OpenGL because every context was in use, or that gave up because an input was
+  busy, prints no such line.
 
 **Metal** (macOS only, ``Engine/GPURenderMetal.cpp``, openfx HostSupport's
 Metal component, ``-DOFX_HOSTSUPPORT_METAL=ON`` on Apple platforms; the

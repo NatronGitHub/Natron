@@ -704,6 +704,32 @@ TEST_F(OpenGLRender, NeededWithoutContextIsNotAPersistentError)
     EXPECT_FALSE( printed.hasPersistentMessage(needed) );
 }
 
+// A plug-in that can render on the CPU, in a render that gets no context: it renders on the CPU, and the log of the GPU
+// renders (NATRON_GPU_RENDER_LOG=1) doesn't say that an OpenGL render failed
+TEST_F(OpenGLRender, CPURenderWithoutContextIsNotLoggedAsFailed)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gradient = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, gradient) );
+    const int glRenders = counter("GLDraw.glRenders");
+    const int cpuRenders = counter("GLDraw.cpuRenders");
+    const NatronTest::ScopedGPURenderLog log;
+    AllContextsLeased leased;
+    ASSERT_TRUE( leased.ok() );
+    testing::internal::CaptureStderr();
+    const ImagePtr image = NatronTestPlugin::renderFrame(gradient, 1.);
+    const std::string err = testing::internal::GetCapturedStderr();
+    EXPECT_TRUE(image);
+    EXPECT_EQ( 0, counter("GLDraw.glRenders") - glRenders );
+    EXPECT_EQ( 1, counter("GLDraw.cpuRenders") - cpuRenders );
+    EXPECT_EQ( std::string::npos, err.find("render failed: ") ) << err;
+}
+
 // The same with a CPU node downstream (TileFetcher, which fails when it can't fetch its input): its render fails too,
 // for this render only, without a persistent error either ("Unknown failure reason." was posted on it)
 TEST_F(OpenGLRender, NeededWithoutContextFailsQuietlyDownstream)
