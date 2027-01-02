@@ -95,12 +95,10 @@ restoreDefaultFlagsAfterClearing(bool isDeprecated)
     plugin.setActivated(isDeprecated);
     plugin.setRenderScaleEnabled(false);
     plugin.setMultiThreadingEnabled(false);
-    plugin.setOpenGLEnabled(false);
     plugin.restoreDefaultFlags();
     EXPECT_EQ( !isDeprecated, plugin.isActivated() );
     EXPECT_TRUE( plugin.isRenderScaleEnabled() );
     EXPECT_TRUE( plugin.isMultiThreadingEnabled() );
-    EXPECT_TRUE( plugin.isOpenGLEnabled() );
 }
 
 // Preferences > Restore Defaults resets the plug-in flags (#1773); deprecated plug-ins stay deactivated (#171)

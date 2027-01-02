@@ -99,36 +99,6 @@ renderFrame(const NodePtr& node,
                                          0 /*viewIndex*/, true /*requestPass*/, false /*isFrameRender*/, 0 /*mipmapLevel*/,
                                          true /*byPassCache*/);
 }
-
-// Turns off the OpenGL switch of a plug-in (Preferences > Plug-ins) while it lives
-class PluginOpenGLOff
-{
-public:
-    explicit PluginOpenGLOff(const char* pluginID)
-        : _plugin( appPTR->getPluginBinary(QString::fromUtf8(pluginID), -1, -1, false) )
-    {
-        if (_plugin) {
-            _wasEnabled = _plugin->isOpenGLEnabled();
-            _plugin->setOpenGLEnabled(false);
-        }
-    }
-
-    ~PluginOpenGLOff()
-    {
-        if (_plugin) {
-            _plugin->setOpenGLEnabled(_wasEnabled);
-        }
-    }
-
-    PluginOpenGLOff(const PluginOpenGLOff&) = delete;
-    PluginOpenGLOff& operator=(const PluginOpenGLOff&) = delete;
-
-    Plugin* plugin() const { return _plugin; }
-
-private:
-    Plugin* _plugin;
-    bool _wasEnabled = true;
-};
 } // anonymous namespace
 
 // ContextAttached fails: the frame is rendered on the CPU, and OpenGL is not tried again.
@@ -161,7 +131,7 @@ TEST(OfxOpenGLSupport, ContextAttachFailedRendersOnTheCPU)
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
 
-// The same plug-in (OpenGL "true"), with its OpenGL switch off in Preferences > Plug-ins: it renders on the CPU
+// The same plug-in (OpenGL "true"), without OpenGL in its GPU API order (Preferences > Plug-ins): it renders on the CPU
 // without taking an OpenGL context (Node::getCurrentOpenGLRenderSupport()).
 TEST(OfxOpenGLSupport, ContextAttachNotTriedWhenOpenGLIsOffForThePlugin)
 {
@@ -169,8 +139,7 @@ TEST(OfxOpenGLSupport, ContextAttachNotTriedWhenOpenGLIsOffForThePlugin)
         return;
     }
     NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
-    PluginOpenGLOff off(kNatronTestPluginGLAttachFailed);
-    ASSERT_TRUE( off.plugin() );
+    NatronTest::ScopedPluginGPUApi off(kNatronTestPluginGLAttachFailed, GPUApi::OpenGL, false);
     NodePtr node = createNode(kNatronTestPluginGLAttachFailed);
     ASSERT_TRUE( bool(node) );
     EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
@@ -218,7 +187,6 @@ TEST(OfxOpenGLSupport, NeededButDisabled)
         return;
     }
     NatronTest::ScopedOpenGLRendering disabler(Settings::eEnableOpenGLDisabled);
-    ASSERT_FALSE( appPTR->getCurrentSettings()->isOpenGLRenderingEnabled() );
     NodePtr node = createNode(kNatronTestPluginGLAttachFailedNeeded);
     ASSERT_TRUE( bool(node) );
     // the reason (set as a persistent message when it renders, which is only printed in background mode)
@@ -234,8 +202,8 @@ TEST(OfxOpenGLSupport, NeededButDisabled)
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
 
-// A plug-in that needs OpenGL, with its OpenGL switch off in Preferences > Plug-ins: the render fails without calling
-// it, and its node says to turn the switch on, which the render reads each time (no restart).
+// A plug-in that needs OpenGL, whose GPU API order (Preferences > Plug-ins) doesn't name it: the render fails without
+// calling it, and its node says to add it, which the render reads each time (no restart).
 TEST(OfxOpenGLSupport, NeededButDisabledForThePluginSaysSo)
 {
     if ( !canRunTest(kNatronTestPluginGLAttachFailedNeeded, true) ) {
@@ -244,8 +212,7 @@ TEST(OfxOpenGLSupport, NeededButDisabledForThePluginSaysSo)
     NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
     NodePtr node = createNode(kNatronTestPluginGLAttachFailedNeeded);
     ASSERT_TRUE( bool(node) );
-    PluginOpenGLOff off(kNatronTestPluginGLAttachFailedNeeded);
-    ASSERT_TRUE( off.plugin() );
+    NatronTest::ScopedPluginGPUApi off(kNatronTestPluginGLAttachFailedNeeded, GPUApi::OpenGL, false);
 
     const int attach = NatronTestPlugin::counter("GLAttachFailedNeeded.attach");
     const int cpuRenders = NatronTestPlugin::counter("GLAttachFailedNeeded.cpuRenders");
@@ -255,7 +222,7 @@ TEST(OfxOpenGLSupport, NeededButDisabledForThePluginSaysSo)
     const std::string output = testing::internal::GetCapturedStdout();
     EXPECT_EQ( attach, NatronTestPlugin::counter("GLAttachFailedNeeded.attach") );
     EXPECT_EQ( cpuRenders, NatronTestPlugin::counter("GLAttachFailedNeeded.cpuRenders") );
-    EXPECT_NE( std::string::npos, output.find("needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it.") )
+    EXPECT_NE( std::string::npos, output.find("cannot render on the CPU, and the GPU API order of the plug-in (Preferences > Plug-ins) has no GPU API that it supports: add OpenGL.") )
             << output;
     EXPECT_EQ( std::string::npos, output.find("restart") ) << output;
 
@@ -300,7 +267,6 @@ TEST(OfxOpenGLSupport, NeededButDisabledWithCPURendersOnTheCPU)
         return;
     }
     NatronTest::ScopedOpenGLRendering disabler(Settings::eEnableOpenGLDisabled);
-    ASSERT_FALSE( appPTR->getCurrentSettings()->isOpenGLRenderingEnabled() );
     NodePtr node = createNode(kNatronTestPluginGLAttachFailedNeededCPU);
     ASSERT_TRUE( bool(node) );
 
@@ -338,7 +304,7 @@ TEST(OfxOpenGLSupport, NeededButDisabledOnTheNodeWithCPURendersOnTheCPU)
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
 
-// The same plug-in, with its OpenGL switch off in Preferences > Plug-ins: it renders on the CPU without taking an
+// The same plug-in, without OpenGL in its GPU API order (Preferences > Plug-ins): it renders on the CPU without taking an
 // OpenGL context, as a plug-in whose OpenGL is "true" (ContextAttachNotTriedWhenOpenGLIsOffForThePlugin). A plug-in
 // that needs OpenGL without its own CPU "true" fails there, with the reason (renderRoI).
 TEST(OfxOpenGLSupport, NeededButDisabledForThePluginWithCPURendersOnTheCPU)
@@ -347,8 +313,7 @@ TEST(OfxOpenGLSupport, NeededButDisabledForThePluginWithCPURendersOnTheCPU)
         return;
     }
     NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
-    PluginOpenGLOff off(kNatronTestPluginGLAttachFailedNeededCPU);
-    ASSERT_TRUE( off.plugin() );
+    NatronTest::ScopedPluginGPUApi off(kNatronTestPluginGLAttachFailedNeededCPU, GPUApi::OpenGL, false);
     NodePtr node = createNode(kNatronTestPluginGLAttachFailedNeededCPU);
     ASSERT_TRUE( bool(node) );
     EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );

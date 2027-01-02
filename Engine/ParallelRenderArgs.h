@@ -44,6 +44,7 @@
 #include "Engine/RenderScale.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
+#include "Engine/GPUApiOrder.h"
 
 
 //This controls how many frames a plug-in can pre-fetch (per view and per input)
@@ -153,6 +154,9 @@ public:
 
     ///Current OpenGL support: it might change during instanceChanged action
     PluginOpenGLRenderSupport currentOpenglSupport;
+
+    ///The GPU API order of the node when the render of this frame started (Node::getGPUApiOrder())
+    GPUApiOrder gpuApiOrder;
 
     ///The color channels of an alpha-only image converted to RGB or RGBA, from the project when the render started
     ///(Project::getAlphaToColor())

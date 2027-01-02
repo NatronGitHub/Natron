@@ -352,13 +352,15 @@ CLArgs::printUsage(const std::string& programName)
                       "    Sets the named %1 setting to the given value. This is done after loading\n"
                       "    the settings and prior to executing Python commands or loading the project.\n"
                       "    For choice settings, the value may be an integer index for the option, or\n"
-                      "    a quoted string, as in: --setting enableOpenGLRendering=\\\"enabled\\\"\n"
+                      "    a quoted string, as in: --setting enableGPURendering=\\\"enabled\\\"\n"
                       "  --opengl <choice>\n"
-                      "    Select whether to activate OpenGL rendering or not. If disabled, even\n"
-                      "    though a project enables GPU rendering, it will not be activated.\n"
-                      "    Choice can be one of \"enabled\" (enables OpenGL rendering if available),\n"
-                      "    \"disabled\" and \"foreground\" (uses OpenGL only\n"
-                      "    if not using %1Renderer and rendering is running in the foreground)\n"
+                      "    Select whether to activate GPU rendering or not, with any GPU API (Metal,\n"
+                      "    CUDA, OpenCL, OpenGL). If disabled, even though a project enables GPU\n"
+                      "    rendering, it will not be activated. Choice can be one of \"enabled\"\n"
+                      "    (enables GPU rendering if available), \"disabled\" and \"foreground\"\n"
+                      "    (renders with the GPU only if not using %1Renderer and rendering is\n"
+                      "    running in the foreground). For OpenGL only, add:\n"
+                      "    --setting gpuAPIOrder=\\\"OpenGL,CPU\\\"\n"
                       "  --missing-plugins <choice>\n"
                       "    What to do when a project has nodes whose plug-in is missing or\n"
                       "    unsupported on this machine (not installed, or it needs OpenGL\n"
@@ -1172,7 +1174,7 @@ CLArgsPrivate::parse()
                 return;
             }
 
-            settingCommands.push_back( "NatronEngine.natron.getSettings().getParam(\"enableOpenGLRendering\").setValue(\"" + choice.toStdString() + "\")");
+            settingCommands.push_back( "NatronEngine.natron.getSettings().getParam(\"enableGPURendering\").setValue(\"" + choice.toStdString() + "\")");
         }
     }
 

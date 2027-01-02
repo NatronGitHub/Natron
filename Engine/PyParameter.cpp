@@ -2816,7 +2816,8 @@ checkProjectPathIsSet(const KnobStringBasePtr& knob,
 }
 
 // A table parameter (the project's paths, views and layers, a multi-path parameter) refuses a value that is not a
-// table, which its readers can't decode: it raises ValueError and returns false (#3136). The script of a PyPlug being
+// table, which its readers can't decode, and so does a string parameter whose KnobString::getValueError() says that the
+// value is wrong (a GPU API order): it raises ValueError and returns false (#3136). The script of a PyPlug being
 // created, and a project being loaded, set the value they have, as Natron 2.5 did, with a warning: a .ntp load
 // (isLoadingProject()), and the script of a project saved as Python, which may write such a value back and would no
 // longer open (it runs as a Python group, isCreatingPythonGroup(), see AppInstance::runPythonProjectScript()). Then
@@ -2827,10 +2828,18 @@ checkValueFromScript(const KnobStringBasePtr& knob,
 {
     KnobTable* table = dynamic_cast<KnobTable*>( knob.get() );
     KnobPath* path = dynamic_cast<KnobPath*>(table);
-    if ( table && ( !path || path->isMultiPath() ) ) {
+    KnobString* isString = dynamic_cast<KnobString*>( knob.get() );
+    if ( ( table && ( !path || path->isMultiPath() ) ) || isString ) {
         std::list<std::vector<std::string> > rows;
         try {
-            table->decodeFromKnobTableFormat(value.toStdString(), &rows);
+            if (isString) {
+                const std::string error = isString->getValueError( value.toStdString() );
+                if ( !error.empty() ) {
+                    throw std::invalid_argument(knob->getName() + ": " + error);
+                }
+            } else {
+                table->decodeFromKnobTableFormat(value.toStdString(), &rows);
+            }
         } catch (const std::exception& e) {
             KnobHolder* holder = knob->getHolder();
             AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();

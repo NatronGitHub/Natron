@@ -47,51 +47,6 @@
 
 NATRON_NAMESPACE_ENTER
 
-const char*
-gpuApiName(GPUApi api)
-{
-    switch (api) {
-    case GPUApi::Metal:
-        return "Metal";
-    case GPUApi::CUDA:
-        return "CUDA";
-    case GPUApi::OpenCL:
-        return "OpenCL";
-    case GPUApi::OpenGL:
-        return "OpenGL";
-    }
-
-    return "";
-}
-
-const std::array<GPUApi, kGPUApiCount>&
-gpuApis()
-{
-    static const std::array<GPUApi, kGPUApiCount> apis = { { GPUApi::Metal, GPUApi::CUDA, GPUApi::OpenCL, GPUApi::OpenGL } };
-
-    return apis;
-}
-
-std::string
-gpuApiNames(GPUApiSet apis)
-{
-    std::vector<std::string> names;
-    for (GPUApi api : gpuApis()) {
-        if ( apis & gpuApiBit(api) ) {
-            names.push_back( gpuApiName(api) );
-        }
-    }
-    std::string ret;
-    for (std::size_t i = 0; i < names.size(); ++i) {
-        if (i > 0) {
-            ret += (i + 1 == names.size()) ? " or " : ", ";
-        }
-        ret += names[i];
-    }
-
-    return ret;
-}
-
 GPUSupport
 bufferApiSupport(GPUApi api,
                  const OFX::Host::Property::Set& props)
@@ -126,13 +81,14 @@ bufferApiSupport(GPUApi api,
 }
 
 GPUApiChoice
-chooseGPUApi(const std::array<GPUApiLevels, kGPUApiCount>& levels,
+chooseGPUApi(const GPUApiOrder& order,
+             const std::array<GPUApiLevels, kGPUApiCount>& levels,
              GPUApiSet excluded,
              bool canRenderOnCPU)
 {
     GPUApiChoice ret;
     std::optional<GPUApi> firstSupported;
-    for (GPUApi api : gpuApis()) {
+    for (GPUApi api : order.apis) {
         const GPUApiLevels& l = levels[static_cast<int>(api)];
         if (l.plugin == GPUSupport::None) {
             continue;
@@ -140,7 +96,7 @@ chooseGPUApi(const std::array<GPUApiLevels, kGPUApiCount>& levels,
         if (!firstSupported) {
             firstSupported = api;
         }
-        if ( (excluded & gpuApiBit(api)) == 0 && l.preferences && l.pluginSetting && l.project && l.node && l.device ) {
+        if ( (excluded & gpuApiBit(api)) == 0 && order.allows(api) && l.preferences && l.project && l.node && l.device ) {
             ret.api = api;
 
             return ret;

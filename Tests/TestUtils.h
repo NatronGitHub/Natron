@@ -31,6 +31,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -740,8 +741,8 @@ withoutKeyframeIDs(std::string xml)
 
 // false, and the test is skipped, if OpenGL rendering can't be enabled: no OpenGL renderer that can render. The
 // software renderers (e.g. Mesa's llvmpipe on the Linux CI) are refused unless NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1
-// (OpenGLRenderers::softwareAllowed(), #2083): then the "OpenGL Rendering" preference is hidden and
-// Settings::isOpenGLRenderingEnabled() is always false.
+// (OpenGLRenderers::softwareAllowed(), #2083): then Settings::isOpenGLRenderingEnabled() is
+// always false.
 [[nodiscard]] inline bool
 requireOpenGLRendering()
 {
@@ -776,32 +777,78 @@ requireOpenCLRendering()
     return true;
 }
 
-// Sets the rendering of a GPU API (Preferences/GPU Rendering, enable<API>Rendering: OpenGL by default) for the
-// lifetime of the object.
-// Changing that setting deletes the OpenFX plug-in load cache (Settings::onKnobValueChanged() calls
+// The GPU API order list with api above the CPU (at its default place among those that are), or without it: not used, also
+// by a plug-in that can't render on the CPU
+inline std::string
+withGPUApi(const std::string& list,
+           NATRON_NAMESPACE::GPUApi api,
+           bool allow)
+{
+    namespace List = NATRON_NAMESPACE::GPUApiList;
+    std::vector<std::string> ret;
+    for ( const QString& e : QString::fromStdString( list.empty() ? List::defaultList() : list ).split( QLatin1Char(',') ) ) {
+        ret.push_back( e.trimmed().toStdString() );
+    }
+    const auto found = std::find( ret.begin(), ret.end(), NATRON_NAMESPACE::gpuApiName(api) );
+    if ( allow && ( found < std::find(ret.begin(), ret.end(), List::kCPU) ) ) {
+        return list;
+    }
+    if ( found != ret.end() ) {
+        ret.erase(found);
+    }
+    if (!allow) {
+        return List::join(ret);
+    }
+    // before the first entry above the CPU that comes after api by default, or the CPU
+    const auto place = std::find_if(ret.begin(), ret.end(), [api](const std::string & e) {
+        for (NATRON_NAMESPACE::GPUApi other : NATRON_NAMESPACE::gpuApis()) {
+            if ( e == NATRON_NAMESPACE::gpuApiName(other) ) {
+                return other > api;
+            }
+        }
+
+        return e == List::kCPU;
+    });
+    ret.insert( place, NATRON_NAMESPACE::gpuApiName(api) );
+
+    return List::join(ret);
+}
+
+// Allows or refuses a GPU API (OpenGL by default) for the lifetime of the object, in Preferences > GPU Rendering: above
+// the CPU in the GPU API order, or not in it, with GPU Rendering enabled. The tests run in the background, where GPU Rendering
+// is off by default: then the first object refuses the other APIs.
+// Changing GPU Rendering deletes the OpenFX plug-in load cache (Settings::onKnobValueChanged() calls
 // AppManager::clearPluginsLoadedCache()). The cache files are saved first and written back afterwards:
 // the TestsOfxCache test (Tests/CMakeLists.txt) runs on the cache written by the full Tests run.
 class ScopedGPURendering
 {
 public:
     explicit ScopedGPURendering(NATRON_NAMESPACE::Settings::EnableOpenGLEnum value = NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled,
-                                const char* knobName = "enableOpenGLRendering")
-        : _knob( dynamic_cast<NATRON_NAMESPACE::KnobChoice*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName(knobName).get() ) )
-        , _savedValue(0)
+                                NATRON_NAMESPACE::GPUApi api = NATRON_NAMESPACE::GPUApi::OpenGL)
+        : _rendering( dynamic_cast<NATRON_NAMESPACE::KnobChoice*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName("enableGPURendering").get() ) )
+        , _order( dynamic_cast<NATRON_NAMESPACE::KnobString*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName(kGPUApiOrderKnobName).get() ) )
+        , _savedRendering(0)
         , _ofxCacheFiles()
     {
-        if (_knob) {
-            const QDir dir( ofxCacheDirPath() );
-            const QStringList files = dir.entryList(QDir::Files);
-            for (int i = 0; i < files.size(); ++i) {
-                QFile f( dir.absoluteFilePath(files[i]) );
-                if ( f.open(QIODevice::ReadOnly) ) {
-                    _ofxCacheFiles[files[i]] = f.readAll();
-                }
-            }
-            _savedValue = _knob->getValue();
-            _knob->setValue( (int)value );
+        if (!_rendering || !_order) {
+            ADD_FAILURE() << "no GPU preferences";
+
+            return;
         }
+        const QDir dir( ofxCacheDirPath() );
+        const QStringList files = dir.entryList(QDir::Files);
+        for (int i = 0; i < files.size(); ++i) {
+            QFile f( dir.absoluteFilePath(files[i]) );
+            if ( f.open(QIODevice::ReadOnly) ) {
+                _ofxCacheFiles[files[i]] = f.readAll();
+            }
+        }
+        _savedRendering = _rendering->getValue();
+        _savedOrder = _order->getValue();
+        const bool off = (_savedRendering != (int)NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled);
+        _order->setValue( withGPUApi( off ? NATRON_NAMESPACE::GPUApiList::kCPU : _savedOrder, api,
+                                                                 value == NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled ) );
+        _rendering->setValue( (int)NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled );
     }
 
     ScopedGPURendering(const ScopedGPURendering&) = delete;
@@ -809,11 +856,12 @@ public:
 
     ~ScopedGPURendering()
     {
-        if (!_knob) {
+        if (!_rendering || !_order) {
             return;
         }
         try {
-            _knob->setValue(_savedValue);
+            _rendering->setValue(_savedRendering);
+            _order->setValue(_savedOrder);
         } catch (const std::exception& e) {
             ADD_FAILURE() << "restoring the GPU rendering preference: " << e.what();
         }
@@ -841,12 +889,57 @@ private:
         return NATRON_NAMESPACE::appPTR->getDiskCacheLocation() + QString::fromUtf8("/OFXLoadCache");
     }
 
-    NATRON_NAMESPACE::KnobChoice* _knob;
-    int _savedValue;
+    NATRON_NAMESPACE::KnobChoice* _rendering;
+    NATRON_NAMESPACE::KnobString* _order;
+    int _savedRendering;
+    std::string _savedOrder;
     std::map<QString, QByteArray> _ofxCacheFiles;
 };
 
 typedef ScopedGPURendering ScopedOpenGLRendering;
+
+// Puts api above the CPU in the GPU API order of a node, or removes it, starting from the one that applies to it. False if the
+// node has no such parameter.
+[[nodiscard]] inline bool
+allowGPUApi(const NATRON_NAMESPACE::NodePtr& node,
+            NATRON_NAMESPACE::GPUApi api,
+            bool allow)
+{
+    NATRON_NAMESPACE::KnobStringPtr order = std::dynamic_pointer_cast<NATRON_NAMESPACE::KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+    if (!order) {
+        return false;
+    }
+    order->setValue( withGPUApi(node->getGPUApiOrderList(), api, allow) );
+
+    return true;
+}
+
+// The same for a plug-in, in the Preferences, for the lifetime of the object
+class ScopedPluginGPUApi
+{
+public:
+    ScopedPluginGPUApi(const std::string& pluginID,
+                       NATRON_NAMESPACE::GPUApi api,
+                       bool allow)
+        : _pluginID(pluginID)
+        , _saved( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getPluginGPUApiOrder(pluginID) )
+    {
+        const NATRON_NAMESPACE::SettingsPtr settings = NATRON_NAMESPACE::appPTR->getCurrentSettings();
+        settings->setPluginGPUApiOrder( pluginID, withGPUApi(_saved.empty() ? settings->getGPUApiOrder() : _saved, api, allow) );
+    }
+
+    ScopedPluginGPUApi(const ScopedPluginGPUApi&) = delete;
+    ScopedPluginGPUApi& operator=(const ScopedPluginGPUApi&) = delete;
+
+    ~ScopedPluginGPUApi()
+    {
+        NATRON_NAMESPACE::appPTR->getCurrentSettings()->setPluginGPUApiOrder(_pluginID, _saved);
+    }
+
+private:
+    std::string _pluginID;
+    std::string _saved;
+};
 
 // Makes the memory pressure monitor of the node cache (MemoryPressureMonitor) see the given level for the lifetime of the
 // object, instead of the system's: it trims the cache when the system is short of memory. A test that depends on what

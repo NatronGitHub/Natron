@@ -293,9 +293,9 @@ public:
 private:
     struct Prefs
     {
-        NatronTest::ScopedGPURendering cuda{ Settings::eEnableOpenGLEnabled, "enableCUDARendering" };
-        NatronTest::ScopedGPURendering openCL{ Settings::eEnableOpenGLDisabled, "enableOpenCLRendering" };
-        NatronTest::ScopedGPURendering openGL{ Settings::eEnableOpenGLDisabled, "enableOpenGLRendering" };
+        NatronTest::ScopedGPURendering cuda{ Settings::eEnableOpenGLEnabled, GPUApi::CUDA };
+        NatronTest::ScopedGPURendering openCL{ Settings::eEnableOpenGLDisabled, GPUApi::OpenCL };
+        NatronTest::ScopedGPURendering openGL{ Settings::eEnableOpenGLDisabled, GPUApi::OpenGL };
     };
 
     std::unique_ptr<Prefs> _prefs;
@@ -413,7 +413,7 @@ TEST_F(CUDARender, LevelsAllowCUDA)
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kGPUApis);
     ASSERT_TRUE(node);
-    ASSERT_TRUE( node->getKnobByName("enableCUDARendering") ) << "the node's CUDA checkbox";
+    ASSERT_TRUE( node->getKnobByName(kGPUApiOrderKnobName) );
 
     const int renders = counter("GPUApis.CUDA");
     const int streams = counter("GPUApisCUDA.streamRenders");
@@ -429,11 +429,12 @@ TEST_F(CUDARender, LevelsAllowCUDA)
         EXPECT_GE(s.syncs, 1) << "the host waited for the stream before reading the output back";
     }
 
-    // the node's checkbox
-    ASSERT_TRUE( setBool(node, "enableCUDARendering", false) );
+    // the node's GPU API order, without CUDA
+    ASSERT_TRUE( NatronTest::allowGPUApi(node, GPUApi::CUDA, false) );
     image = NatronTestPlugin::renderFrame(node, 2.);
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
-    ASSERT_TRUE( setBool(node, "enableCUDARendering", true) );
+    // (its own list would replace the two others)
+    std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) )->setValue("");
 
     // the node's GPU Rendering: Disabled
     KnobChoicePtr nodeGPU = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("enableGPURendering") );
@@ -443,13 +444,11 @@ TEST_F(CUDARender, LevelsAllowCUDA)
     nodeGPU->setValue(0);
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
 
-    // the plug-in's switch (Preferences > Plug-ins)
-    Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kGPUApis), -1, -1, false);
-    ASSERT_TRUE(plugin);
-    ASSERT_TRUE( plugin->isGPUApiEnabled(GPUApi::CUDA) );
-    plugin->setGPUApiEnabled(GPUApi::CUDA, false);
-    image = NatronTestPlugin::renderFrame(node, 4.);
-    plugin->setGPUApiEnabled(GPUApi::CUDA, true);
+    // the plug-in's (Preferences > Plug-ins)
+    {
+        NatronTest::ScopedPluginGPUApi off(kGPUApis, GPUApi::CUDA, false);
+        image = NatronTestPlugin::renderFrame(node, 4.);
+    }
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
 
     // the project (Project Settings > GPU Rendering: Disabled)
@@ -462,7 +461,7 @@ TEST_F(CUDARender, LevelsAllowCUDA)
 
     // the Preferences
     {
-        NatronTest::ScopedGPURendering off(Settings::eEnableOpenGLDisabled, "enableCUDARendering");
+        NatronTest::ScopedGPURendering off(Settings::eEnableOpenGLDisabled, GPUApi::CUDA);
         image = NatronTestPlugin::renderFrame(node, 6.);
     }
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
@@ -480,14 +479,14 @@ TEST_F(CUDARender, CUDABeforeOpenCLAndOpenGL)
     if ( !cuda.ok() ) {
         return;
     }
-    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, "enableOpenCLRendering");
-    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, "enableOpenGLRendering");
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kGPUApis);
     ASSERT_TRUE(node);
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 0), kTolerance );
-    ASSERT_TRUE( setBool(node, "enableCUDARendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(node, GPUApi::CUDA, false) );
     image = NatronTestPlugin::renderFrame(node, 2.);
     const GPUApiBackend* cl = appPTR->getGPUBackend(GPUApi::OpenCL);
     const float next = (cl && cl->hasUsableDevice()) ? kNatronTestGPUApisOpenCL
@@ -776,16 +775,16 @@ TEST_F(CUDARender, MixedTreeWithOpenGLAndCPU)
     if ( !cuda.ok() || !NatronTest::requireOpenGLRendering() ) {
         return;
     }
-    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, "enableOpenGLRendering");
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
     NatronTest::NodeScope nodes;
     NodePtr cudaNode = nodes.create(kGPUApis);
     NodePtr glNode = nodes.create(kGPUApis);
     NodePtr cpuNode = nodes.create(kGPUApis);
     ASSERT_TRUE( connect(cudaNode, glNode) );
     ASSERT_TRUE( connect(glNode, cpuNode) );
-    ASSERT_TRUE( setBool(glNode, "enableCUDARendering", false) );
-    ASSERT_TRUE( setBool(cpuNode, "enableCUDARendering", false) );
-    ASSERT_TRUE( setBool(cpuNode, "enableOpenGLRendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(glNode, GPUApi::CUDA, false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(cpuNode, GPUApi::CUDA, false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(cpuNode, GPUApi::OpenGL, false) );
     ImagePtr gl = NatronTestPlugin::renderFrame(glNode, 1.);
     EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(gl, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(gl, 10, 10, 3), kTolerance ) << "from the CUDA node";

@@ -514,8 +514,8 @@ public:
     KnobBoolWPtr previewEnabledKnob;
     KnobBoolWPtr disableNodeKnob;
     KnobChoiceWPtr openglRenderingEnabledKnob;
-    /// the node's checkbox of each GPU API its plug-in supports (enable<API>Rendering), by GPUApi
-    std::array<KnobBoolWPtr, 4> gpuApiKnobs;
+    /// the node's GPU API order (gpuAPIOrder), empty for the one of the Preferences
+    KnobStringWPtr gpuApiOrderKnob;
     KnobIntWPtr lifeTimeKnob;
     KnobBoolWPtr enableLifeTimeKnob;
     KnobStringWPtr knobChangedCallback;

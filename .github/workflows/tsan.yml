@@ -52,7 +52,7 @@ env:
   TSAN_EXCLUDED: DeepGraphRender.VeryDeep*:DeepGraphRender.RenderTimeIsLinear
   TSAN_GPU_SUITES: >-
     OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodesNeedingOpenGL:OpenCLRender.*:GPURender.*
-  TSAN_CUDA_SUITES: CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*
+  TSAN_CUDA_SUITES: CUDARender.*:OfxCPURenderSupport.*
   TSAN_PATH_SUITES: NatronPath.*
   TSAN_DEEP_SUITES: DeepGraphRender.*
 

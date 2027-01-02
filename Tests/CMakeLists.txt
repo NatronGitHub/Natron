@@ -578,7 +578,7 @@ if(TARGET HostSupportCUDA)
     # fails it. On Linux, Mesa's llvmpipe gives the OpenGL node of the mixed tree a renderer; elsewhere that test, and
     # the OfxCPURenderSupport tests that need an OpenGL renderer, are left out (Tests runs them). Its own caches: the
     # plug-ins are described with CUDA there.
-    set(_natron_tests_cuda_fake_filter "CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*")
+    set(_natron_tests_cuda_fake_filter "CUDARender.*:OfxCPURenderSupport.*")
     set(_natron_tests_cuda_fake_env "NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-cuda-fake")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         list(APPEND _natron_tests_cuda_fake_env "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
@@ -587,6 +587,7 @@ if(TARGET HostSupportCUDA)
             ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLDisabledDoesNotRender"
             ":OfxCPURenderSupport.NoCPUOnInstanceProjectOpenGLDisabledDoesNotRender"
             ":OfxCPURenderSupport.NoCPUOnInstancePluginOpenGLDisabledDoesNotRender"
+            ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLBelowTheCPURenders"
             ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLAttachFailedDoesNotRender")
     endif()
     add_test(NAME TestsCUDAFake COMMAND Tests "--gtest_filter=${_natron_tests_cuda_fake_filter}")
@@ -1011,9 +1012,9 @@ set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path head
     headless.table_value_malformed
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
-# the test plug-ins (Tests/OfxTestPlugin), which it needs instead of openfx-misc: they replace the user's
-# OFX_PLUGIN_PATH, since it needs nothing else
-set_property(TEST headless.callback_names_only
+# the test plug-ins (Tests/OfxTestPlugin), which they need instead of openfx-misc: they replace the user's
+# OFX_PLUGIN_PATH, since they need nothing else
+set_property(TEST headless.callback_names_only headless.gpu_api_order
     APPEND PROPERTY ENVIRONMENT "OFX_PLUGIN_PATH=${NATRON_TESTS_OFX_PLUGIN_DIR}")
 # the same, with a built-in OCIO config, which has no folder: the project's own [OCIO] path is saved
 add_test(NAME headless.project_relative_paths_builtin_ocio COMMAND NatronRenderer --no-settings

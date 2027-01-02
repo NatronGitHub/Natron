@@ -54,7 +54,9 @@
 #include "Engine/GPURender.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/LogEntry.h"
 #include "Engine/MemoryInfo.h"
+#include "Engine/NatronQSettings.h"
 #include "Engine/Project.h"
 #include "Engine/SavedPaths.h"
 #include "Engine/Settings.h"
@@ -2070,6 +2072,30 @@ TEST(Settings, SystemThemeFollowsTheSystemColorScheme)
 }
 
 #if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+// The OpenGL Rendering preference in a settings file of Natron 2.5 is ignored, with no message, and the defaults apply
+TEST(Settings, Natron25GPUSettingsAreIgnored)
+{
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    KnobChoicePtr gpu = settings->getKnobByNameAndType<KnobChoice>("enableGPURendering");
+    KnobStringPtr order = settings->getKnobByNameAndType<KnobString>("gpuAPIOrder");
+    ASSERT_TRUE(gpu && order);
+    QTemporaryDir configDir;
+    ASSERT_TRUE( configDir.isValid() );
+    QSettings::setPath( QSettings::NativeFormat, QSettings::UserScope, configDir.path() );
+    NativeSettingsPathRestorer pathRestorer;
+    {
+        NatronQSettings file;
+        file.setValue( QString::fromUtf8("enableOpenGLRendering"), QString::fromUtf8("disabled") );
+    }
+    std::list<LogEntry> before, after;
+    appPTR->getErrorLog_mt_safe(&before);
+    settings->restoreKnobsFromSettings( std::vector<KnobI*>{ gpu.get(), order.get() } );
+    appPTR->getErrorLog_mt_safe(&after);
+    EXPECT_EQ( before.size(), after.size() );
+    EXPECT_EQ( (int)Settings::eEnableOpenGLDisabledIfBackground, gpu->getValue() );
+    EXPECT_EQ( "Metal,CUDA,OpenCL,OpenGL,CPU", order->getValue() );
+}
+
 // A settings file of Natron 2.5 has no theme: it opens with the Dark theme when its colours are the default ones, and
 // with Custom, its colours, when they are not. A file with a theme opens with it (System: that of the system's mode),
 // and its colours are kept.

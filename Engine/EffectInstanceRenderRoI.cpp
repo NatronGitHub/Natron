@@ -1386,13 +1386,15 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // The same CPU retry after a failed render with another GPU API (GPURender.h): the render again without that API
     // picks the next one in the order, or the CPU, or fails with a message (chooseGPUApi()).
     bool ownGPUWaitRefused = false; // a render upstream of the OpenGL action of this render would have waited
+    // another GPU API that the plug-in supports may render after OpenGL failed (chooseGPUApi() tells)
+    bool otherAPIAfterOpenGL = false;
     const auto renderAgainWithoutGPU = [&](GPUApi failed) -> RenderRoIRetCode {
         if ( GPURenderAction::waitWasRefused() ) {
             // not a failure of this render: the GPU render action downstream renders again without the GPU
             throw GPURenderWouldWait();
         }
-        if ( (failed == GPUApi::OpenGL) && ownGPUWaitRefused && (openGLSupport != ePluginOpenGLRenderSupportYes) ) {
-            // A plug-in that can't render on the CPU, whose OpenGL action could not render an input without waiting
+        if ( (failed == GPUApi::OpenGL) && ownGPUWaitRefused && (openGLSupport != ePluginOpenGLRenderSupportYes) && !otherAPIAfterOpenGL ) {
+            // A plug-in that can't render without OpenGL, whose OpenGL action could not render an input without waiting
             // (see GPURenderAction): not a failure of OpenGL, nor of the node. It fails for this render only, without a
             // persistent message, as without a context: the next render may go on. (Rendering again with OpenGL at
             // once would not help: this thread would take back the context that it gives back, before the render that
@@ -1410,10 +1412,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
             return eRenderRoIRetCodeFailed;
         }
-        if ( (failed == GPUApi::OpenGL) && (openGLSupport != ePluginOpenGLRenderSupportYes) ) {
+        if ( (failed == GPUApi::OpenGL) && (openGLSupport != ePluginOpenGLRenderSupportYes) && !otherAPIAfterOpenGL ) {
             // The plug-in can only use GPU or doesn't support GPU
             if ( !getNode()->hasPersistentMessage() ) {
-                setPersistentMessage( eMessageTypeError, tr("The OpenGL render failed or ran out of GPU memory, and this plug-in cannot render without OpenGL.").toStdString() );
+                setPersistentMessage( eMessageTypeError, tr("The OpenGL render failed or ran out of GPU memory, and this plug-in cannot render on the CPU.").toStdString() );
             }
             throw std::runtime_error("Rendering Failed");
         }
@@ -1424,13 +1426,20 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         return renderRoI(*newArgs, outputPlanes);
     };
     // OpenGL may render this node: not excluded by the caller, nor by a failed OpenGL render
-    const bool glAllowed = args.allowGPURendering && ( (args.excludedGPUApis & gpuApiBit(GPUApi::OpenGL)) == 0 );
+    const bool glFailed = (args.excludedGPUApis & gpuApiBit(GPUApi::OpenGL)) != 0;
+    const bool glAllowed = args.allowGPURendering && !glFailed;
+    // the image is smaller than the maximum OpenGL texture size
+    const auto roiFitsInTexture = [&]() {
+        const int maxTextureSize = glLease->maxTextureSize();
 
-    // An API whose images are buffers (OpenCL, Metal, CUDA: GPURender.h) comes before OpenGL (chooseGPUApi()): the
-    // first one that the plug-in supports and that the Preferences, the plug-in's setting, the project and the node
-    // allow, with a device for this frame. Like OpenGL, only on the frame's thread (outside the tiles and the thread
-    // functions of the multi-thread suite), with one output plane, and, for a plug-in that can render on the CPU, not
-    // for a render that must be cached (GPU renders aren't).
+        return (roi.width() < maxTextureSize) && (roi.height() < maxTextureSize);
+    };
+
+    // The GPU API of this render (chooseGPUApi()): the first one in the GPU API order of the node that the plug-in
+    // supports and that the Preferences, the project and the node allow, with a device for this frame. bufferApi: an API
+    // whose images are buffers (OpenCL, Metal, CUDA: GPURender.h). Like OpenGL, only on the frame's thread (outside the
+    // tiles and the thread functions of the multi-thread suite), with one output plane, and, for a plug-in that can
+    // render on the CPU, not for a render that must be cached (GPU renders aren't).
     std::optional<GPUApi> bufferApi;
     GPUFrameResources* gpuResources = nullptr;
     if ( !dynamic_cast<DiskCacheNode*>(this) && getNode()->getPlugin() && getNode()->getPlugin()->supportsAnyGPUApi() ) {
@@ -1441,14 +1450,15 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         for (GPUApi api : gpuApis()) {
             GPUApiLevels& l = levels[static_cast<int>(api)];
             if (api == GPUApi::OpenGL) {
-                // decided below, with the frame's OpenGL slot: here only what makes it come before the CPU. The
-                // Preferences, the plug-in's switch, the project and the node are in openGLSupport
+                // decided below, with the frame's OpenGL slot: here only what makes it come before the next APIs and the
+                // CPU. The Preferences, the project and the node are in openGLSupport
                 // (Node::getCurrentOpenGLRenderSupport(); a plug-in that needs OpenGL fails below with the reason)
                 l.plugin = (openGLSupport == ePluginOpenGLRenderSupportNeeded) ? GPUSupport::Needed :
                            (openGLSupport == ePluginOpenGLRenderSupportYes) ? GPUSupport::Yes : GPUSupport::None;
-                l.preferences = l.pluginSetting = l.project = l.node = true;
+                l.preferences = l.project = l.node = true;
                 // (its context is taken in the action, after the render locks: OpenGLActionContext)
-                l.device = glAllowed && glLease && glLease->mayUseOpenGLOnThisThread();
+                l.device = glAllowed && !getNode()->hasOpenGLContextAttachFailed() && glLease && glLease->mayUseOpenGLOnThisThread() &&
+                           (!canCPU || !mustCache) && roiFitsInTexture();
                 continue;
             }
             if (getNode()->getPlugin()->getGPUSupport(api) == GPUSupport::None) {
@@ -1465,7 +1475,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             l.device = gpuResources && (args.components.size() <= 1) && (!canCPU || !mustCache) && (gpuResources->device(api) >= 0);
         }
         if (anyBufferApi) {
-            const GPUApiChoice choice = chooseGPUApi(levels, args.excludedGPUApis, canCPU);
+            const GPUApiChoice choice = chooseGPUApi(frameArgs->gpuApiOrder, levels, args.excludedGPUApis, canCPU);
+            otherAPIAfterOpenGL = choice.api && (*choice.api == GPUApi::OpenGL) &&
+                                  chooseGPUApi(frameArgs->gpuApiOrder, levels, args.excludedGPUApis | gpuApiBit(GPUApi::OpenGL), canCPU).api;
             if ( choice.api && (*choice.api != GPUApi::OpenGL) ) {
                 bufferApi = choice.api;
             } else if ( !choice.api && !choice.cpu && choice.refused && (*choice.refused != GPUApi::OpenGL) ) {
@@ -1475,8 +1487,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 }
                 if ( !getNode()->hasPersistentMessage() ) {
                     const QString apiName = QString::fromUtf8( gpuApiName(*choice.refused) );
-                    const QString message = (args.excludedGPUApis & gpuApiBit(*choice.refused)) ?
-                                            tr("The %1 render failed, and this plug-in cannot render without %1.").arg(apiName) :
+                    const QString notInOrder = getNode()->getGPUApisNotInOrderMessage();
+                    const QString message = !notInOrder.isEmpty() ? notInOrder :
+                                            (args.excludedGPUApis & gpuApiBit(*choice.refused)) ?
+                                            tr("The %1 render failed, and this plug-in cannot render on the CPU.").arg(apiName) :
                                             tr("%1 needs %2 rendering, which is disabled or not available: see Preferences > GPU Rendering, "
                                                "the project's and the node's GPU Rendering settings.")
                                             .arg( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ) ).arg(apiName);
@@ -1495,7 +1509,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // OpenGL may render this, on the frame's thread only (a tile renders on the CPU): its context is taken in the
     // action, after the render locks (OpenGLActionContext)
     const bool glPossible = !bufferApi && glLease && glLease->mayUseOpenGLOnThisThread() &&
-                            ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) ||
+                            frameArgs->gpuApiOrder.allows(GPUApi::OpenGL) &&
+                            ( ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) && !glFailed ) ||
                               ( ( openGLSupport == ePluginOpenGLRenderSupportYes) && glAllowed) );
     if (bufferApi) {
         // a render with OpenCL, Metal or CUDA (its session is opened below, after the render locks)
@@ -1504,12 +1519,6 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     } else if (glPossible) {
         // Enable GPU render if the plug-in cannot render another way or if all conditions are met
 
-        if (openGLSupport == ePluginOpenGLRenderSupportNeeded && !getNode()->getPlugin()->isOpenGLEnabled()) {
-            // "<node> needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it."
-            // (read at each render: no restart)
-            setPersistentMessage( eMessageTypeError, getNode()->getOpenGLRenderUnavailableMessage().toStdString() );
-            return eRenderRoIRetCodeFailed;
-        }
         if ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) && getNode()->hasOpenGLContextAttachFailed() ) {
             // kOfxActionOpenGLContextAttached failed before: "the host should not attempt to run the plug-in
             // in OpenGL render mode", and it can't render without OpenGL
@@ -1531,10 +1540,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             // with this render being executed multiple times. Also, if the render time is different from the caller
             // render time, don't render using OpenGL otherwise we could computed this render multiple times.
             // Ensure that the texture will be at least smaller than the maximum OpenGL texture size.
-            const int maxTextureSize = glLease->maxTextureSize();
             if ( getNode()->isForceCachingEnabled() ||
-                 (frameArgs->visitsCount > 1) || (args.time != args.callerRenderTime) ||
-                 (roi.width() >= maxTextureSize) || (roi.height() >= maxTextureSize) ) {
+                 (frameArgs->visitsCount > 1) || (args.time != args.callerRenderTime) || !roiFitsInTexture() ) {
                 useOpenGL = false;
             }
         }
@@ -1563,24 +1570,27 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
             return eRenderRoIRetCodeAborted;
         }
-        QString message = getNode()->getOpenGLRenderUnavailableMessage();
+        const QString notInOrder = getNode()->getGPUApisNotInOrderMessage();
+        QString message = !notInOrder.isEmpty() ? notInOrder :
+                          glFailed ? tr("%1 cannot render on the CPU.").arg( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ) ) :
+                          getNode()->getOpenGLRenderUnavailableMessage();
         if ( !message.isEmpty() ) {
-            // OpenGL rendering is disabled or not available: the user must change that. A plug-in that can't render
-            // on the CPU "needs" OpenGL (OfxHost::applyCPURenderSupport()) even when it supports other APIs: then any
-            // of them would do, and the message names them. If the render failed with an API before OpenGL (the CPU
-            // retry, chooseGPUApi()), it says so first: OpenGL is the last API it may use.
+            // OpenGL rendering is disabled, not in the GPU API order, or not available: the user must change that. A plug-in that
+            // can't render on the CPU "needs" OpenGL (OfxHost::applyCPURenderSupport()) even when it supports other APIs: then any
+            // of them would do, and the message names them. If the render failed with some of them (the CPU retry,
+            // chooseGPUApi()), it says so first.
             const Plugin* plugin = getNode()->getPlugin();
             QStringList supported, failed;
             for (GPUApi api : gpuApis()) {
                 if ( (api == GPUApi::OpenGL) || ( plugin && (plugin->getGPUSupport(api) != GPUSupport::None) ) ) {
                     supported << QString::fromUtf8( gpuApiName(api) );
                 }
-                if ( (api != GPUApi::OpenGL) && (args.excludedGPUApis & gpuApiBit(api)) ) {
+                if ( args.excludedGPUApis & gpuApiBit(api) ) {
                     failed << QString::fromUtf8( gpuApiName(api) );
                 }
             }
             // (the instance's CPU support: a plug-in may set CPU "false" on its instance only)
-            if ( !canRenderOnCPU() && (supported.size() > 1) ) {
+            if ( notInOrder.isEmpty() && !glFailed && !canRenderOnCPU() && (supported.size() > 1) ) {
                 message = tr("%1 cannot render on the CPU, and none of the GPU APIs it supports (%2) is enabled or available: "
                              "see Preferences > GPU Rendering, and the project's and the node's GPU Rendering settings.")
                           .arg( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ) ).arg( supported.join( QString::fromUtf8(", ") ) );
@@ -1606,7 +1616,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         // (Plugin::isOffered()), and its nodes are disabled (Node::isPluginUnavailable()): they don't render. Or one
         // that sets kOfxImageEffectPropCPURenderSupported to "false" on its instance only, and whose OpenGL is disabled
         // for it (the Preferences, which also turn the project's GPU rendering off when no GPU API is enabled, the
-        // plug-in's switch, the project, the node), or whose OpenGL context failed to attach
+        // GPU API order, the project, the node), or whose OpenGL context failed to attach
         // (Node::getCurrentOpenGLRenderSupport()). "a host SHOULD render a plug-in that sets this property to "false"
         // only with a GPU API that the plug-in supports, never with images in CPU memory" (ofxGPURender.h)
         if ( aborted() ) {
@@ -1614,10 +1624,12 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         }
         if ( !getNode()->hasPersistentMessage() ) {
             const QString label = QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() );
-            QString message;
+            QString message = getNode()->getGPUApisNotInOrderMessage();
             // (the instance's OpenGL support: a plug-in may turn it off on its instance, and no setting helps then)
-            if (supportsOpenGLRender() != ePluginOpenGLRenderSupportNone) {
-                // OpenGL not available, or disabled in the Preferences or by the plug-in's switch: the reason
+            if ( !message.isEmpty() ) {
+                // its GPU API order names none of the GPU APIs that it supports
+            } else if (supportsOpenGLRender() != ePluginOpenGLRenderSupportNone) {
+                // OpenGL not available, or disabled in the Preferences or by the GPU API order: the reason
                 message = getNode()->getOpenGLRenderUnavailableMessage();
                 if ( message.isEmpty() && getNode()->hasOpenGLContextAttachFailed() ) {
                     // (as for a plug-in that needs OpenGL, above, after the first failure's message was cleared)
@@ -2604,8 +2616,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         bool attachGLOK = true;
         if (glNoContext) {
             attachGLOK = false;
-            // a plug-in that can render on the CPU renders again without OpenGL, the others fail for this render
-            renderRetCode = (openGLSupport == ePluginOpenGLRenderSupportNeeded) ? eRenderRoIStatusRenderFailed : eRenderRoIStatusRenderOutOfGPUMemory;
+            // a plug-in that can render on the CPU, or with another GPU API, renders again without OpenGL, the others
+            // fail for this render
+            renderRetCode = ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) && !otherAPIAfterOpenGL ) ? eRenderRoIStatusRenderFailed : eRenderRoIStatusRenderOutOfGPUMemory;
         } else if (useOpenGL) {
             assert(glContext && glAttachment);
             if (glAttachment) {
@@ -2621,10 +2634,11 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 } else {
                     // kOfxActionOpenGLContextAttached returned kOfxStatFailed: "the host should not attempt to
                     // run the plug-in in OpenGL render mode" (ofxGPURender.h). Don't try OpenGL again for this
-                    // node, and render on the CPU now if the plug-in can (as when it runs out of GPU memory).
+                    // node, and render with the next GPU API or on the CPU now if the plug-in can (as when it runs out of
+                    // GPU memory).
                     // (log it once: other frames may be in flight with the same failure)
                     const bool firstFailure = getNode()->setOpenGLContextAttachFailed();
-                    if (openGLSupport == ePluginOpenGLRenderSupportYes) {
+                    if ( (openGLSupport == ePluginOpenGLRenderSupportYes) || otherAPIAfterOpenGL ) {
                         if (firstFailure) {
                             appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ), QDateTime::currentDateTime(),
                                                              tr("Attaching the OpenGL context failed: rendering without OpenGL.") );

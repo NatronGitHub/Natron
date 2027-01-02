@@ -762,9 +762,9 @@ TEST(OfxCPURenderSupport, NoCPUOnInstanceDoesNotRender)
     checkDoesNotRender(node, "CPUFalseOnInstance", kNoGPUApiMessage);
 }
 
-// The same, with OpenGL "true" and OpenGL rendering disabled in Preferences > GPU Rendering, NatronRenderer's default
-// (or not available): its node says so. No OpenGL renderer needed. With another GPU API enabled, where one is
-// available (the fake CUDA driver of TestsCUDAFake, Metal, OpenCL), the project allows GPU rendering
+// The same, with OpenGL "true" and not in the GPU API order of Preferences > GPU Rendering, or GPU rendering disabled there,
+// NatronRenderer's default (or not available): its node says so. No OpenGL renderer needed. Where OpenGL isn't available and
+// another GPU API is (the fake CUDA driver of TestsCUDAFake, Metal, OpenCL), the project allows GPU rendering
 // (Project::isGPURenderingEnabledInProject()) and the instance "needs" OpenGL (OfxHost::applyCPURenderSupport()): its
 // render failed without a message, as if all the OpenGL contexts were taken.
 TEST(OfxCPURenderSupport, NoCPUOnInstancePreferencesOpenGLDisabledDoesNotRender)
@@ -773,22 +773,35 @@ TEST(OfxCPURenderSupport, NoCPUOnInstancePreferencesOpenGLDisabledDoesNotRender)
         return;
     }
     NatronTest::ScopedOpenGLRendering disabler(Settings::eEnableOpenGLDisabled);
-    ASSERT_FALSE( appPTR->getCurrentSettings()->isOpenGLRenderingEnabled() );
     std::unique_ptr<NatronTest::ScopedGPURendering> otherApi;
-    for ( const char * knobName : { "enableCUDARendering", "enableMetalRendering", "enableOpenCLRendering" } ) {
-        const KnobIPtr knob = appPTR->getCurrentSettings()->getKnobByName(knobName);
-        if ( knob && !knob->getIsSecret() ) {
-            otherApi.reset( new NatronTest::ScopedGPURendering(Settings::eEnableOpenGLEnabled, knobName) );
+    for (GPUApi api : { GPUApi::CUDA, GPUApi::Metal, GPUApi::OpenCL }) {
+        const GPUApiBackend* backend = appPTR->getGPUBackend(api);
+        if ( backend && backend->hasUsableDevice() ) {
+            otherApi.reset( new NatronTest::ScopedGPURendering(Settings::eEnableOpenGLEnabled, api) );
             break;
         }
     }
     NodePtr node = NatronTest::createNode(kNatronTestPluginCPUFalseOnInstanceGL);
     ASSERT_TRUE( bool(node) );
     checkCPUFalseOnInstanceOnly(node);
-    EXPECT_EQ( otherApi ? ePluginOpenGLRenderSupportNeeded : ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
-    // Node::getOpenGLRenderUnavailableMessage(): "not available" comes first
-    const char* expected = appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) ?
-                           "needs OpenGL rendering, which is disabled: see Preferences > GPU Rendering" :
+    EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+    const bool available = appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering);
+    // (where OpenGL isn't available, to add it would not help)
+    checkDoesNotRender(node, "CPUFalseOnInstanceGL", available ?
+                       "cannot render on the CPU, and the GPU API Order of Preferences > GPU Rendering has no GPU API that it supports: add OpenGL." :
+                       "needs OpenGL rendering, which is not available: ");
+
+    // OpenGL in the order, and GPU rendering disabled, or OpenGL not available
+    KnobChoicePtr gpuRendering = std::dynamic_pointer_cast<KnobChoice>( appPTR->getCurrentSettings()->getKnobByName("enableGPURendering") );
+    KnobStringPtr order = std::dynamic_pointer_cast<KnobString>( appPTR->getCurrentSettings()->getKnobByName(kGPUApiOrderKnobName) );
+    ASSERT_TRUE(gpuRendering && order);
+    order->setValue( GPUApiList::defaultList() );
+    gpuRendering->setValue( available ? (int)Settings::eEnableOpenGLDisabled : (int)Settings::eEnableOpenGLEnabled );
+    node = NatronTest::createNode(kNatronTestPluginCPUFalseOnInstanceGL);
+    ASSERT_TRUE( bool(node) );
+    EXPECT_EQ( (!available && otherApi) ? ePluginOpenGLRenderSupportNeeded : ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
+    // Node::getOpenGLRenderUnavailableMessage()
+    const char* expected = available ? "needs OpenGL rendering, which is disabled: see Preferences > GPU Rendering" :
                            "needs OpenGL rendering, which is not available: ";
     checkDoesNotRender(node, "CPUFalseOnInstanceGL", expected);
 }
@@ -832,29 +845,38 @@ TEST(OfxCPURenderSupport, NoCPUOnInstanceProjectOpenGLDisabledDoesNotRender)
     checkDoesNotRender(node, "CPUFalseOnInstanceGL", kOpenGLDisabledMessage);
 }
 
-// The same, with the plug-in's OpenGL switch turned off in Preferences > Plug-ins (Plugin::isOpenGLEnabled()) after
-// the node was created: the render reads it each time, no restart.
+// The same, with OpenGL removed from the GPU API order of the plug-in (Preferences > Plug-ins) after the node was
+// created: the render reads it each time, no restart.
 TEST(OfxCPURenderSupport, NoCPUOnInstancePluginOpenGLDisabledDoesNotRender)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginCPUFalseOnInstanceGL }) || !NatronTest::requireOpenGLRendering() ) {
         return;
     }
     NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
-    Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kNatronTestPluginCPUFalseOnInstanceGL), -1, -1, false);
-    ASSERT_TRUE(plugin != NULL);
-    ASSERT_TRUE( plugin->isOpenGLEnabled() );
     NodePtr node = createCPUFalseOnInstanceGLNode();
     ASSERT_TRUE( bool(node) );
-    struct OpenGLRestorer
-    {
-        Plugin* plugin;
-        bool wasEnabled;
-        ~OpenGLRestorer() { plugin->setOpenGLEnabled(wasEnabled); }
-    } restorer = { plugin, plugin->isOpenGLEnabled() };
-    plugin->setOpenGLEnabled(false);
+    NatronTest::ScopedPluginGPUApi off(kNatronTestPluginCPUFalseOnInstanceGL, GPUApi::OpenGL, false);
     EXPECT_EQ( ePluginOpenGLRenderSupportNone, node->getCurrentOpenGLRenderSupport() );
-    // (Node::getOpenGLRenderUnavailableMessage())
-    checkDoesNotRender(node, "CPUFalseOnInstanceGL", "needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it.");
+    // (Node::getGPUApisNotInOrderMessage())
+    checkDoesNotRender(node, "CPUFalseOnInstanceGL", "cannot render on the CPU, and the GPU API order of the plug-in (Preferences > Plug-ins) has no GPU API that it supports: add OpenGL.");
+}
+
+// The same, with OpenGL below the CPU in the GPU API order: it renders with OpenGL, as the CPU, which only its instance
+// refuses, is skipped.
+TEST(OfxCPURenderSupport, NoCPUOnInstanceOpenGLBelowTheCPURenders)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginCPUFalseOnInstanceGL }) || !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler(Settings::eEnableOpenGLEnabled);
+    NodePtr node = createCPUFalseOnInstanceGLNode();
+    ASSERT_TRUE( bool(node) );
+    KnobStringPtr order = std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+    ASSERT_TRUE( bool(order) );
+    order->setValue("CPU,OpenGL");
+    EXPECT_EQ( ePluginOpenGLRenderSupportNeeded, node->getCurrentOpenGLRenderSupport() );
+    EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
+    EXPECT_FALSE( node->hasPersistentMessage() );
 }
 
 // The same, whose OpenGL context fails to attach: the render fails without calling the plug-in, says so, and says so

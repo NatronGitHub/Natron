@@ -48,6 +48,7 @@ CLANG_DIAG_ON(deprecated)
 #include "Engine/CacheEntryHolder.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
+#include "Engine/GPUApiOrder.h"
 #include "Engine/Markdown.h"
 
 #define NATRON_PARAMETER_PAGE_NAME_EXTRA "Node"
@@ -57,6 +58,10 @@ CLANG_DIAG_ON(deprecated)
 #define kDisableNodeKnobName "disableNode"
 #define kLifeTimeNodeKnobName "nodeLifeTime"
 #define kEnableLifeTimeNodeKnobName "enableNodeLifeTime"
+// the GPU API order (GPURender.h), a parameter of the nodes and of the Preferences
+#define kGPUApiOrderKnobName "gpuAPIOrder"
+// those of the plug-ins, a parameter of the Preferences
+#define kPluginGPUApiOrderKnobName "pluginGPUAPIOrder"
 #define kUserLabelKnobName "userTextArea"
 #define kEnableMaskKnobName "enableMask"
 #define kEnableInputKnobName "enableInput"
@@ -636,8 +641,16 @@ public:
 
     void setCurrentOpenGLRenderSupport(PluginOpenGLRenderSupport support);
 
-    /// enableGPURendering and the node's checkbox of api allow it (GPURender.h)
-    bool isGPUApiAllowedByNode(GPUApi api) const;
+    /// enableGPURendering allows the GPU APIs
+    bool isGPURenderingAllowedByNode() const;
+    /// The GPU API order of this node, as a list (GPUApiList): its own, else its plug-in's in the Preferences, else the
+    /// Preferences'. *level (if not null): which one. inherited: without its own, what an empty one gives.
+    std::string getGPUApiOrderList(GPUApiOrderLevel* level = nullptr, bool inherited = false) const;
+    /// that list as the APIs that this node may render with: it depends on whether its plug-in can render on the CPU
+    GPUApiOrder getGPUApiOrder() const;
+    /// Why the node can't render, if its plug-in can't render on the CPU and its GPU API order names none of the GPU APIs
+    /// that the plug-in supports (a list set by a script); "" otherwise
+    QString getGPUApisNotInOrderMessage() const;
     /// what allows api for a render of this node, the device excepted (chooseGPUApi())
     GPUApiLevels getGPUApiLevels(GPUApi api) const;
     PluginOpenGLRenderSupport getCurrentOpenGLRenderSupport() const;

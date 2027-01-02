@@ -350,6 +350,7 @@ EffectInstance::setParallelRenderArgsTLS(double time,
     args->isDuringPaintStrokeCreation = isDuringPaintStrokeCreation;
     args->currentThreadSafety = currentThreadSafety;
     args->currentOpenglSupport = currentOpenGLSupport;
+    args->gpuApiOrder = getNode()->getGPUApiOrder();
     args->rotoPaintNodes = rotoPaintNodes;
     args->doNansHandling = isAnalysis ? false : doNanHandling;
     args->draftMode = draftMode;
@@ -388,6 +389,7 @@ EffectInstance::pushParallelRenderArgsTLS(double time,
     args->textureIndex = current->textureIndex;
     args->currentThreadSafety = current->currentThreadSafety;
     args->currentOpenglSupport = current->currentOpenglSupport;
+    args->gpuApiOrder = current->gpuApiOrder;
     args->alphaToColor = current->alphaToColor;
     args->unlicensedRenderContinued = current->unlicensedRenderContinued;
     args->isRenderResponseToUserInteraction = current->isRenderResponseToUserInteraction;
