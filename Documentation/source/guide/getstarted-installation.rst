@@ -33,16 +33,23 @@ Graphics card:
   ``GL_ARB_pixel_buffer_object`` extensions. Almost every graphics card and
   integrated GPU made in the last fifteen years has them, if its driver is
   installed.
-- GPU rendering, which a few plug-ins such as
-  :ref:`Shadertoy <net.sf.openfx.Shadertoy>` can use, also needs
+- Rendering with OpenGL, which a few plug-ins such as
+  :ref:`Shadertoy <net.sf.openfx.Shadertoy>` can do, also needs
   ``GL_ARB_texture_float``, ``GL_ARB_framebuffer_object`` (or
   ``GL_EXT_framebuffer_object``) and ``GL_ARB_vertex_array_object`` (or
   ``GL_APPLE_vertex_array_object``). Without them, these plug-ins render on
   the CPU.
 - CUDA rendering, which some OpenFX plug-ins can use on Linux and Windows,
-  needs an NVIDIA graphics card and an NVIDIA driver for CUDA 11.0 or later.
-  The CUDA toolkit is not needed. Edit → Preferences → GPU Rendering shows the card that
-  Natron uses, with the version of its CUDA driver. macOS has no CUDA.
+  needs an NVIDIA graphics card and an NVIDIA driver for CUDA 11.0 or later. A
+  plug-in may need a newer one: we recommend a driver for CUDA 12.0 or later,
+  which is 525.60.13 or later on Linux, 527.41 or later on Windows (see the
+  `driver versions in NVIDIA's CUDA release notes
+  <https://docs.nvidia.com/cuda/archive/12.9.0/cuda-toolkit-release-notes/index.html>`_).
+  The CUDA toolkit is not needed. Edit → Preferences → GPU Rendering shows the
+  card that Natron uses, with the CUDA version of its driver. The plug-ins that
+  come with Natron don't use CUDA: on an NVIDIA card, those that can render on
+  the GPU use OpenCL or OpenGL, which the same driver provides. macOS has no
+  CUDA.
 - If the graphics driver does not meet these requirements, Natron can use a
   slower software OpenGL renderer: see :ref:`the FAQ <software-opengl>`.
 
