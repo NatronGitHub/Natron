@@ -562,6 +562,11 @@ GPUFrameResources::release(GPUApi api,
         std::string why;
         if ( buffers && buffers->deviceFailed(*lease.queue, &why) ) {
             buffers->disableDevice(lease.queue->device(), why);
+            {
+                // the frame's next actions don't try it
+                std::lock_guard<std::mutex> l(_mutex);
+                _slots[static_cast<int>(api)].device = -1;
+            }
             // it renders no more frames that would reuse its idle memory
             lease.queue->trimBufferPool();
         }

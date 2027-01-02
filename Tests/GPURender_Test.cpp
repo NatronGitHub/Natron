@@ -903,6 +903,7 @@ TEST(GPURender, FailedDeviceIsDisabledAndTrimmed)
         ASSERT_TRUE(lease);
         EXPECT_EQ(0, backend.trims);
         frame.release(GPUApi::CUDA, lease);
+        EXPECT_EQ( -1, frame.device(GPUApi::CUDA) );
     }
     EXPECT_TRUE( backend.isDisabled(0) );
     EXPECT_EQ(1, backend.trims);

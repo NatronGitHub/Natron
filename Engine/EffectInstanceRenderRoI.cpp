@@ -1510,9 +1510,16 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 if ( !getNode()->hasPersistentMessage() ) {
                     const QString apiName = QString::fromUtf8( gpuApiName(*choice.refused) );
                     const QString notInOrder = getNode()->getGPUApisNotInOrderMessage();
+                    // allowed everywhere, but its devices are disabled until Natron restarts (GPUApiBackend::disableDevice())
+                    const GPUApiLevels& refused = levels[static_cast<int>(*choice.refused)];
+                    const GPUApiBackend* backend = appPTR->getGPUBackend(*choice.refused);
+                    const bool stoppedAfterError = refused.preferences && refused.project && refused.node && backend && !backend->hasFrameDevice();
                     const QString message = !notInOrder.isEmpty() ? notInOrder :
                                             (args.excludedGPUApis & gpuApiBit(*choice.refused)) ?
                                             tr("The %1 render failed, and this plug-in cannot render on the CPU.").arg(apiName) :
+                                            stoppedAfterError ?
+                                            tr("%1 needs %2 rendering, which Natron stopped using after an error (see the error log): restart Natron to use it again.")
+                                            .arg( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ) ).arg(apiName) :
                                             tr("%1 needs %2 rendering, which is disabled or not available: see Preferences > GPU Rendering, "
                                                "the project's and the node's GPU Rendering settings.")
                                             .arg( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ) ).arg(apiName);

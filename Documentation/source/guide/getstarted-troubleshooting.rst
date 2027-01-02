@@ -83,6 +83,11 @@ On macOS, plug-ins that support Metal render with Metal first. If a node renders
 
 If there is an error similar to ``Shadertoy3: Can not render: glGetString(GL_VERSION) failed.``, set "No. of OpenGL Contexts" to 5 in Edit → Preferences → GPU Rendering, click "Save" and restart Natron.
 
+OpenCL Rendering Issues
+-----------------------
+
+If a plug-in's OpenCL render fails, the frame is rendered again with the next GPU API the node can use, or on the CPU. With some drivers, such an error breaks OpenCL for the whole program. Natron then stops using the device until it restarts, and the error log says that it is "disabled for this session": restart Natron to use it again. If this happens again with the same plug-in, move OpenCL below CPU in the GPU API order of its nodes: see :ref:`gpu-api-order`.
+
 CUDA Rendering Issues
 ---------------------
 

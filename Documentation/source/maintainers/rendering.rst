@@ -715,7 +715,8 @@ with one mechanism for all of them:
     goes on without the API, as for the other failures;
   - when a device fails: each queue that can't be created
     (``GPUApiBackend::queueFailed()``, as memory may be short), and a device
-    disabled for the session after a sticky error (``deviceFailed()``).
+    disabled for the session after an error that lasts (``deviceFailed()``: a
+    sticky CUDA error, or OpenCL broken by a faulty kernel).
 
   The switches of a node, a plug-in or the project don't trim: the device
   still renders the other nodes, which reuse that memory.
@@ -782,7 +783,10 @@ OpenCL program suite: the programs are built for the device of the render
 of the calling thread, and their binaries are kept in the ``OpenCL`` folder
 of the disk caches (the per-user cache location by default, or the folder
 of ``--cache-dir``, ``NATRON_DISK_CACHE_PATH`` or the *Disk cache path*
-preference), private to the user, which **Clear all caches** empties.
+preference), private to the user, which **Clear all caches** empties. A
+faulty kernel can break OpenCL for the whole process: after a failed render,
+HostSupport checks the device with a small write on a new queue, and Natron
+disables it for the session if that fails too (``Device::usable()``).
 
 **CUDA** (``Engine/GPURenderCUDA.cpp``, openfx HostSupport's CUDA component;
 Linux and Windows only, nothing CUDA is built on macOS). The CUDA driver
@@ -889,8 +893,8 @@ settings and the devices, never from the cache or from timings:
   also when they read it through a Dot or a disabled node;
 - when a GPU render fails, this node renders again with the next API that satisfies the
   rule, or on the CPU, and the answers of the others don't change;
-- an image larger than the OpenGL textures, several output planes, a lost device, or a
-  plug-in that refuses a frame in its render action are found in the render: a
+- an image larger than the OpenGL textures, several output planes, a device lost in this
+  frame, or a plug-in that refuses a frame in its render action are found in the render: a
   neighbour that the passes took for a GPU node then renders on the CPU. The image is
   right, with more copies;
 - a GPU node *without* the property that several nodes read through a Dot or a disabled

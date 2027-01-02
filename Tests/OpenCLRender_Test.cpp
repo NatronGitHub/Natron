@@ -46,10 +46,18 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <list>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 #include <gtest/gtest.h>
 
@@ -63,6 +71,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
+#include "Engine/GPURenderOpenCL.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LogEntry.h"
@@ -231,6 +240,78 @@ struct OpenCLOnly
     NatronTest::ScopedGPURendering openCL{ Settings::eEnableOpenGLEnabled, GPUApi::OpenCL };
     NatronTest::ScopedGPURendering openGL{ Settings::eEnableOpenGLDisabled, GPUApi::OpenGL };
 };
+
+// The OpenCL backend on the machine's driver, with a clFinish that fails on demand, for the lifetime of the object
+class FailingFinishScope
+{
+public:
+    FailingFinishScope()
+    {
+        setOpenCLProcAddressForTests(&procAddress);
+        appPTR->reprobeGPUApi(GPUApi::OpenCL);
+    }
+
+    ~FailingFinishScope()
+    {
+        tFailures = 0;
+        setOpenCLProcAddressForTests({});
+        appPTR->reprobeGPUApi(GPUApi::OpenCL); // (the device enabled again)
+    }
+
+    FailingFinishScope(const FailingFinishScope&) = delete;
+    FailingFinishScope& operator=(const FailingFinishScope&) = delete;
+
+    bool ok() const { return symbol("clFinish") && appPTR->getGPUBackend(GPUApi::OpenCL)->hasUsableDevice(); }
+
+    /// the next n calls of clFinish return CL_OUT_OF_RESOURCES, as after a faulty kernel
+    static void failNext(int n) { tFailures = n; }
+
+private:
+#ifdef _WIN32
+#  define NATRON_TEST_CL_CALL __stdcall
+#else
+#  define NATRON_TEST_CL_CALL
+#endif
+    using Finish = int (NATRON_TEST_CL_CALL*)(void*);
+
+    static void* symbol(const char* name)
+    {
+#if defined(_WIN32)
+        static const HMODULE library = LoadLibraryA("OpenCL.dll");
+
+        return library ? reinterpret_cast<void*>( GetProcAddress(library, name) ) : nullptr;
+#elif defined(__APPLE__)
+        static void* const library = dlopen("/System/Library/Frameworks/OpenCL.framework/OpenCL", RTLD_NOW | RTLD_LOCAL);
+
+        return library ? dlsym(library, name) : nullptr;
+#else
+        static void* const library = dlopen("libOpenCL.so.1", RTLD_NOW | RTLD_LOCAL);
+
+        return library ? dlsym(library, name) : nullptr;
+#endif
+    }
+
+    static int NATRON_TEST_CL_CALL finish(void* queue)
+    {
+        static const Finish realFinish = reinterpret_cast<Finish>( symbol("clFinish") );
+        if (tFailures > 0) {
+            --tFailures;
+
+            return -5; // CL_OUT_OF_RESOURCES
+        }
+
+        return realFinish(queue);
+    }
+
+    static void* procAddress(const char* name)
+    {
+        return (std::strcmp(name, "clFinish") == 0) ? reinterpret_cast<void*>(&finish) : symbol(name);
+    }
+
+    static std::atomic<int> tFailures;
+};
+
+std::atomic<int> FailingFinishScope::tFailures{0};
 } // anon namespace
 
 // the tests of the suite check that no OfxImage of their renders is left (NoImageLeftTest), and see no memory pressure:
@@ -1239,6 +1320,27 @@ TEST_F(OpenCLRender, StoredDeviceGone)
     EXPECT_EQ( savedEnabled, backend->enabledDevices() );
 }
 
+// A plug-in that can't render on the CPU, when the devices of its APIs are disabled after an error: the message says to
+// restart Natron, not to look in the Preferences, where the API is still on
+TEST_F(OpenCLRender, NoCPUAndDisabledDeviceSaysToRestart)
+{
+    if (!canRunTest() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPUNoGL })) {
+        return;
+    }
+    OpenCLOnly prefs;
+    DisabledDevicesScope devices;
+    for (GPUApi api : { GPUApi::OpenCL, GPUApi::Metal, GPUApi::CUDA }) {
+        devices.disable(api);
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApisNoCPUNoGL);
+    ASSERT_TRUE(node);
+    testing::internal::CaptureStdout();
+    EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
+    const std::string out = testing::internal::GetCapturedStdout();
+    EXPECT_NE( std::string::npos, out.find("needs OpenCL rendering, which Natron stopped using after an error") ) << out;
+}
+
 // A device disabled after an error doesn't count in the choice of the nodes that render on the GPU only between GPU nodes
 // (GPUOnlyInChain.h): their neighbours render with the next API from the next frame on, and so do they. They used to
 // render on the CPU until Natron restarted, between two OpenGL nodes
@@ -1266,6 +1368,48 @@ TEST_F(OpenCLRender, OnlyBetweenNodesOfTheNextAPIOnceTheDeviceIsDisabled)
         EXPECT_EQ( 0, counter("GPUApisInChain.CPU") - onCPU );
         devices.disable(GPUApi::OpenCL);
     }
+}
+
+// A faulty kernel can break OpenCL for the whole process: every later command fails (Device::usable(), ofxhOpenCLDevice.h).
+// The render that got the error renders again on the CPU, the device is disabled for the session, and the next renders
+// don't try it. One clFinish that fails alone (a passing shortage of memory) doesn't disable it
+TEST_F(OpenCLRender, BrokenOpenCLDisablesTheDevice)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    GPUApiBackend* backend = appPTR->getGPUBackend(GPUApi::OpenCL);
+    ASSERT_TRUE(backend);
+    const std::vector<int> savedEnabled = backend->enabledDevices();
+    ASSERT_FALSE( savedEnabled.empty() );
+    {
+        FailingFinishScope driver; // (the machine's driver, with a clFinish that fails on demand)
+        ASSERT_TRUE( driver.ok() );
+        backend->setEnabledDevices({ savedEnabled[0] });
+        NatronTest::NodeScope nodes;
+        NodePtr node = nodes.create(kGPUApis);
+        ASSERT_TRUE(node);
+        // the OpenCL and the CPU renders of frame t
+        const auto renders = [&node](double t) {
+            const int openCL = counter("GPUApis.OpenCL"), cpu = counter("GPUApis.CPU");
+            EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, t) ) ) << "frame " << t;
+
+            return std::make_pair(counter("GPUApis.OpenCL") - openCL, counter("GPUApis.CPU") - cpu);
+        };
+        EXPECT_EQ( std::make_pair(1, 0), renders(1.) );
+
+        FailingFinishScope::failNext(1);
+        EXPECT_EQ( std::make_pair(1, 1), renders(2.) ) << "rendered again on the CPU";
+        EXPECT_FALSE( backend->isDisabled(savedEnabled[0]) );
+        EXPECT_EQ( std::make_pair(1, 0), renders(3.) ) << "the device still renders";
+
+        FailingFinishScope::failNext(1000);
+        EXPECT_EQ( std::make_pair(1, 1), renders(4.) );
+        EXPECT_TRUE( backend->isDisabled(savedEnabled[0]) );
+        EXPECT_EQ( std::make_pair(0, 1), renders(5.) ) << "OpenCL isn't tried again";
+    }
+    backend->setEnabledDevices(savedEnabled);
 }
 
 // The plug-in lock of an Unsafe plug-in is released while its OpenCL action waits for a render upstream, as on the CPU

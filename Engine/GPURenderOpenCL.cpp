@@ -27,6 +27,7 @@
 #ifdef NATRON_HAVE_OPENCL
 
 #include <cstdlib>
+#include <mutex>
 #include <optional>
 
 #include <QtCore/QCoreApplication>
@@ -48,6 +49,9 @@ NATRON_NAMESPACE_ENTER
 namespace CL = OFX::Host::OpenCL;
 
 namespace {
+std::mutex gTestProcAddressMutex; // protects gTestProcAddress
+std::function<void* (const char* name)> gTestProcAddress; // setOpenCLProcAddressForTests()
+
 /// the program binaries of OfxOpenCLProgramSuiteV1 (Device::compileProgram()), in the folder of the disk caches (the
 /// per-user cache location by default; --cache-dir, NATRON_DISK_CACHE_PATH or the preference otherwise), so that a test
 /// or a script with caches of its own neither reads nor clears the user's binaries. Read when a Device is created and
@@ -105,7 +109,15 @@ baseKey(const std::string& key)
     return key.substr(0, hash);
 }
 
-using OpenCLQueueLease = GPUDeviceQueueLease<CL::Device, CL::Queue>;
+class OpenCLQueueLease
+    : public GPUDeviceQueueLease<CL::Device, CL::Queue>
+{
+public:
+    using GPUDeviceQueueLease<CL::Device, CL::Queue>::GPUDeviceQueueLease;
+
+    // no Device (it couldn't be created), or OpenCL broken by a faulty kernel
+    virtual bool deviceLost() const OVERRIDE { return !sharedDevice() || !sharedDevice()->usable(); }
+};
 
 class OpenCLSession
     : public GPURenderSession
@@ -196,6 +208,10 @@ public:
 
     virtual bool probe(std::string* why) OVERRIDE
     {
+        {
+            std::lock_guard<std::mutex> lock(gTestProcAddressMutex);
+            _hooks.getProcAddress = gTestProcAddress; // (empty: the OpenCL loader)
+        }
         std::string error;
         std::vector<CL::DeviceInfo> infos = CL::listDevices(_hooks, &error);
         std::vector<GPUDeviceInfo> devices;
@@ -304,13 +320,30 @@ public:
     {
         OpenCLQueueLease& lease = static_cast<OpenCLQueueLease&>(queue);
         const CL::DeviceInfo& info = lease.apiDevice().info();
+        const bool deviceUsable = lease.apiDevice().usable();
         // buffers when both are possible: no CL_RGBA restriction
-        const CL::RenderMode mode = CL::chooseRenderMode(effect, true, info.imageSupport, false);
+        const CL::RenderMode mode = CL::chooseRenderMode(effect, deviceUsable, deviceUsable && info.imageSupport, false);
         if ( (mode != CL::RenderMode::Buffers) && (mode != CL::RenderMode::Images) ) {
             return nullptr;
         }
 
         return std::unique_ptr<GPURenderSession>( new OpenCLSession(effect, lease, mode, info.name) );
+    }
+
+    virtual bool deviceFailed(const GPUQueueLease& queue,
+                              std::string* why) const OVERRIDE
+    {
+        // "every later command fails, on new queues and contexts too" (ofxhOpenCLDevice.h), for the whole process;
+        // HostSupport logged the error itself
+        const OpenCLQueueLease& lease = static_cast<const OpenCLQueueLease&>(queue);
+        if ( !lease.ok() || lease.apiDevice().usable() ) {
+            return false;
+        }
+        if (why) {
+            *why = "a failed render made OpenCL unusable";
+        }
+
+        return true;
     }
 
     /// macOS: the autorelease pool of a thread that renders with OpenCL (Apple's OpenCL runs on Metal and autoreleases
@@ -363,7 +396,7 @@ private:
         return CL::createDevice(hooks, info.platform, info.device, error);
     }
 
-    CL::Hooks _hooks;
+    CL::Hooks _hooks; // (getProcAddress set by probe(), while no render runs)
     GPUDeviceTable<CL::DeviceInfo, CL::Device> _devices; // (after _hooks, which its Create uses)
 };
 } // anon namespace
@@ -372,6 +405,13 @@ std::unique_ptr<GPUBufferBackend>
 createOpenCLBackend()
 {
     return std::unique_ptr<GPUBufferBackend>( new OpenCLBackend() );
+}
+
+void
+setOpenCLProcAddressForTests(const std::function<void* (const char* name)>& getProcAddress)
+{
+    std::lock_guard<std::mutex> lock(gTestProcAddressMutex);
+    gTestProcAddress = getProcAddress;
 }
 
 OfxStatus

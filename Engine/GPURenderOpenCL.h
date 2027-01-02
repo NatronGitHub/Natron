@@ -27,6 +27,8 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
+
 #include "Engine/GPURender.h"
 
 NATRON_NAMESPACE_ENTER
@@ -53,6 +55,10 @@ public:
 };
 
 std::unique_ptr<GPUBufferBackend> createOpenCLBackend();
+
+/// for the tests: gives the OpenCL functions by name from the next AppManager::reprobeGPUApi(GPUApi::OpenCL) on
+/// (OFX::Host::OpenCL::Hooks::getProcAddress); an empty function: the OpenCL loader's
+void setOpenCLProcAddressForTests(const std::function<void* (const char* name)>& getProcAddress);
 #endif
 
 /// OfxOpenCLProgramSuiteV1::compileProgram (OfxHost::compileOpenCLProgram()): kOfxStatFailed (or kOfxStatReplyDefault
