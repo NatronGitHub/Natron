@@ -318,6 +318,10 @@ public:
 
     virtual ~SequenceFileDialog();
 
+    /// QDialog::exec(), then the window that was active before gets the activation back
+    /// (GuiApplicationManager::activateWindowAfterModalDialog())
+    virtual int exec() OVERRIDE;
+
 public:
     ///Returns the selected pattern sequence or file name.
     ///Works only in eFileDialogModeOpen mode.
@@ -334,6 +338,10 @@ public:
     ///Returns the path of the directory returned by currentDirectory() but whose path has been made
     ///relative to the selected user project path.
     std::string selectedDirectory() const;
+
+    ///Returns path without its final "/", except that of a root ("/", "C:/"), which would then be no path ("") or
+    ///another one ("C:", the current folder of drive C on Windows).
+    static std::string withoutTrailingSlash(const std::string& path);
 
     ///Returns the current directory of the dialog.
     ///This can be used for a eFileDialogModeDir to retrieve the value selected by the user.

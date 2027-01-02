@@ -147,9 +147,9 @@ value(const ImagePtr& image,
 // Metal on, the other APIs off in the Preferences (so that the next API is the CPU), for the lifetime of the object
 struct MetalOnly
 {
-    NatronTest::ScopedGPURendering metal{ Settings::eEnableOpenGLEnabled, "enableMetalRendering" };
-    NatronTest::ScopedGPURendering openCL{ Settings::eEnableOpenGLDisabled, "enableOpenCLRendering" };
-    NatronTest::ScopedGPURendering openGL{ Settings::eEnableOpenGLDisabled, "enableOpenGLRendering" };
+    NatronTest::ScopedGPURendering metal{ Settings::eEnableOpenGLEnabled, GPUApi::Metal };
+    NatronTest::ScopedGPURendering openCL{ Settings::eEnableOpenGLDisabled, GPUApi::OpenCL };
+    NatronTest::ScopedGPURendering openGL{ Settings::eEnableOpenGLDisabled, GPUApi::OpenGL };
 };
 
 // a boolean Preference, set for the lifetime of the object
@@ -190,8 +190,8 @@ class MetalRender
 {
 };
 
-// Every level allows Metal: the node renders with it (buffers); its Metal checkbox, the Preferences, the plug-in's
-// switch and the project's GPU Rendering each refuse it: the CPU (the other APIs are off)
+// Every level allows Metal: the node renders with it (buffers); its GPU API order, the plug-in's, the one of the
+// Preferences and the project's GPU Rendering each refuse it: the CPU (the other APIs are off)
 TEST_F(MetalRender, LevelsAllowMetal)
 {
     if ( !canRunTest() ) {
@@ -201,14 +201,7 @@ TEST_F(MetalRender, LevelsAllowMetal)
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kGPUApis);
     ASSERT_TRUE(node);
-    ASSERT_TRUE( node->getKnobByName("enableMetalRendering") ) << "the node's Metal checkbox";
-    {
-        // no CUDA on macOS: the node has a GPU API, so the CUDA checkbox is kept for the projects of the other OSes,
-        // hidden
-        KnobIPtr cudaKnob = node->getKnobByName("enableCUDARendering");
-        ASSERT_TRUE(cudaKnob) << "the node's CUDA checkbox, kept on macOS";
-        EXPECT_TRUE( cudaKnob->getIsSecret() ) << "no CUDA on macOS: hidden";
-    }
+    ASSERT_TRUE( node->getKnobByName(kGPUApiOrderKnobName) );
 
     const int metal = counter("GPUApis.Metal");
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
@@ -217,19 +210,18 @@ TEST_F(MetalRender, LevelsAllowMetal)
     EXPECT_NEAR( kNatronTestGPUApisMetal, value(image, 10, 10, 0), kTolerance ) << "Metal buffers";
     EXPECT_NEAR( 1., value(image, 10, 10, 3), kTolerance ) << "no Source";
 
-    // the node's checkbox
-    ASSERT_TRUE( setBool(node, "enableMetalRendering", false) );
+    // the node's GPU API order, without Metal
+    ASSERT_TRUE( NatronTest::allowGPUApi(node, GPUApi::Metal, false) );
     image = NatronTestPlugin::renderFrame(node, 2.);
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
-    ASSERT_TRUE( setBool(node, "enableMetalRendering", true) );
+    // (its own list would replace the two others)
+    std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) )->setValue("");
 
-    // the plug-in's switch (Preferences > Plug-ins)
-    Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kGPUApis), -1, -1, false);
-    ASSERT_TRUE(plugin);
-    ASSERT_TRUE( plugin->isGPUApiEnabled(GPUApi::Metal) );
-    plugin->setGPUApiEnabled(GPUApi::Metal, false);
-    image = NatronTestPlugin::renderFrame(node, 3.);
-    plugin->setGPUApiEnabled(GPUApi::Metal, true);
+    // the plug-in's (Preferences > Plug-ins)
+    {
+        NatronTest::ScopedPluginGPUApi off(kGPUApis, GPUApi::Metal, false);
+        image = NatronTestPlugin::renderFrame(node, 3.);
+    }
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
 
     // the project (Project Settings > GPU Rendering: Disabled)
@@ -250,7 +242,7 @@ TEST_F(MetalRender, LevelsAllowMetal)
 
     // the Preferences
     {
-        NatronTest::ScopedGPURendering off(Settings::eEnableOpenGLDisabled, "enableMetalRendering");
+        NatronTest::ScopedGPURendering off(Settings::eEnableOpenGLDisabled, GPUApi::Metal);
         image = NatronTestPlugin::renderFrame(node, 6.);
     }
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
@@ -260,30 +252,28 @@ TEST_F(MetalRender, LevelsAllowMetal)
     EXPECT_NEAR( kNatronTestGPUApisMetal, value(image, 10, 10, 0), kTolerance );
 }
 
-// Metal comes first: a plug-in that supports Metal, OpenCL and OpenGL renders with Metal; with its Metal checkbox off,
-// with the next API (OpenCL if this Mac has an OpenCL GPU, else OpenGL); with OpenCL off too, with OpenGL
+// Metal comes first: a plug-in that supports Metal, OpenCL and OpenGL renders with Metal; without Metal in its order,
+// with the next API (OpenCL if this Mac has an OpenCL GPU, else OpenGL); with OpenCL there too, with OpenGL
 TEST_F(MetalRender, MetalFirst)
 {
     if ( !canRunTest() || !NatronTest::requireOpenGLRendering() ) {
         return;
     }
-    NatronTest::ScopedGPURendering metal(Settings::eEnableOpenGLEnabled, "enableMetalRendering");
-    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, "enableOpenCLRendering");
-    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, "enableOpenGLRendering");
+    NatronTest::ScopedGPURendering metal(Settings::eEnableOpenGLEnabled, GPUApi::Metal);
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kGPUApis);
     ASSERT_TRUE(node);
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
     EXPECT_NEAR( kNatronTestGPUApisMetal, value(image, 10, 10, 0), kTolerance );
 
-    ASSERT_TRUE( setBool(node, "enableMetalRendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(node, GPUApi::Metal, false) );
     const GPUApiBackend* cl = appPTR->getGPUBackend(GPUApi::OpenCL);
     image = NatronTestPlugin::renderFrame(node, 2.);
     EXPECT_NEAR( (cl && cl->hasUsableDevice() ) ? kNatronTestGPUApisOpenCL : kNatronTestGPUApisOpenGL, value(image, 10, 10, 0), kTolerance );
 
-    if ( node->getKnobByName("enableOpenCLRendering") ) {
-        ASSERT_TRUE( setBool(node, "enableOpenCLRendering", false) );
-    }
+    ASSERT_TRUE( NatronTest::allowGPUApi(node, GPUApi::OpenCL, false) );
     image = NatronTestPlugin::renderFrame(node, 3.);
     EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 0), kTolerance );
 }
@@ -380,9 +370,9 @@ TEST_F(MetalRender, FailedRenderIsRetriedWithoutMetal)
     }
     NatronTest::NodeScope nodes;
     if ( appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) && !appPTR->getOpenGLRenderers().empty() ) {
-        NatronTest::ScopedGPURendering metal(Settings::eEnableOpenGLEnabled, "enableMetalRendering");
-        NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLDisabled, "enableOpenCLRendering");
-        NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, "enableOpenGLRendering");
+        NatronTest::ScopedGPURendering metal(Settings::eEnableOpenGLEnabled, GPUApi::Metal);
+        NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLDisabled, GPUApi::OpenCL);
+        NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
         NodePtr node = nodes.create(kGPUApis);
         ASSERT_TRUE( setBool(node, "failMetal", true) );
         const int failed = counter("GPUApis.failed.Metal");
@@ -426,9 +416,9 @@ TEST_F(MetalRender, MixedMetalAndOpenGL)
     if ( !canRunTest() || !NatronTest::requireOpenGLRendering() ) {
         return;
     }
-    NatronTest::ScopedGPURendering metal(Settings::eEnableOpenGLEnabled, "enableMetalRendering");
-    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLDisabled, "enableOpenCLRendering");
-    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, "enableOpenGLRendering");
+    NatronTest::ScopedGPURendering metal(Settings::eEnableOpenGLEnabled, GPUApi::Metal);
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLDisabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
     NatronTest::NodeScope nodes;
     NodePtr up = nodes.create(kGPUApis);
     NodePtr down = nodes.create(kGPUApis);
@@ -437,19 +427,19 @@ TEST_F(MetalRender, MixedMetalAndOpenGL)
     for (int late = 0; late < 2; ++late) {
         const double t = 1. + 10. * late;
         ASSERT_TRUE( setBool(down, "lateFetch", late != 0) );
-        ASSERT_TRUE( setBool(up, "enableMetalRendering", true) );
-        ASSERT_TRUE( setBool(down, "enableMetalRendering", false) );
+        ASSERT_TRUE( NatronTest::allowGPUApi(up, GPUApi::Metal, true) );
+        ASSERT_TRUE( NatronTest::allowGPUApi(down, GPUApi::Metal, false) );
         ImagePtr image = NatronTestPlugin::renderFrame(down, t);
         EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 0), kTolerance ) << late;
         EXPECT_NEAR( kNatronTestGPUApisMetal, value(image, 10, 10, 3), kTolerance ) << "Metal upstream of OpenGL " << late;
 
-        ASSERT_TRUE( setBool(up, "enableMetalRendering", false) );
-        ASSERT_TRUE( setBool(down, "enableMetalRendering", true) );
+        ASSERT_TRUE( NatronTest::allowGPUApi(up, GPUApi::Metal, false) );
+        ASSERT_TRUE( NatronTest::allowGPUApi(down, GPUApi::Metal, true) );
         image = NatronTestPlugin::renderFrame(down, t + 1.);
         EXPECT_NEAR( kNatronTestGPUApisMetal, value(image, 10, 10, 0), kTolerance ) << late;
         EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 3), kTolerance ) << "OpenGL upstream of Metal " << late;
 
-        ASSERT_TRUE( setBool(up, "enableMetalRendering", true) );
+        ASSERT_TRUE( NatronTest::allowGPUApi(up, GPUApi::Metal, true) );
         const int m = counter("GPUApis.Metal");
         image = NatronTestPlugin::renderFrame(down, t + 2.);
         EXPECT_EQ( 2, counter("GPUApis.Metal") - m ) << "both with Metal " << late;
@@ -506,9 +496,9 @@ TEST_F(MetalRender, AutoreleasedObjectsReleasedWhenTheGPURenderEnds)
         }
         ++tested;
         const Settings::EnableOpenGLEnum on = Settings::eEnableOpenGLEnabled, off = Settings::eEnableOpenGLDisabled;
-        NatronTest::ScopedGPURendering metal( (a.api == GPUApi::Metal) ? on : off, "enableMetalRendering" );
-        NatronTest::ScopedGPURendering openCL( (a.api == GPUApi::OpenCL) ? on : off, "enableOpenCLRendering" );
-        NatronTest::ScopedGPURendering openGL( (a.api == GPUApi::OpenGL) ? on : off, "enableOpenGLRendering" );
+        NatronTest::ScopedGPURendering metal( (a.api == GPUApi::Metal) ? on : off, GPUApi::Metal );
+        NatronTest::ScopedGPURendering openCL( (a.api == GPUApi::OpenCL) ? on : off, GPUApi::OpenCL );
+        NatronTest::ScopedGPURendering openGL( (a.api == GPUApi::OpenGL) ? on : off, GPUApi::OpenGL );
         NatronTest::NodeScope nodes;
         NodePtr up = nodes.create(kGPUApis);
         NodePtr down = nodes.create(kGPUApis);

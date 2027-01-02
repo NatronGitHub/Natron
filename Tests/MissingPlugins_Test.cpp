@@ -389,15 +389,6 @@ TEST(MissingPlugins, PlaceholderPassesItsSourceAndNeverItsMask)
     const QString dir = tmpDir.path() + QLatin1Char('/');
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
     NatronTest::ProjectResetScope resetProject;
-    const auto inputNamed = [](const NodePtr& node, const std::string& label) {
-        for (int i = 0; i < node->getNInputs(); ++i) {
-            if (node->getInputLabel(i) == label) {
-                return i;
-            }
-        }
-
-        return -1;
-    };
     {
         NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
         NodePtr masked = NatronTest::createNode("net.natron.test.MaskIdentity");
@@ -406,8 +397,8 @@ TEST(MissingPlugins, PlaceholderPassesItsSourceAndNeverItsMask)
         generator->setScriptName("Generator");
         masked->setScriptName("Masked");
         maskOnly->setScriptName("MaskOnly");
-        const int source = inputNamed(masked, kOfxImageEffectSimpleSourceClipName);
-        const int mask = inputNamed(masked, "Mask");
+        const int source = NatronTest::inputNamed(masked, kOfxImageEffectSimpleSourceClipName);
+        const int mask = NatronTest::inputNamed(masked, "Mask");
         ASSERT_TRUE(source >= 0 && mask >= 0);
         ASSERT_TRUE( masked->connectInput(generator, source) );
         ASSERT_TRUE( masked->connectInput(generator, mask) );
@@ -429,8 +420,8 @@ TEST(MissingPlugins, PlaceholderPassesItsSourceAndNeverItsMask)
     ASSERT_TRUE( isPlaceholder(masked) && isPlaceholder(maskOnly) );
     ASSERT_EQ( 2, masked->getNInputs() ) << "its Source and its Mask";
     ASSERT_EQ( 1, maskOnly->getNInputs() ) << "its Mask";
-    const int mask = inputNamed(masked, "Mask");
-    const int source = inputNamed(masked, kOfxImageEffectSimpleSourceClipName);
+    const int mask = NatronTest::inputNamed(masked, "Mask");
+    const int source = NatronTest::inputNamed(masked, kOfxImageEffectSimpleSourceClipName);
     ASSERT_TRUE(source >= 0 && mask >= 0);
     EXPECT_TRUE( masked->getEffectInstance()->isInputMask(mask) );
     EXPECT_FALSE( masked->getEffectInstance()->isInputMask(source) );

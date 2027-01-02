@@ -673,7 +673,7 @@ ProgressPanel::onItemRightClicked(TableItem* item)
         const QString& log = hasProcess->getProcessLog();
         LogWindowModal window(log,this);
         window.setWindowTitle( tr("Background Render Log") );
-        ignore_result(window.exec());
+        ignore_result(GuiApplicationManager::execModalDialog(&window));
     }
 }
 
@@ -681,4 +681,12 @@ NATRON_NAMESPACE_EXIT
 
 
 NATRON_NAMESPACE_USING
+void
+ProgressPanel::refreshStatusColors()
+{
+    for (const ProgressTaskInfoPtr& task : _imp->tasksOrdered) {
+        task->refreshStatusColor();
+    }
+}
+
 #include "moc_ProgressPanel.cpp"

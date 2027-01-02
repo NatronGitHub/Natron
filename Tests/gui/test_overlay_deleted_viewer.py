@@ -18,8 +18,7 @@ from natrontest import *
 QtCore = qt_modules()[0]
 
 PLUGIN = "net.natron.test.OverlayViewport"
-require_plugin(GENERATOR)
-require_plugin(PLUGIN)
+require_plugin(GENERATOR, PLUGIN)
 
 
 def counter(name):

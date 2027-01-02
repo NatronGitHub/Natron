@@ -109,6 +109,7 @@
 #define PLUGINID_NATRON_ROTOPAINT (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.RotoPaint")
 #define PLUGINID_NATRON_ROTO (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.Roto")
 #define PLUGINID_NATRON_ROTOSMEAR (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.RotoSmear")
+#define PLUGINID_NATRON_RENDERTIMEHOLD (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.RenderTimeHold")
 #define PLUGINID_NATRON_PRECOMP     (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.Precomp")
 #define PLUGINID_NATRON_TRACKER   (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.Tracker")
 #define PLUGINID_NATRON_JOINVIEWS     (NATRON_ORGANIZATION_DOMAIN_TOPLEVEL "." NATRON_ORGANIZATION_DOMAIN_SUB ".built-in.JoinViews")
@@ -767,6 +768,28 @@ public:
                                   bool draftMode,
                                   const RenderStatsPtr & stats);
 
+    /**
+     * @brief Pushes on this thread a copy of the current render args of this effect (getParallelRenderArgsTLS()) with
+     * another time and node hash, and without their frame request (which the request pass made for the time and hash of
+     * the frame), for the renders of this effect at other times than that of the frame with other inputs (e.g. the tree
+     * of a RotoPaint node rendered at each time of its Global motion blur, its background held at the time of the
+     * frame by a RenderTimeHold node). Removed by invalidateParallelRenderArgsTLS(). Use ParallelRenderArgsPusher, which
+     * pops them when it goes out of scope, also on an exception.
+     *
+     * The image cache keys the images of this effect by (nodeHash, time): an image rendered with pushed args that
+     * depends on the time of the frame too (it is downstream of a RenderTimeHold) needs a nodeHash unique to the node,
+     * the time of the frame and the pushed time, e.g. the node's hash mixed with both times (Hash64).
+     *
+     * The push acts on this thread only: the threads that render tiles or frames see it only if they copy the
+     * thread-local storage of this thread after the push (the host's thread pool does when it spawns them).
+     *
+     * The pushed copy has no RotoPaint tree nodes (ParallelRenderArgs::rotoPaintNodes): invalidateParallelRenderArgsTLS()
+     * would remove their render args too. Pushed on a RotoPaint node itself, its getThreadLocalRotoPaintTreeNodes() is
+     * then empty: push on the nodes of its tree instead.
+     * @returns false, and pushes nothing, if this effect has no render args on this thread.
+     **/
+    bool pushParallelRenderArgsTLS(double time, U64 nodeHash) WARN_UNUSED_RETURN;
+
     void setDuringPaintStrokeCreationThreadLocal(bool duringPaintStroke);
 
     void setNodeRequestThreadLocal(const NodeFrameRequestPtr & nodeRequest);
@@ -782,6 +805,11 @@ public:
     // The color channels of an alpha-only image converted to RGB or RGBA in the current render: those of its render
     // args (ParallelRenderArgs::alphaToColor), else the project's (Project::getAlphaToColor())
     AlphaToColorEnum getAlphaToColorOfRender() const;
+
+    // What unlicensed OpenFX plug-ins are told to do in the current render: the value its render args captured
+    // (ParallelRenderArgs::unlicensedRenderContinued), else the preference (Settings::isUnlicensedRenderContinued(), for
+    // an action outside a render tree, such as the BeginSequenceRender of a sequential writer)
+    bool isUnlicensedRenderContinuedOfRender() const;
 
     //Implem in ParallelRenderArgs.cpp
     static StatusEnum getInputsRoIsFunctor(bool useTransforms,
@@ -837,6 +865,13 @@ public:
      * input, a pointer to it.
      **/
     EffectInstancePtr getNearestNonDisabled() const;
+
+    /**
+     * @brief Returns the input that this node passes through when it is disabled: its main input (B of a Merge), else its
+     * first connected input that is not optional, else its first connected input, which can then be a mask. NULL if no
+     * input is connected.
+     **/
+    EffectInstancePtr getInputPassedWhenDisabled() const;
 
     /**
      * @brief Same as getNearestNonDisabled except that it looks for the nearest non identity node, following the
@@ -979,11 +1014,12 @@ public:
     const OpenGLFrameLease* getThreadLocalOpenGLFrameLease() const;
 
     /**
-     * @brief Called on the thread of an OpenGL render action when an input could not be loaded into an OpenGL
-     * texture (clipLoadTexture failed with kOfxStatErrMemory): the frame is then rendered again without OpenGL,
-     * whatever the action returns (#1945).
+     * @brief Called on the thread of a GPU render action when an input could not be given to the API (OpenGL: it
+     * could not be loaded into a texture, clipLoadTexture failed with kOfxStatErrMemory, #1945; a buffer API:
+     * GPURenderSession::failed()): the frame is then rendered again without the API, whatever the action returns.
+     * Nothing outside a GPU render.
      **/
-    void setThreadLocalOpenGLInputTextureFailed();
+    void setThreadLocalGPUInputFailed();
 
     /**
      * @brief True if this thread renders upstream of a GPU render action whose input could not be rendered without
@@ -1629,6 +1665,14 @@ public:
      **/
     bool isThumbnailRenderThreadLocal() const;
 
+    /**
+     * @brief Whether the results of the actions of this effect (isIdentity, getRegionOfDefinition, getFramesNeeded,
+     * getComponentsNeeded) depend on its render args on this thread, not only on its hash and the time asked
+     * (RenderTimeHold: the time it holds). They are then neither taken from nor put into the actions cache, which is
+     * keyed by hash and time.
+     **/
+    virtual bool actionsDependOnRenderArgs() const { return false; }
+
     struct PlaneToRender
     {
         //Points to the fullscale image if render scale is not supported by the plug-in, or downscaleImage otherwise
@@ -2059,6 +2103,10 @@ public:
     /// the main instance of a render clone (createRenderClone()), nullptr for a main instance
     const EffectInstance* getMainInstance() const;
 
+    /// For the tests only (Tests/ProjectLoadManyParams_Test.cpp): the knobs whose parameter interact the changes of
+    /// parameters looked at (onKnobValueChanged_public()), in all the effects, since the start of the process
+    static unsigned long long paramInteractsChecked();
+
     /// For the tests only (Tests/RenderTLSLifetime_Test.cpp): hook is called once, on this thread, when the next tile
     /// that this thread renders ends, after its render action, before its render args are cleared (nullptr: none).
     static void setTileEndHookOfThisThreadForTesting( void (*hook)() );
@@ -2256,9 +2304,11 @@ public:
         ComponentsNeededMapPtr  compsNeeded;
         double firstFrame, lastFrame;
         InputMatrixMapPtr transformRedirections;
-        bool isDoingOpenGLRender;
-        // an input could not be loaded into an OpenGL texture during the OpenGL render action (#1945)
-        bool openGLInputTextureFailed;
+        /// rendered with a GPU API, OpenGL or a buffer API (ImagePlanesToRender::useGPU)
+        bool isDoingGPURender;
+        // an input could not be given to the GPU API during its render action: an OpenGL texture (#1945), a buffer
+        // API's image (GPURenderSession::failed())
+        bool gpuInputFailed;
 
         RenderArgs();
 
@@ -2633,7 +2683,7 @@ private:
                             ImagePtr* downscaleImage);
 
 
-    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* knob, bool marksProjectModified) OVERRIDE FINAL;
+    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* knob, bool marksProjectModified, bool hasNewValues) OVERRIDE FINAL;
     virtual void onAllKnobsSlaved(bool isSlave, KnobHolder* master) OVERRIDE FINAL;
     enum RenderingFunctorRetEnum
     {

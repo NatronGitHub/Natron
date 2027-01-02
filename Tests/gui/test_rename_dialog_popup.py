@@ -19,9 +19,9 @@ _finished = []
 def global_to_graph(p):
     """The node graph coordinates of the global position p."""
     x0, y0 = NatronGuiTest.getWidgetPosition("NodeGraph", 0, 0)[:2]
-    x1, y1 = NatronGuiTest.getWidgetPosition("NodeGraph", 100, 100)[:2]
     local = graph.mapFromGlobal(p)
-    return (local.x() - x0) * 100. / (x1 - x0), (local.y() - y0) * 100. / (y1 - y0)
+    return ((local.x() - x0) / pixels_per_unit("NodeGraph", 0, 0, 0),
+            (local.y() - y0) / pixels_per_unit("NodeGraph", 0, 0, 1))
 
 
 def rename(node):

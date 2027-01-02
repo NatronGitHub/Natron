@@ -43,6 +43,7 @@ class QAction;
 class QCheckBox;
 class QColor;
 class QCursor;
+class QDialog;
 class QDragEnterEvent;
 class QDragLeaveEvent;
 class QDragMoveEvent;
@@ -50,6 +51,7 @@ class QDropEvent;
 class QEvent;
 class QFileSystemModel;
 class QFileSystemWatcher;
+class QFocusEvent;
 class QFont;
 class QFontComboBox;
 class QFontMetrics;
@@ -117,6 +119,7 @@ class BackdropGui;
 class BezierCPCurveGui;
 class BoundAction;
 class Button;
+class GPUApiOrderEdit;
 class ChannelsComboBox;
 class ClickableLabel;
 class ColoredFrame;
@@ -243,6 +246,9 @@ void ignorePersistentUIState();
 void setupGuiTestNoFocus();
 // the appearance of the application, dark or light, as the system's mode gives it (the System theme)
 SystemColorScheme systemColorScheme();
+// window was activated again after a modal dialog closed: if AppKit made it the key window while Qt still had the
+// dialog's modality, so that Qt dropped the activation (no active window), tell Qt that the window is the key one
+void updateKeyWindowAfterModalDialog(QWidget* window);
 }
 #endif
 

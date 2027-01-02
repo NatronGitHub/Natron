@@ -351,7 +351,7 @@ TEST_F(OfxParamNormalisedDefaultTest, FormatChangeKeepsTheValueOfADefault)
 TEST_F(OfxParamNormalisedDefaultTest, TrackerTransformResetsToTheDefaultOfThePlugins)
 {
     // the Tracker node creates internal Transform and CornerPin nodes
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins({ PLUGINID_OFX_CONSTANT }) ) {
         return;
     }
     if (_node) {
@@ -434,7 +434,7 @@ TEST_F(OfxParamNormalisedDefaultTest, TrackerTransformResetsToTheDefaultOfThePlu
 // it saved replace it
 TEST_F(OfxParamNormalisedDefaultTest, TrackerTransformOfANatron25ProjectKeepsItsValue)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     if (_node) {
@@ -654,7 +654,7 @@ struct PyPlugScope
 // (the clipboard) pasted into Natron 2.6, which has no project version.
 TEST_F(OfxParamNormalisedDefaultTest, TrackerOfANatron25FileKeepsItsValues)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     if (_node) {
@@ -709,7 +709,7 @@ TEST_F(OfxParamNormalisedDefaultTest, TrackerOfANatron25FileKeepsItsValues)
 // in the project, #3102).
 TEST_F(OfxParamNormalisedDefaultTest, TrackerOfANatron25PyPlugKeepsItsValues)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     if (_node) {
@@ -794,7 +794,7 @@ TEST_F(OfxParamNormalisedDefaultTest, TrackerOfANatron25PyPlugKeepsItsValues)
 // preset's points replace theirs. Before, a 2.5 preset gave the points that it didn't have the 2.5 value (1, 1).
 TEST_F(OfxParamNormalisedDefaultTest, TrackerPresetOfNatron25KeepsThePointsThatItDoesNotHave)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     if (_node) {
@@ -832,7 +832,7 @@ TEST_F(OfxParamNormalisedDefaultTest, TrackerPresetOfNatron25KeepsThePointsThatI
 // 2.5 value (1, 1) over the script's.
 TEST_F(OfxParamNormalisedDefaultTest, TrackerInAPyPlugOfANatron25ProjectKeepsTheScriptsValue)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     if (_node) {

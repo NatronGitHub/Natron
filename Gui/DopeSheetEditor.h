@@ -121,8 +121,10 @@ public:
 
     HierarchyView* getHierarchyView() const;
 
+    // the width of the tree, the keyframes getting the rest of the width
     void setTreeWidgetWidth(int width);
 
+    // 0 until the editor has been shown
     int getTreeWidgetWidth() const;
 
     void onInputEventCalled();
@@ -133,6 +135,7 @@ private:
     virtual void leaveEvent(QEvent *e) OVERRIDE FINAL;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE FINAL;
     virtual void keyReleaseEvent(QKeyEvent* e) OVERRIDE FINAL;
+    virtual void showEvent(QShowEvent* e) OVERRIDE FINAL;
     virtual QUndoStack* getUndoStack() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     std::unique_ptr<DopeSheetEditorPrivate> _imp;
 };

@@ -912,6 +912,10 @@ protected:
     /// loop runs (a modal dialog, a menu, a GUI test's waitIdle()), or a project is being saved
     bool mustDeferQuit() const;
 
+    /// Quits the instances left when the event loop ended without AppManager::quit() (QApplication.quit() in a script).
+    /// Called by the destructors, first: ~GuiApplicationManager() needs it before it deletes what their windows use.
+    void quitInstancesAtExit();
+
     virtual bool initGui(const CLArgs& cl);
     virtual void loadBuiltinNodePlugins(IOPluginsMap* readersMap,
                                         IOPluginsMap* writersMap);

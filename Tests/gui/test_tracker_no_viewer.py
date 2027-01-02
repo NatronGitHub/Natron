@@ -10,8 +10,7 @@ CHECKERBOARD = "net.sf.openfx.CheckerBoardPlugin"
 # Engine/TrackerContextPrivate.h
 AUTO_COMPUTE_TRANSFORM = "autoComputeransform"  # kTrackerParamAutoGenerateTransform (sic)
 MOTION_TYPE_MATCH_MOVE = 2  # eTrackerMotionTypeMatchMove
-for plugin in (CHECKERBOARD,) + TRACKER_PLUGINS:
-    require_plugin(plugin)
+require_plugin(CHECKERBOARD, *TRACKER_PLUGINS)
 
 checker = app.createNode(CHECKERBOARD)
 check(checker is not None, "createNode(%s) failed" % CHECKERBOARD)

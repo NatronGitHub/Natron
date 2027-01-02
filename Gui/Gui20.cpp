@@ -29,6 +29,7 @@
 #include <sstream> // stringstream
 #include <algorithm> // min, max, find
 #include <cstdlib> // atoi
+#include <initializer_list>
 #include <map>
 #include <vector>
 #include <iostream>
@@ -82,7 +83,9 @@
 #include "Gui/SpinBox.h" // KnobSpinBox::endKeptEditsOfProject()
 #include "Gui/Splitter.h"
 #include "Gui/TabWidget.h"
+#include "Gui/ThemeColors.h"
 #include "Gui/ToolButton.h"
+#include "Gui/ProgressPanel.h"
 #include "Gui/ScriptEditor.h"
 #include "Gui/ViewerGL.h"
 #include "Gui/ViewerTab.h"
@@ -240,6 +243,23 @@ Gui::reloadStylesheet()
     if (_imp->_scriptEditor) {
         _imp->_scriptEditor->reloadHighlighter();
     }
+    // the status texts of the Progress panel follow the theme
+    if (_imp->_progressPanel) {
+        _imp->_progressPanel->refreshStatusColors();
+    }
+    // the frame of the selected nodes, in the main node graph and those of the groups, follows the theme
+    // (NodeGui::selectedColor()) at once, not only at the next tick of the render-state timer of their graph
+    // (NodeGraph::onRefreshNodesRenderStateTimerTimeout(), every 300 ms); their links take it when painted
+    std::list<NodeGraph*> graphs = _imp->_groups;
+    graphs.push_front( getNodeGraph() );
+    for (NodeGraph * graph : graphs) {
+        if (!graph) {
+            continue;
+        }
+        for (const NodeGuiPtr& node : graph->getSelectedNodes()) {
+            node->refreshStateIndicator();
+        }
+    }
 }
 
 static
@@ -295,6 +315,48 @@ lightThemeImages(const QString& styleSheet)
             result.replace( QString::fromUtf8("url(") + resource + QLatin1Char(')'), QString::fromUtf8("url(\"") + found->second + QString::fromUtf8("\")") );
         }
     }
+
+    return result;
+}
+
+// color, darkened (lightened on dark backgrounds) as needed for the contrast of text (4.5:1, WCAG 2) with each of the
+// backgrounds, which are all light or all dark
+QColor
+readableText(const QColor& color,
+             std::initializer_list<QColor> backgrounds)
+{
+    QColor result = color;
+
+    for (const QColor& background : backgrounds) {
+        result = ThemeColors::readableOn(result, background, 4.5);
+    }
+
+    return result;
+}
+
+// sheet with its colour markers %1 ... %count replaced by colors[0] ... colors[count - 1] (a marker is not followed by
+// a digit: %12 is not %1)
+QString
+substituteColorMarkers(const QString& sheet,
+                       const QString colors[],
+                       int count)
+{
+    static const QRegularExpression marker( QString::fromUtf8("%([0-9]+)(?![0-9])") );
+    QString result;
+    int last = 0;
+    QRegularExpressionMatchIterator it = marker.globalMatch(sheet);
+
+    while ( it.hasNext() ) {
+        const QRegularExpressionMatch m = it.next();
+        const int n = m.captured(1).toInt();
+        if ( (n < 1) || (n > count) ) {
+            continue;
+        }
+        result += sheet.mid( last, m.capturedStart() - last );
+        result += colors[n - 1];
+        last = m.capturedEnd();
+    }
+    result += sheet.mid(last);
 
     return result;
 }
@@ -367,27 +429,59 @@ Gui::loadStyleSheet()
         altCol = to_qcolor(r, g, b);
     }
 
-    // First, set the global palette colors
-    // Note: the following colors may be wrong, please test and fix these on Linux with an empty mainstyle.css
+    // First, the application palette, with the colours of the stylesheet: what draws from the palette and not from
+    // the stylesheet (the widgets and delegates that no rule styles, the links of rich text, the panels and
+    // stylesheets of Python scripts, the colour triangle) then follows the theme too
     QPalette p = qApp->palette();
+    const QColor extremeBg = light ? Qt::white : Qt::black;
+    const QColor extremeTxt = light ? Qt::black : Qt::white;
+    const QColor disabledTxt = ThemeColors::disabledTextColor(light);
+    const QColor linkCol = readableText(selCol, {baseCol, sunkCol, raisedCol});
 
-    p.setBrush( QPalette::Window, sunkCol );
-    p.setBrush( QPalette::WindowText, txtCol );
-    p.setBrush( QPalette::Base, baseCol );
-    //p.setBrush( QPalette::ToolTipBase, baseCol );
-    //p.setBrush( QPalette::ToolTipText, txtCol );
-    p.setBrush( QPalette::Text, txtCol );
-    p.setBrush( QPalette::Button, baseCol );
-    p.setBrush( QPalette::ButtonText, txtCol );
-    p.setBrush( QPalette::Light, raisedCol );
-    p.setBrush( QPalette::Dark, sunkCol );
-    p.setBrush( QPalette::Mid, baseCol );
-    //p.setBrush( QPalette::Shadow, sunkCol );
-    p.setBrush( QPalette::BrightText, txtCol );
-    p.setBrush( QPalette::Link, selCol ); // can only be set via palette
-    p.setBrush( QPalette::LinkVisited, selCol ); // can only be set via palette
+    for (int g = 0; g < 2; ++g) {
+        // the Active and Inactive groups: an inactive window looks as an active one, as with the stylesheet
+        const QPalette::ColorGroup group = (g == 0) ? QPalette::Active : QPalette::Inactive;
+        p.setBrush( group, QPalette::Window, baseCol ); // the background of every QWidget in the stylesheet
+        p.setBrush( group, QPalette::WindowText, txtCol );
+        p.setBrush( group, QPalette::Base, baseCol );
+        p.setBrush( group, QPalette::AlternateBase, baseCol );
+        p.setBrush( group, QPalette::Text, txtCol );
+        p.setBrush( group, QPalette::Button, baseCol );
+        p.setBrush( group, QPalette::ButtonText, txtCol );
+        p.setBrush( group, QPalette::Light, raisedCol );
+        p.setBrush( group, QPalette::Midlight, raisedCol );
+        p.setBrush( group, QPalette::Mid, baseCol );
+        p.setBrush( group, QPalette::Dark, sunkCol );
+        p.setBrush( group, QPalette::Shadow, Qt::black );
+        p.setBrush( group, QPalette::BrightText, extremeTxt );
+        p.setBrush( group, QPalette::Highlight, selCol );
+        p.setBrush( group, QPalette::HighlightedText, disCol ); // %8, the text of a selection
+        p.setBrush( group, QPalette::ToolTipBase, extremeBg );
+        p.setBrush( group, QPalette::ToolTipText, txtCol );
+        // the links of rich text (can only be set via palette): the selection colour, readable as text
+        p.setBrush( group, QPalette::Link, linkCol );
+        p.setBrush( group, QPalette::LinkVisited, linkCol );
+#if QT_VERSION >= QT_VERSION_CHECK(5, 12, 0)
+        p.setBrush( group, QPalette::PlaceholderText, altCol );
+#endif
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        // the platform themes of macOS and Windows set the system accent colour there: the selection colour, as Qt 5,
+        // which has no such role, draws the accents with Highlight
+        p.setBrush( group, QPalette::Accent, selCol );
+#endif
+    }
+    // the Disabled group: the same backgrounds, the disabled text of the stylesheet
+    for (int r = 0; r < QPalette::NColorRoles; ++r) {
+        const QPalette::ColorRole role = static_cast<QPalette::ColorRole>(r);
+        p.setBrush( QPalette::Disabled, role, p.brush(QPalette::Active, role) );
+    }
+    p.setBrush( QPalette::Disabled, QPalette::WindowText, disabledTxt );
+    p.setBrush( QPalette::Disabled, QPalette::Text, disabledTxt );
+    p.setBrush( QPalette::Disabled, QPalette::ButtonText, disabledTxt );
+    p.setBrush( QPalette::Disabled, QPalette::HighlightedText, disabledTxt );
     // Qt restyles every widget of the application even when the palette or the stylesheet is the same
-    if ( p != qApp->palette() ) {
+    const bool paletteChanged = ( p != qApp->palette() );
+    if (paletteChanged) {
 #ifdef DEBUG
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
@@ -414,28 +508,45 @@ Gui::loadStyleSheet()
 #ifdef DEBUG
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
-        QString styleSheet = content
-                                   .arg( qcolor_to_qstring(selCol) ) // %1: selection-color
-                                   .arg( qcolor_to_qstring(baseCol) ) // %2: medium background
-                                   .arg( qcolor_to_qstring(raisedCol) ) // %3: soft background
-                                   .arg( qcolor_to_qstring(sunkCol) ) // %4: strong background
-                                   .arg( qcolor_to_qstring(txtCol) ) // %5: text colour
-                                   .arg( qcolor_to_qstring(intCol) ) // %6: interpolated value color
-                                   .arg( qcolor_to_qstring(kfCol) ) // %7: keyframe value color
-                                   .arg( qcolor_to_qstring(disCol) ) // %8: the text of a selection
-                                   .arg( qcolor_to_qstring(eCol) ) // %9: expression background color
-                                   .arg( qcolor_to_qstring(altCol) ) // %10 = altered text color
-                                   .arg( qcolor_to_qstring(lightSelCol) ) // %11 = mouse over selection color
-                                   // the colours farthest from the background and from the text: black and white,
-                                   // the other way round in a light theme
-                                   .replace( QString::fromUtf8("@extremeBackground@"), QString::fromUtf8(light ? "white" : "black") )
-                                   .replace( QString::fromUtf8("@extremeText@"), QString::fromUtf8(light ? "black" : "white") )
-                                   // black is the colour of the text in a light theme: grey there
-                                   .replace( QString::fromUtf8("@disabledText@"), QString::fromUtf8(light ? "rgb(128,128,128)" : "rgb(0,0,0)") );
+        // %1 ... %11: the colours of the users' stylesheets of Natron 2.5; mainstyle.qss uses palette() for the first
+        // ones, so that QString::arg(), which replaces the lowest-numbered marker left, can't be used
+        const QString colors[] = {
+            qcolor_to_qstring(selCol), // %1: selection-color
+            qcolor_to_qstring(baseCol), // %2: medium background
+            qcolor_to_qstring(raisedCol), // %3: soft background
+            qcolor_to_qstring(sunkCol), // %4: strong background
+            qcolor_to_qstring(txtCol), // %5: text colour
+            qcolor_to_qstring(intCol), // %6: interpolated value color
+            qcolor_to_qstring(kfCol), // %7: keyframe value color
+            qcolor_to_qstring(disCol), // %8: the text of a selection
+            qcolor_to_qstring(eCol), // %9: expression background color
+            qcolor_to_qstring(altCol), // %10 = altered text color
+            qcolor_to_qstring(lightSelCol), // %11 = mouse over selection color
+        };
+        QString styleSheet = substituteColorMarkers( content, colors, static_cast<int>( sizeof(colors) / sizeof(colors[0]) ) )
+                             // the colours farthest from the background and from the text: black and white,
+                             // the other way round in a light theme
+                             .replace( QString::fromUtf8("@extremeBackground@"), QString::fromUtf8(light ? "white" : "black") )
+                             .replace( QString::fromUtf8("@extremeText@"), QString::fromUtf8(light ? "black" : "white") )
+                             // black is the colour of the text in a light theme: grey there
+                             .replace( QString::fromUtf8("@disabledText@"), qcolor_to_qstring( ThemeColors::disabledTextColor(light) ) )
+                             // the text on the animation colours: black or white, whichever reads better on them
+                             .replace( QString::fromUtf8("@onInterpolatedText@"), qcolor_to_qstring( ThemeColors::blackOrWhiteOn(intCol) ) )
+                             .replace( QString::fromUtf8("@onKeyframeText@"), qcolor_to_qstring( ThemeColors::blackOrWhiteOn(kfCol) ) )
+                             // colours drawn as text, made readable where they are drawn: the selection on the tabs
+                             // and the fields, the mouse-over selection on the tabs, the animation colours of a
+                             // multiple selection on the extreme background
+                             .replace( QString::fromUtf8("@selectionText@"), qcolor_to_qstring(linkCol) )
+                             .replace( QString::fromUtf8("@mouseOverText@"), qcolor_to_qstring( readableText(lightSelCol, {baseCol, sunkCol}) ) )
+                             .replace( QString::fromUtf8("@interpolatedText@"), qcolor_to_qstring( readableText(intCol, {extremeBg}) ) )
+                             .replace( QString::fromUtf8("@keyframeText@"), qcolor_to_qstring( readableText(kfCol, {extremeBg}) ) )
+                             .replace( QString::fromUtf8("@expressionText@"), qcolor_to_qstring( readableText(eCol, {extremeBg}) ) );
         if (light) {
             styleSheet = lightThemeImages(styleSheet);
         }
-        if ( styleSheet != qApp->styleSheet() ) {
+        // palette() in a stylesheet is read when Qt polishes a widget, from the application palette, and kept: a
+        // change of the palette alone (e.g. of the text colour of the Custom theme) restyles too
+        if ( paletteChanged || ( styleSheet != qApp->styleSheet() ) ) {
             // Qt applies a changed application stylesheet (QStyleSheetStyle::repolish(QApplication*)) by
             // polishing each widget once for itself and once more for each widget that contains it: the 6000
             // widgets of the Preferences window, nested up to 20 deep, were polished 6 times each on average,

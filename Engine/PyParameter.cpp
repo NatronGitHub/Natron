@@ -147,6 +147,43 @@ raiseIfOfDifferentApps(const KnobI* thisKnob,
     return true;
 }
 
+// The interpolation of the keyframes added to a numeric parameter (KnobI::setDefaultKeyFrameInterpolation()): one that
+// a keyframe can have without its own tangents. Free, Broken and None set a ValueError, which the binding raises.
+static void
+setDefaultInterpolationOrRaise(const KnobIPtr& knob,
+                               KeyframeTypeEnum interpolation,
+                               const char* function)
+{
+    if (!knob) {
+        return;
+    }
+    if ( KnobI::isDefaultKeyFrameInterpolation(interpolation) ) {
+        knob->setDefaultKeyFrameInterpolation(interpolation);
+
+        return;
+    }
+    const std::string message = std::string(function) + ": the interpolation of new keyframes must be eKeyframeTypeConstant, "
+                                "eKeyframeTypeLinear, eKeyframeTypeSmooth, eKeyframeTypeCatmullRom, eKeyframeTypeCubic or "
+                                "eKeyframeTypeHorizontal";
+    PyErr_SetString( PyExc_ValueError, message.c_str() );
+}
+
+// The interpolation of the keyframes added to a numeric parameter: the one set, else Natron's (Constant on an Int
+// parameter, Smooth on the others)
+static KeyframeTypeEnum
+defaultInterpolationOf(const KnobIPtr& knob)
+{
+    if (!knob) {
+        return eKeyframeTypeNone;
+    }
+    KeyframeTypeEnum interpolation = eKeyframeTypeNone;
+    if ( knob->getDefaultKeyFrameInterpolation(&interpolation) ) {
+        return interpolation;
+    }
+
+    return knob->getBaseKeyFrameInterpolation();
+}
+
 Param::Param(const KnobIPtr& knob)
     : _knob(knob)
 {
@@ -1330,6 +1367,18 @@ IntParam::getDisplayMaximum(int dimension) const
     return knob->getDisplayMaximum(dimension);
 }
 
+void
+IntParam::setDefaultInterpolation(KeyframeTypeEnum interpolation)
+{
+    setDefaultInterpolationOrRaise(knobOrRaise( _intKnob.lock() ), interpolation, "IntParam.setDefaultInterpolation()");
+}
+
+KeyframeTypeEnum
+IntParam::getDefaultInterpolation() const
+{
+    return defaultInterpolationOf( knobOrRaise( _intKnob.lock() ) );
+}
+
 int
 IntParam::addAsDependencyOf(int fromExprDimension,
                             Param* param,
@@ -1757,6 +1806,18 @@ DoubleParam::getDisplayMaximum(int dimension) const
     return knob->getDisplayMaximum(dimension);
 }
 
+void
+DoubleParam::setDefaultInterpolation(KeyframeTypeEnum interpolation)
+{
+    setDefaultInterpolationOrRaise(knobOrRaise( _doubleKnob.lock() ), interpolation, "DoubleParam.setDefaultInterpolation()");
+}
+
+KeyframeTypeEnum
+DoubleParam::getDefaultInterpolation() const
+{
+    return defaultInterpolationOf( knobOrRaise( _doubleKnob.lock() ) );
+}
+
 double
 DoubleParam::addAsDependencyOf(int fromExprDimension,
                                Param* param,
@@ -2030,6 +2091,18 @@ ColorParam::getDisplayMaximum(int dimension) const
         return 0.;
     }
     return knob->getDisplayMaximum(dimension);
+}
+
+void
+ColorParam::setDefaultInterpolation(KeyframeTypeEnum interpolation)
+{
+    setDefaultInterpolationOrRaise(knobOrRaise( _colorKnob.lock() ), interpolation, "ColorParam.setDefaultInterpolation()");
+}
+
+KeyframeTypeEnum
+ColorParam::getDefaultInterpolation() const
+{
+    return defaultInterpolationOf( knobOrRaise( _colorKnob.lock() ) );
 }
 
 double
@@ -2743,7 +2816,8 @@ checkProjectPathIsSet(const KnobStringBasePtr& knob,
 }
 
 // A table parameter (the project's paths, views and layers, a multi-path parameter) refuses a value that is not a
-// table, which its readers can't decode: it raises ValueError and returns false (#3136). The script of a PyPlug being
+// table, which its readers can't decode, and so does a string parameter whose KnobString::getValueError() says that the
+// value is wrong (a GPU API order): it raises ValueError and returns false (#3136). The script of a PyPlug being
 // created, and a project being loaded, set the value they have, as Natron 2.5 did, with a warning: a .ntp load
 // (isLoadingProject()), and the script of a project saved as Python, which may write such a value back and would no
 // longer open (it runs as a Python group, isCreatingPythonGroup(), see AppInstance::runPythonProjectScript()). Then
@@ -2754,10 +2828,18 @@ checkValueFromScript(const KnobStringBasePtr& knob,
 {
     KnobTable* table = dynamic_cast<KnobTable*>( knob.get() );
     KnobPath* path = dynamic_cast<KnobPath*>(table);
-    if ( table && ( !path || path->isMultiPath() ) ) {
+    KnobString* isString = dynamic_cast<KnobString*>( knob.get() );
+    if ( ( table && ( !path || path->isMultiPath() ) ) || isString ) {
         std::list<std::vector<std::string> > rows;
         try {
-            table->decodeFromKnobTableFormat(value.toStdString(), &rows);
+            if (isString) {
+                const std::string error = isString->getValueError( value.toStdString() );
+                if ( !error.empty() ) {
+                    throw std::invalid_argument(knob->getName() + ": " + error);
+                }
+            } else {
+                table->decodeFromKnobTableFormat(value.toStdString(), &rows);
+            }
         } catch (const std::exception& e) {
             KnobHolder* holder = knob->getHolder();
             AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();

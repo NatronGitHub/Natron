@@ -364,7 +364,7 @@ GuiApp::getRGBColorDialog() const
     }
     QColorDialog dialog;
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         QColor color = dialog.currentColor();
 
         ret.r = color.redF();

@@ -13,11 +13,10 @@ require_plugin(RAMP)
 viewer = viewer_node(app)
 ramp = app.createNode(RAMP)
 viewer.connectInput(0, ramp)
-fit_viewer()
+PIXEL = 4  # the size of a pixel of the mipmap level that the viewer shows, from which it reads the colours
+align_viewer("Viewer1", PIXEL, 256, 128)
 Y = 128.5
-# the pen events are at whole screen pixels: the image point under the pointer is within a screen pixel of the point
-POS_TOL = 1.0 + 1.0 / app.getViewer("Viewer1").getZoom()
-TOL = 0.004  # the colour of a zoomed-out viewer is read from a mipmap level: the average of a few pixels
+TOL = 2e-5  # the information bar shows 5 decimals
 
 
 def info_text(name):
@@ -41,8 +40,13 @@ def info_mouse():
 
 
 def hover(px, py):
+    """Move the pointer to (px, py). Returns the ramp's value there: that of the pixel of the mipmap level."""
     NatronGuiTest.penEvent("Viewer1", "move", px, py, "none")
     wait_idle()
+    mx, my = info_mouse()
+    check(pixel_center(mx, PIXEL) == pixel_center(px, PIXEL) and pixel_center(my, PIXEL) == pixel_center(py, PIXEL),
+          "the pointer at (%g, %g): the info bar shows (%d, %d)" % (px, py, mx, my))
+    return pixel_center(px, PIXEL) / 512.0
 
 
 def check_info_color(expected, what):
@@ -59,28 +63,21 @@ check(bbox.split() == ["RoD:", "0", "0", "512", "256"], "the info bar shows the 
 
 # the pixel under the pointer and its colour
 for px in (64.5, 256.5, 448.5):
-    hover(px, Y)
-    mx, my = info_mouse()
-    check(abs(mx - px) <= POS_TOL and abs(my - Y) <= POS_TOL,
-          "the pointer at (%g, %g): the info bar shows (%d, %d)" % (px, Y, mx, my))
-    check_info_color((mx + 0.5) / 512.0, "the pointer at pixel x=%d" % mx)
+    check_info_color(hover(px, Y), "the pointer at x = %g" % px)
 
 # Ctrl+click: the colour at x = 128 is picked, and kept while the pointer moves away
-hover(128.5, Y)
-picked = (info_mouse()[0] + 0.5) / 512.0
+picked = hover(128.5, Y)
 NatronGuiTest.penEvent("Viewer1", "press", 128.5, Y, "left", "Ctrl")
 NatronGuiTest.penEvent("Viewer1", "release", 128.5, Y, "left", "Ctrl")
 wait_idle()
 check_info_color(picked, "Ctrl+click at x=128")
 hover(400.5, Y)
 check_info_color(picked, "the pointer moved away after a Ctrl+click")
-check(abs(info_mouse()[0] - 400.5) <= POS_TOL, "the info bar does not follow the pointer: %r" % info_text("infoMouse"))
 
 # a click ends the picking: the info bar follows the pointer again
 NatronGuiTest.penEvent("Viewer1", "press", 400.5, Y, "left")
 NatronGuiTest.penEvent("Viewer1", "release", 400.5, Y, "left")
-hover(320.5, Y)
-check_info_color((info_mouse()[0] + 0.5) / 512.0, "the pointer after the click that ends the picking")
+check_info_color(hover(320.5, Y), "the pointer after the click that ends the picking")
 
 # Ctrl+Shift+drag: the average of the rectangle x = 192..320, 0.5
 NatronGuiTest.drag("Viewer1", 192, 64, 320, 192, steps=8, modifiers="Ctrl+Shift")
@@ -89,5 +86,4 @@ hover(40.5, Y)
 check_info_color(0.5, "Ctrl+Shift+drag over x = 192..320")
 NatronGuiTest.penEvent("Viewer1", "press", 40.5, Y, "left")
 NatronGuiTest.penEvent("Viewer1", "release", 40.5, Y, "left")
-hover(40.5, Y)
-check_info_color((info_mouse()[0] + 0.5) / 512.0, "the pointer after ending the rectangle picking")
+check_info_color(hover(40.5, Y), "the pointer after ending the rectangle picking")

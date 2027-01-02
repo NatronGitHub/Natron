@@ -20,6 +20,8 @@ set(Natron_SOURCES NatronApp_main.cpp)
 if(WIN32)
     # the icon, the version and the application manifest (NatronManifest.rc: long paths, #2039)
     list(APPEND Natron_SOURCES ../Natron.rc)
+    # no import of opengl32.dll: Natron.exe chooses which one to load as it starts (Engine/OpenGLStartup.h, #1081)
+    list(APPEND Natron_SOURCES ../Global/OpenGL32Imports.cpp)
 endif()
 
 set(NATRON_RESOURCES_SOURCE_DIR "${PROJECT_SOURCE_DIR}/Gui/Resources")

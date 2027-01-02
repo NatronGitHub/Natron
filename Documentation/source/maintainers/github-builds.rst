@@ -5,14 +5,15 @@ How the GitHub Builds Work
 
 Natron is built, tested and packaged on GitHub Actions. This chapter explains
 what each workflow of ``.github/workflows`` on RB-2.6 does, when it runs, and
-how to run it by hand. The rules behind it (three builds per pull request,
+how to run it by hand. The rules behind it (few builds per pull request,
 weekly runs, macOS informative, no COMMERCIAL builds) are summed up in
 :doc:`guidelines`; the workflow files themselves have the details, in their
 header comments.
 
 The same rules hold for the plug-in repositories (openfx, openfx-supportext,
 openfx-misc, openfx-io, openfx-arena, openfx-gmic): hosted runners are scarce,
-macOS ones above all, so CI is kept small.
+macOS ones above all, so CI is kept small. What each of them builds for a pull
+request is in "Differences between the repositories" in :doc:`guidelines`.
 
 .. _maint-ci:
 
@@ -117,8 +118,9 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   package use. The tests use the ``natron_testing`` UCRT64 builds of openfx-io and
   openfx-misc.
 - **macOS** (``macos-test``): macOS 15 arm64, the system (Xcode) clang,
-  MacPorts' CMake and Ninja and MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
-  takes off the ``PATH``. ``/opt/local`` is the pinned arm64 macOS SDK of
+  MacPorts' CMake and Ninja and MacPorts libraries (Qt, PySide and Python of the branch's SDK
+  flavour: Qt 5, PySide2 and Python 3.11 up to RB-2.6, Qt 6, PySide6 and Python 3.13 after it),
+  never Homebrew, which the job takes off the ``PATH``. ``/opt/local`` is the pinned arm64 macOS SDK of
   ``tools/sdk-pins.txt`` (the one the DMGs are built with, see `The macOS
   SDK`_), downloaded and restored by ``macos_sdk.sh``: the job never
   installs or upgrades a port, and saves no cache of it. The tests use the
@@ -234,9 +236,15 @@ each test has its own cache directories), the GUI tests one at a time
 (``RESOURCE_LOCK NatronGui``), and the timed ones (label ``perf``) alone
 (``RUN_SERIAL``).
 
-The Windows and macOS jobs don't set ``NATRON_GUI_TESTS``, so their GUI tests
-are skipped. ``NATRON_BUILD_GUI_TESTS`` (on by default) is the CMake option
-that registers them.
+The macOS job sets ``NATRON_GUI_TESTS=1`` and ``NATRON_TEST_INTERACTIVE=1``
+too: the hosted runners run the job in a login session with a window server, as
+the DMG's GUI test jobs also use (see `The DMGs on GitHub`_). Their GPU is a
+paravirtual device without OpenGL acceleration: the viewer gets Apple's software
+OpenGL renderer, and Natron's OpenGL rendering is off. A step prints the GPU
+and the displays first (``system_profiler SPDisplaysDataType``). The Windows job
+doesn't set ``NATRON_GUI_TESTS``, so its GUI tests are skipped: the runners give
+the viewer no OpenGL context. ``NATRON_BUILD_GUI_TESTS`` (on by default) is the
+CMake option that registers them.
 
 Each job uploads ``LastTest.log`` as an artifact (``<os> <config> Test
 Logs``), also when a test fails.
@@ -850,9 +858,11 @@ replace``): the old assets are renamed ``replaced-<run>-<name>``, the new ones
 get their names, then the old ones are deleted, and a failed rename puts the
 old ones back. A publish that fails leaves the previous assets in place, with
 the new files as ``uploading-<run>-<name>`` next to them; a run cancelled
-during the few seconds of the swap may leave some names as
-``replaced-<run>-<name>``. The next publish of those names deletes these
-leftovers. Only a download during the swap may fail.
+during the few seconds of the swap, or a publish whose deletions GitHub
+refuses three times (a warning, the new files being in place), may leave some
+names as ``replaced-<run>-<name>``. The next publish of those names deletes
+these leftovers; delete by hand those of a dated name, which is not published
+again. Only a download during the swap may fail.
 
 A ``macos_arm64.yml`` run with the ``dmg`` input (a DMG built elsewhere,
 e.g. in a ``tools/tart`` VM) builds nothing and never publishes to
@@ -888,6 +898,12 @@ commits that have nothing published any more; when it can't list the published
 commits, or the list is empty, the job fails and nothing is deleted, and a
 failed prune fails it too (:doc:`sdk-source-mirror`).
 ``publish_weekly_test.sh`` tests it with a fake ``gh``, in ``ci.yml``.
+
+The page of natron-weekly starts with a table of links to the latest build of
+each platform (the stable names of natron_testing). The text is maintained by
+hand, with ``gh release edit natron-weekly --notes-file <file>``, and
+``publish_weekly.sh`` has a copy, for the page that it makes if the release
+doesn't exist: change both.
 
 .. _maint-tutorial-projects:
 
@@ -925,16 +941,23 @@ with a ``[Variable]``. It loads the project with a new home folder, so that
 the user's settings, ``init.py`` and plug-in paths play no part. The names of
 the zip files may use only letters, digits, ``.``, ``_`` and ``-``, because
 they become release asset names; a run that finds no generator at all fails.
+Each generator runs with ``SOURCE_DATE_EPOCH`` set to the time of the last
+commit that changed it, which dates the project, the images that it renders
+with WriteOIIO and the entries of the zip files that the runner makes
+(openfx-misc's generators write theirs, with a fixed date). The same
+generator, with the same helper and input files, and the same NatronRenderer
+build give byte-identical zip files: an unchanged week and a re-run publish
+the same files, and so, as a rule, does a week where only other files of the
+plug-ins' repositories changed. A new commit of Natron changes every zip
+file, because a project saves the commit of the Natron that made it. The job
+checks out the history of the repositories, without which git can't tell when
+a generator last changed.
 
 Natron 2.5 saves the absolute folders of the ``[Project]`` and ``[OCIO]``
 variables in a project (and the install paths of the PyPlugs it uses), so a
-project saved there by a plain ``app.saveProject()`` or
-``app.saveProjectAs()`` fails the byte check; Natron 2.6 saves none of
-them. The generators still remove the two folders, so that they also run
-with an older NatronRenderer, such as a natron-weekly archive from before
-that change: they empty ``[OCIO]`` in the
-``projectPaths`` project parameter before saving, then empty the saved
-``[Project]`` value in the file, and load the result again to check it.
+project saved there fails the byte check; Natron 2.6 saves none of them. The
+generators therefore need the NatronRenderer of Natron 2.6 or later. They
+load the saved project again to check it, ``[Project]`` included.
 openfx-misc's tutorial generators share these steps in
 ``doc/tutorial_project.py``. The User Guide's own tutorials have theirs next
 to their pages, ``Documentation/source/guide/make_<page>-tutorial.py`` for
@@ -946,15 +969,10 @@ their folder as ``<page>-tutorial.zip``, the same names as openfx-misc's
 which files stand in for the reader's own and where those go. Both helpers
 work the same way: ``start_project`` saves the empty project before the
 nodes are created, so that ``[Project]`` is the project's folder while the
-Read nodes are made; ``finish_project`` saves it with no absolute path (it
-calls ``clear_ocio_path``, saves, then calls ``clear_project_path``); and
-``load_project`` loads it again and checks it. These helpers don't remove
-the install path of a PyPlug: the Hue Keyer tutorial's project, which uses
-the Glow PyPlug, passes the byte check only with a NatronRenderer that
-saves a PyPlug by the file name of its script, as Natron 2.6 does. The
-tutorials job always has one: it uses the NatronRenderer built from the
-same commit (on an unchanged week, the natron-weekly archive of that
-commit).
+Read nodes are made; ``finish_project`` saves it once they are; and
+``load_project`` loads it again and checks it. The tutorials job uses the
+NatronRenderer built from the same commit (on an unchanged week, the
+natron-weekly archive of that commit).
 
 Both scripts are tested by ``test_tutorial_projects.py``
 (with a fake NatronRenderer), in ``ci.yml``. Run them locally with a built
@@ -1026,7 +1044,9 @@ file is missing (a 404), the check offers nothing.
 
 A snapshot build compares its build date (``NATRON_BUILD_DATE``, which
 ``build-natron.sh`` sets from the date of the build) and its commit with
-those of the weekly build, and is offered the newer of the two files.
+those of the weekly build, and is offered the newer of the two files. The
+dialog links to the page of natron-weekly for a weekly build (`The natron-weekly
+pre-release`_), and to the website for a stable release.
 
 Windows
 -------
@@ -1039,7 +1059,7 @@ to the x86_64 ones (and by hand with its ``msystem`` input); its package
 repository is built by hand (the ``msystem`` input of
 ``build_pacman_repo.yml``), and ``windows_arm64.yml`` runs its unit tests by
 hand. ARM64 isn't released yet: its weekly packages are published on
-``natron_testing`` only.
+``natron_testing`` and ``natron-weekly`` only.
 
 On x86-64, Natron, the plug-ins and Natron's own MSYS2 packages are built for
 x86-64-v2 (``-march=x86-64-v2 -mtune=generic``: SSE4.2, POPCNT), Natron 2.6's
@@ -1202,9 +1222,10 @@ because of Windows' 260-character ``MAX_PATH``.
 Both packages have a software OpenGL renderer in ``bin/mesa/``, for users
 whose graphics driver is not good enough: the installer's *OpenGL Software
 Renderer* component (``sgl``) copies its DLLs to ``bin/``, and users of the
-portable zip copy them by hand. It is osmesa-install's unmangled Mesa WGL
-build (`osmesa-install <https://github.com/devernay/osmesa-install>`_), the
-Mesa that Shadertoy's OSMesa is built from: ``opengl32.dll`` and the
+portable zip may copy them by hand. The renderer is osmesa-install's
+unmangled Mesa WGL build
+(`osmesa-install <https://github.com/devernay/osmesa-install>`_), the Mesa
+that Shadertoy's OSMesa is built from: ``opengl32.dll`` and the
 ``libgallium_wgl.dll`` that it loads, with the llvmpipe driver, LLVM (and on
 x86-64 winpthreads) linked statically, so that they need only Windows system
 DLLs. ``build-Windows-installer.sh`` downloads the release zip of the
@@ -1218,6 +1239,16 @@ of ``bin/``. Mesa, LLVM and winpthreads are under permissive licences
 left out of the source manifest. The ``natron-tests`` job prints the OpenGL
 renderer that each plug-in GUI test got, from Qt's log, and fails unless
 they are all llvmpipe.
+
+Natron.exe doesn't import ``opengl32.dll``: ``Global/OpenGL32Imports.cpp``
+defines the import pointers of the WGL functions that it calls. As it starts,
+it loads ``bin/opengl32.dll`` if there is one, else the one that
+``NATRON_OPENGL`` names, else the system's, unless a probe in a child process
+(``Natron.exe --probe-opengl``) finds that the system's can't run the viewer,
+and then the one of ``bin/mesa/`` (``Engine/OpenGLStartup.h``). ``Natron.exe
+-b`` makes the same choice without the probe. Every later user of
+``opengl32.dll``, Qt and the plug-ins included, gets that module.
+NatronRenderer.exe still imports it.
 
 The ``natron-tests`` job then runs Natron-Tests on Natron as users get it:
 on a fresh runner that never had MSYS2 (``windows-latest``, or
@@ -1696,9 +1727,9 @@ and its bundled plug-ins (``Plugins/OFX/Natron``), through
 ``run-natron-tests.sh`` with ``PLUGIN_SUITES=1`` on macOS; a step of
 ``natron-tests`` on Windows), with ``NATRON_TESTS_NO_SKIP=1``: a skipped test
 or a plug-in missing from the package fails the job, and nothing is
-published. The Windows runners have no OpenGL driver, so the step first
-copies the zip's software OpenGL, the DLLs of ``bin/mesa/``, to ``bin/``, as
-the installation guide tells users. Natron.exe then makes Qt use that
+published. The Windows runners have no OpenGL driver, so Natron.exe chooses
+the zip's software OpenGL, the DLLs of ``bin/mesa/``, by itself, as it does
+for users (nothing is copied to ``bin/``). Natron.exe then makes Qt use that
 ``opengl32.dll`` (``QT_OPENGL=desktop`` and ``QT_OPENGL_DLL=opengl32``, each
 unless the user set it, in ``App/NatronApp_main.cpp`` when the
 ``opengl32.dll`` it loaded is not the system's): Qt's dynamic OpenGL would

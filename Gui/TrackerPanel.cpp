@@ -957,6 +957,7 @@ TrackerPanel::onResetButtonClicked()
     assert(context);
     std::list<TrackMarkerPtr> markers;
     context->getSelectedMarkers(&markers);
+    const TracksEdit edit(context, markers);
     context->clearSelection(TrackerContext::eTrackSelectionInternal);
     context->endEditSelection(TrackerContext::eTrackSelectionInternal);
 
@@ -966,6 +967,7 @@ TrackerPanel::onResetButtonClicked()
     context->beginEditSelection(TrackerContext::eTrackSelectionInternal);
     context->addTracksToSelection(markers, TrackerContext::eTrackSelectionInternal);
     context->endEditSelection(TrackerContext::eTrackSelectionInternal);
+    edit.push( tr("Reset Track").toStdString() );
 }
 
 TrackMarkerPtr
@@ -1392,12 +1394,14 @@ TrackerPanel::onItemDataChanged(TableItem* item)
                     assert(knob);
                     int dim = _imp->items[it].items[i].dimension;
                     double value = item->data(Qt::DisplayRole).toDouble();
+                    const TracksEdit edit( getContext(), std::list<TrackMarkerPtr>(1, marker) );
                     if ( knob->isAnimationEnabled() && knob->isAnimated(dim) ) {
                         KeyFrame kf;
                         knob->setValueAtTime(time, value, ViewSpec(0), dim, eValueChangedReasonNatronGuiEdited, &kf);
                     } else {
                         knob->setValue(value, ViewSpec(0), dim, eValueChangedReasonNatronGuiEdited, 0);
                     }
+                    edit.push( tr("Edit Track").toStdString() );
                     if (i != COL_ERROR) {
                         NodePtr node = getContext()->getNode();
                         if (node) {
@@ -1429,7 +1433,9 @@ TrackerPanel::onItemEnabledCheckBoxChecked(bool checked)
             context->clearSelection(TrackerContext::eTrackSelectionInternal);
             context->addTrackToSelection(marker, TrackerContext::eTrackSelectionInternal);
             context->endEditSelection(TrackerContext::eTrackSelectionInternal);
+            const TracksEdit edit( context, std::list<TrackMarkerPtr>(1, marker) );
             marker->setEnabledFromGui(marker->getCurrentTime(), checked);
+            edit.push( (checked ? tr("Enable Track") : tr("Disable Track") ).toStdString() );
             widget->setAnimation( marker->getEnabledNessAnimationLevel() );
             break;
         }
@@ -1454,7 +1460,9 @@ TrackerPanel::onItemMotionModelChanged(int index)
             context->addTrackToSelection(marker, TrackerContext::eTrackSelectionInternal);
             context->endEditSelection(TrackerContext::eTrackSelectionInternal);
 
+            const TracksEdit edit( context, std::list<TrackMarkerPtr>(1, marker) );
             marker->setMotionModelFromGui(index);
+            edit.push( tr("Set Track Motion Model").toStdString() );
             break;
         }
     }
@@ -1961,9 +1969,11 @@ TrackerPanel::onAddKeyframeButtonClicked()
     std::list<TrackMarkerPtr> markers;
 
     getContext()->getSelectedMarkers(&markers);
+    const TracksEdit edit(getContext(), markers);
     for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
         (*it)->setUserKeyframe(time);
     }
+    edit.push( tr("Set Track Keyframe").toStdString() );
 }
 
 void
@@ -1973,9 +1983,11 @@ TrackerPanel::onRemoveKeyframeButtonClicked()
     std::list<TrackMarkerPtr> markers;
 
     getContext()->getSelectedMarkers(&markers);
+    const TracksEdit edit(getContext(), markers);
     for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
         (*it)->removeUserKeyframe(time);
     }
+    edit.push( tr("Remove Track Keyframe").toStdString() );
 }
 
 void
@@ -1984,9 +1996,11 @@ TrackerPanel::onRemoveAnimationButtonClicked()
     std::list<TrackMarkerPtr> markers;
 
     getContext()->getSelectedMarkers(&markers);
+    const TracksEdit edit(getContext(), markers);
     for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
         (*it)->removeAllUserKeyframes();
     }
+    edit.push( tr("Remove All Track Keyframes").toStdString() );
 }
 
 void

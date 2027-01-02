@@ -13,8 +13,7 @@ ACTION_STATUS = "net.natron.test.ActionStatus"  # its actions return the status 
 MISSING = "net.natron.test.NoSuchPlugin"
 kOfxStatFailed = 1
 
-require_plugin(ACTION_STATUS)
-require_plugin(GENERATOR)
+require_plugin(ACTION_STATUS, GENERATOR)
 
 
 def nested(x, plugin):

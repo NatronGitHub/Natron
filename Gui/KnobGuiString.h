@@ -67,6 +67,7 @@ GCC_DIAG_SUGGEST_OVERRIDE_ON
     Q_PROPERTY(int animation READ getAnimation WRITE setAnimation)
     Q_PROPERTY(bool readOnlyNatron READ isReadOnlyNatron WRITE setReadOnlyNatron)
     Q_PROPERTY(bool dirty READ getDirty WRITE setDirty)
+    Q_PROPERTY(bool linked READ getLinked WRITE setLinked)
 
 public:
 
@@ -90,6 +91,13 @@ public:
 
     void setReadOnlyNatron(bool ro);
 
+    // linked (to another parameter, read-only): readable, in italic (a disabled parameter keeps the disabled look)
+    void setLinked(bool b);
+    bool getLinked() const
+    {
+        return linked;
+    }
+
     void setReadOnly(bool ro);
 
     bool getDirty() const
@@ -109,7 +117,6 @@ private:
     virtual void focusInEvent(QFocusEvent* e) OVERRIDE FINAL;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE;
     virtual void keyReleaseEvent(QKeyEvent* e) OVERRIDE;
-    virtual void paintEvent(QPaintEvent* e) OVERRIDE;
     virtual void enterEvent(QtCompat::QEnterEvent* e) OVERRIDE FINAL;
     virtual void leaveEvent(QEvent* e) OVERRIDE FINAL;
     virtual void mousePressEvent(QMouseEvent* e) OVERRIDE FINAL;
@@ -122,6 +129,7 @@ private:
 private:
     int animation;
     bool readOnlyNatron; //< to bypass the readonly property of Qt that is bugged
+    bool linked;
     bool _hasChanged;
     bool dirty;
     KnobWidgetDnDPtr _dnd;
@@ -250,6 +258,9 @@ private:
     // Sets the font size, family and color, and their fields, from the font tag of the label (#1897)
     void syncFontWithText(const QString& text);
 
+
+    // the multi-line text, and the bar that sets its font
+    void setTextEditReadOnly(bool readOnly);
 
     QString addHtmlTags(QString text) const;
 

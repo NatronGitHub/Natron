@@ -16,8 +16,7 @@ from natrontest import *
 RECTANGLE = "net.sf.openfx.Rectangle"
 MERGE = "net.sf.openfx.MergePlugin"
 NOOP = "net.sf.openfx.NoOpPlugin"
-for p in (RECTANGLE, MERGE, NOOP):
-    require_plugin(p)
+require_plugin(RECTANGLE, MERGE, NOOP)
 
 TOLERANCE = 10.0  # the click tolerance of an arrow, in node graph units (kGraphicalContainerOffset in Edge.cpp)
 COUNT = 6
@@ -52,6 +51,7 @@ def point_near_both(merge, a, b):
                          % (merge.getScriptName(), line_a, line_b))
 
 
+give_graph_room()  # room for the nodes and the drags on a small screen
 merges = []
 for k in range(COUNT):
     merge = app.createNode(MERGE)

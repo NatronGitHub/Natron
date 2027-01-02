@@ -54,11 +54,13 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/ViewIdx.h"
 
 #include "Gui/KnobGui.h"
+#include "Gui/KnobGuiContainerHelper.h"
 #include "Gui/Gui.h"
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveWidget.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/GuiFwd.h"
+#include "Gui/NodeUndoHistory.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -133,6 +135,7 @@ public:
 private:
     virtual void undo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running;
         bool modifiedKeyFrame = false;
         int i = 0;
         KnobGuiPtr knobUI = _knob.lock();
@@ -218,6 +221,7 @@ private:
 
     virtual void redo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running(_firstRedoCalled);
         double time = 0;
         KnobGuiPtr knobUI = _knob.lock();
 
@@ -371,11 +375,33 @@ private:
 
 
 /**
+ * @brief Lives while the effect holder answers an event of the user outside its overlay actions: an action of a parameter
+ * interact (kOfxParamPropInteractV1), or a shortcut of one of its parameters in the viewer. The edits that it makes are
+ * part of the gesture in progress, if any (MultipleKnobEditsUndoCommand::beginOverlayGesture()), as those of the overlay
+ * actions (KnobHolder::isDoingInteractAction()). The main thread only.
+ **/
+class GestureAction_RAII
+{
+public:
+    explicit GestureAction_RAII(const KnobHolder* holder);
+    ~GestureAction_RAII();
+
+    GestureAction_RAII(const GestureAction_RAII&) = delete;
+    GestureAction_RAII& operator=(const GestureAction_RAII&) = delete;
+
+private:
+    const KnobHolder* const _previous;
+};
+
+/**
  * @brief This class is used by the internal knob when it wants to group multiple edits into a single undo/redo action.
  * It is not used by the GUI
  **/
+// NodeUndoCommandI: an edit block that a plug-in makes during the first redo of an edit of the Curve Editor or of the
+// Dope Sheet is kept in that editor's step (EditorUndoStepCommand), which outlives the node's panel
 class MultipleKnobEditsUndoCommand
     : public QUndoCommand
+    , public NodeUndoCommandI
 {
     Q_DECLARE_TR_FUNCTIONS(MultipleKnobEditsUndoCommand)
 
@@ -387,6 +413,11 @@ private:
         double time;
         bool setKeyFrame;
         int setValueRetCode;
+        // a deletion of the key at time (paramDeleteKey()), or of all the keys of the dimension if allKeys
+        // (paramDeleteAllKeys()): the deleted keys and the static value before the deletion, recorded by the first redo
+        bool deleteKey = false;
+        bool allKeys = false;
+        std::vector<KeyFrame> deletedKeys;
     };
 
     ///For each knob, the second member points to a clone of the knob before the first redo() call was made
@@ -409,10 +440,22 @@ public:
     static void endOverlayGesture();
 
     /**
+     * @brief The same for a key (a Qt::Key) held down in the viewer or in a parameter interact of the effect holder, from
+     * its key down to its key up: the edits of its repeats make one undo command. The last key pressed has the gesture,
+     * and only its own key up ends it. A modifier key, or a key pressed during a drag, has none: the gesture in progress
+     * goes on.
+     **/
+    static void beginKeyGesture(const KnobHolder* holder, int key);
+    static void endKeyGesture(int key);
+
+    /**
      * @brief Make a new command
      * @param createNew If true, this command is the first change of an edit block: it merges with the previous command
-     * only if that one changed the same parameter, or both are edits of the same overlay drag (see mergeWith())
+     * only if both are edits of the same gesture (see beginOverlayGesture())
      * @param setKeyFrame if true, the command will use setValueAtTime instead of setValue in the redo() command.
+     * @param deleteKey if true, the change deletes the key at time (a plug-in's paramDeleteKey()): value is unused
+     * @param allKeys with deleteKey, the change deletes all the keys of the dimension (a plug-in's
+     * paramDeleteAllKeys()): time is unused too
      **/
     MultipleKnobEditsUndoCommand(const KnobGuiPtr& knob,
                                  ValueChangedReasonEnum reason,
@@ -420,7 +463,9 @@ public:
                                  bool setKeyFrame,
                                  const Variant & value,
                                  int dimension,
-                                 double time);
+                                 double time,
+                                 bool deleteKey = false,
+                                 bool allKeys = false);
 
     virtual ~MultipleKnobEditsUndoCommand();
 
@@ -428,6 +473,7 @@ public:
     virtual void redo() OVERRIDE FINAL;
     virtual int id() const OVERRIDE FINAL;
     virtual bool mergeWith(const QUndoCommand *command) OVERRIDE FINAL;
+    virtual bool editsNode(const Node* node) const OVERRIDE FINAL;
     static KnobIPtr createCopyForKnob(const KnobIPtr & originalKnob);
 };
 
@@ -454,6 +500,9 @@ public:
     virtual void redo() OVERRIDE FINAL;
 
     void copyFrom(const KnobIPtr& fromKnob, bool isRedo);
+
+private:
+    bool _redone = false; // redo() was called
 };
 
 
@@ -486,6 +535,7 @@ private:
     };
     std::list<KnobState> _states;
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the reset
+    bool _redone = false; // redo() was called
 };
 
 class SetExpressionCommand
@@ -512,6 +562,7 @@ private:
     bool _hasRetVar;
     int _dimension;
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value and expression before the change
+    bool _redone = false; // redo() was called
 };
 
 // Unlink, or Remove Alias link (the right-click menu of a linked parameter or of an alias): its undo links the
@@ -547,6 +598,7 @@ private:
     KnobIWPtr _alias; // for Remove Alias link: the alias, and what it is an alias of
     KnobIWPtr _aliasMaster;
     std::vector<Link> _links;
+    bool _redone = false; // redo() was called
 };
 
 NATRON_NAMESPACE_EXIT

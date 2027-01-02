@@ -552,7 +552,7 @@ confirmRunPastedText(QWidget* parent,
     ok->setDefault(true);
     ok->setFocus();
 
-    return dialog.exec() == QDialog::Accepted;
+    return GuiApplicationManager::execModalDialog(&dialog) == QDialog::Accepted;
 }
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
@@ -935,6 +935,19 @@ Gui::renderAllViewers(bool canAbort,
     }
 }
 
+bool
+Gui::holdRenders(const NodePtr& node,
+                 bool isPainting)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    bool held = false;
+    for (std::list<ViewerTab*>::const_iterator it = _imp->_viewerTabs.begin(); it != _imp->_viewerTabs.end(); ++it) {
+        held |= (*it)->holdRenders(node, isPainting);
+    }
+
+    return held;
+}
+
 void
 Gui::abortAllViewers()
 {
@@ -1049,7 +1062,7 @@ Gui::exportGroupAsPythonScript(NodeCollection* collection)
         return;
     }
     ExportGroupTemplateDialog dialog(collection, this, this);
-    ignore_result( dialog.exec() );
+    ignore_result( GuiApplicationManager::execModalDialog(&dialog) );
 }
 
 void
@@ -1121,6 +1134,38 @@ Gui::setCurveEditorTreeWidth(int width)
 }
 
 void
+Gui::syncTreeWidgetWidths(bool fromCurveEditor)
+{
+    CurveEditor* curveEditor = _imp->_curveEditor;
+    DopeSheetEditor* dopeSheet = _imp->_dopeSheetEditor;
+
+    if (!curveEditor || !dopeSheet) {
+        return;
+    }
+    // an editor never shown has no width (0): the other one gives it
+    if ( (fromCurveEditor ? curveEditor->getTreeWidgetWidth() : dopeSheet->getTreeWidgetWidth()) <= 0 ) {
+        fromCurveEditor = !fromCurveEditor;
+    }
+    // the tree that follows may not get that width (the tree of the Curve Editor has a minimum width, that of its
+    // filter field): the first one then gets the width that it got
+    auto sync = [](auto* from, auto* to) {
+        const int width = from->getTreeWidgetWidth();
+        if (width > 0) {
+            to->setTreeWidgetWidth(width);
+            const int got = to->getTreeWidgetWidth();
+            if ( (got > 0) && (got != width) ) {
+                from->setTreeWidgetWidth(got);
+            }
+        }
+    };
+    if (fromCurveEditor) {
+        sync(curveEditor, dopeSheet);
+    } else {
+        sync(dopeSheet, curveEditor);
+    }
+}
+
+void
 Gui::setTripleSyncEnabled(bool enabled)
 {
     if (_imp->_isTripleSyncEnabled != enabled) {
@@ -1135,8 +1180,8 @@ Gui::isTripleSyncEnabled() const
 }
 
 void
-Gui::centerOpenedViewersOn(SequenceTime left,
-                           SequenceTime right)
+Gui::centerOpenedViewersOn(double left,
+                           double right)
 {
     const std::list<ViewerTab *> &viewers = getViewersList();
 

@@ -34,6 +34,7 @@
 #include "Gui/GuiFwd.h"
 
 class QDrag;
+class QInputEvent;
 class QMessageBox;
 class QWidget;
 
@@ -68,6 +69,15 @@ void clearFocus(QWidget* w);
  * (NatronGuiTest.penEvent()), since the real cursor is the user's and the tests must not depend on it.
  **/
 QPoint cursorPos();
+
+/**
+ * @brief Asks the window system to move the mouse cursor to the global position pos (QCursor::setPos()), or, in test
+ * mode without the focus (NATRON_TEST_NO_FOCUS), moves only the position that cursorPos() returns. Returns false if it
+ * can't be asked: only X11 and Windows let an application move the cursor (Wayland doesn't, and macOS may ask the user
+ * for a permission first). true doesn't mean that the cursor moves: an X server may ignore the request (Xwayland), and
+ * the mouse events already queued have the old position.
+ **/
+bool moveCursor(const QPoint& pos);
 
 /**
  * @brief The widget that has the keyboard focus: QApplication::focusWidget(), or in test mode without the focus
@@ -108,6 +118,14 @@ bool isActiveWindow(const QWidget* w);
  * synthetic pen events (NatronGuiTest.penEvent()), which Qt does not count.
  **/
 Qt::MouseButtons mouseButtons();
+
+/**
+ * @brief Whether e is the mouse event that NatronGuiTest.penEvent(windowSystem=True) is delivering through
+ * QGuiApplication, as one of the window system (it has the timestamp that penEvent() gave it): in test mode without
+ * the focus (NATRON_TEST_NO_FOCUS), the only spontaneous mouse events that reach Natron's windows; those of the real
+ * pointer are dropped, also during an event loop that the test's event runs (QMenu::exec()).
+ **/
+bool isTestWindowSystemMouseEvent(const QInputEvent& e);
 
 /**
  * @brief Starts a drag and drop, as QDrag::exec(supportedActions), which follows the real mouse. In test mode, it

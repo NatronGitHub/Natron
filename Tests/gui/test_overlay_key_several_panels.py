@@ -16,8 +16,7 @@ from natrontest import *
 DRAG = "net.natron.test.OverlayDrag"
 TRANSFORM = "net.sf.openfx.TransformPlugin"
 CORNER_PIN = "net.sf.openfx.CornerPinPlugin"
-for plugin in (GENERATOR, DRAG, TRANSFORM, CORNER_PIN):
-    require_plugin(plugin)
+require_plugin(GENERATOR, DRAG, TRANSFORM, CORNER_PIN)
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)
@@ -64,15 +63,15 @@ for order in ((transform, corner_pin, node), (node, corner_pin, transform)):
     x0 = x.getValue()
     NatronGuiTest.sendKey("Viewer1", "L")
     try:
-        NatronGuiTest.waitIdle(0.3, 0.0)
+        check_playback_runs(app, "panels %s, L" % names)
         y.setValue(y.getValue() + 1.0)
         NatronGuiTest.waitIdle(0.25, 0.0)
         NatronGuiTest.sendKey("Viewer1", "E")
         NatronGuiTest.waitIdle(0.1, 0.0)
+        check_playback_runs(app, "panels %s, E during a playback" % names)
     finally:
         NatronGuiTest.sendKey("Viewer1", "K")
-    check(NatronGuiTest.waitIdle(10),
-          "panels %s, a parameter change during a playback, then K: K did not stop the playback" % names)
+    check_playback_stopped(app, "panels %s, a parameter change during a playback, then K" % names)
     print("panels %s, E during a playback, after a parameter change: x %r -> %r" % (names, x0, x.getValue()))
     check(x.getValue() == x0 + 1.0,
           "panels %s, E during a playback: x is %r instead of %r" % (names, x.getValue(), x0 + 1.0))

@@ -44,6 +44,7 @@
 #include "Engine/RenderScale.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
+#include "Engine/GPUApiOrder.h"
 
 
 //This controls how many frames a plug-in can pre-fetch (per view and per input)
@@ -92,6 +93,8 @@ class NodeFrameRequest;
 class ParallelRenderArgs
 {
 public:
+    // Developer note: a new field must also be copied by EffectInstance::pushParallelRenderArgsTLS(), which copies
+    // these field by field.
     // Developer note: the fields were reordered to optimize packing.
     // see http://www.catb.org/esr/structure-packing/
 
@@ -152,9 +155,16 @@ public:
     ///Current OpenGL support: it might change during instanceChanged action
     PluginOpenGLRenderSupport currentOpenglSupport;
 
+    ///The GPU API order of the node when the render of this frame started (Node::getGPUApiOrder())
+    GPUApiOrder gpuApiOrder;
+
     ///The color channels of an alpha-only image converted to RGB or RGBA, from the project when the render started
     ///(Project::getAlphaToColor())
     AlphaToColorEnum alphaToColor;
+
+    ///What unlicensed OpenFX plug-ins are told to do (kOfxImageEffectPropBehaviourWhenUnlicensed), from the preferences
+    ///when the render of this frame started (Settings::isUnlicensedRenderContinued()): true for kOfxUnlicensedContinue
+    bool unlicensedRenderContinued;
 
     /// is this a render due to user interaction ? Generally this is true when rendering because
     /// of a user parameter tweek or timeline seek, or more generally by calling RenderEngine::renderCurrentFrame
@@ -339,6 +349,10 @@ protected:
     /// the project's conversion of alpha-only images to color when the render started (ParallelRenderArgs::alphaToColor)
     AlphaToColorEnum getAlphaToColor() const { return _alphaToColor; }
 
+    /// the preference for unlicensed plug-ins when the render of the frame started
+    /// (ParallelRenderArgs::unlicensedRenderContinued)
+    bool isUnlicensedRenderContinued() const { return _unlicensedRenderContinued; }
+
 public:
 
     /// When the nodes of the tree other than its root get their render args
@@ -372,6 +386,7 @@ private:
     bool _isFrameRender;
     bool _doNanHandling;
     AlphaToColorEnum _alphaToColor; //< the project's, when the render started (ParallelRenderArgs::alphaToColor)
+    bool _unlicensedRenderContinued; //< the preference when the frame's render started (unlicensedRenderContinued)
 
     // eTreeSetupWhenUsed: the render args the root got in the constructor, before the tree was known (no OpenGL
     // context, nothing upstream needing OpenGL), completed by setUpTree(); null with eTreeSetupNow
@@ -470,6 +485,31 @@ private:
 
     // setUpTree() of pending, which logs what it throws
     static void setUpTreeNoThrow(ParallelRenderArgsSetter* pending) noexcept;
+};
+
+/**
+ * @brief Pushes on this thread, for its lifetime, a copy of the render args of an effect at another time and with
+ * another node hash (EffectInstance::pushParallelRenderArgsTLS(), whose doc says which hash to give), and pops them
+ * when it is destroyed, also on an exception. Pushes nothing if the effect has no render args on this thread
+ * (pushed() is then false). Create and destroy it on the same thread, as a local variable.
+ **/
+class ParallelRenderArgsPusher
+{
+public:
+    ParallelRenderArgsPusher(const EffectInstancePtr& effect, double time, U64 nodeHash);
+
+    ~ParallelRenderArgsPusher();
+
+    ParallelRenderArgsPusher(const ParallelRenderArgsPusher&) = delete;
+    ParallelRenderArgsPusher& operator=(const ParallelRenderArgsPusher&) = delete;
+
+    /// whether the render args were pushed
+    bool pushed() const { return _pushed; }
+
+private:
+    EffectInstancePtr _effect;
+    bool _pushed;
+    std::thread::id _ownerThread; // the render args are thread-local: pop them on the thread that pushed them
 };
 
 NATRON_NAMESPACE_EXIT

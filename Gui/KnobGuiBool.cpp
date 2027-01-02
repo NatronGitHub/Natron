@@ -190,14 +190,14 @@ Bool_CheckBox::dropEvent(QDropEvent* e)
 void
 Bool_CheckBox::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     AnimatedCheckBox::focusInEvent(e);
 }
 
 void
 Bool_CheckBox::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     AnimatedCheckBox::focusOutEvent(e);
 }
 
@@ -300,6 +300,19 @@ KnobGuiBool::onLabelChangedInternal()
     }
 }
 
+// Each click is its own undo step: two clicks in a row are two steps (merged, they made one step that changed nothing)
+void
+KnobGuiBool::pushUndoClick(bool b)
+{
+    KnobBoolPtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    KnobUndoCommand<bool>* command = new KnobUndoCommand<bool>(shared_from_this(), knob->getValue(0), b, 0, false);
+    command->setMergeable(false);
+    pushUndoCommand(command);
+}
+
 void
 KnobGuiBool::onLabelClicked(bool b)
 {
@@ -307,21 +320,13 @@ KnobGuiBool::onLabelClicked(bool b)
         return;
     }
     _checkBox->setChecked(b);
-    KnobBoolPtr knob = _knob.lock();
-    if (!knob) {
-        return;
-    }
-    pushUndoCommand( new KnobUndoCommand<bool>(shared_from_this(), knob->getValue(0), b, 0, false) );
+    pushUndoClick(b);
 }
 
 void
 KnobGuiBool::onCheckBoxStateChanged(bool b)
 {
-    KnobBoolPtr knob = _knob.lock();
-    if (!knob) {
-        return;
-    }
-    pushUndoCommand( new KnobUndoCommand<bool>(shared_from_this(), knob->getValue(0), b, 0, false) );
+    pushUndoClick(b);
 }
 
 void
@@ -349,7 +354,11 @@ void
 KnobGuiBool::setReadOnly(bool readOnly,
                          int /*dimension*/)
 {
-    _checkBox->setReadOnly(readOnly);
+    if (readOnly) {
+        _checkBox->setReadOnly(true);
+    } else {
+        setEnabled(); // not under an expression
+    }
 }
 
 void

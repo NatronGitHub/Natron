@@ -16,7 +16,7 @@ import NatronGuiTest
 from NatronEngine import natron
 from natrontest import *
 
-QtCore, QtGui, QtWidgets = qt_modules()
+QtCore = qt_modules()[0]
 
 ROTO = "fr.inria.built-in.Roto"
 TEXT = NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText
@@ -30,20 +30,9 @@ for pyplug, _, _ in PYPLUGS:
     check(pyplug in natron.getPluginIDs(), "%s not found: is Tests/data/pyplugs in NATRON_PLUGIN_PATH?" % pyplug)
 
 
-def shapes_tree(node):
-    """The shape list in the Roto panel of node (open), named for the NatronGuiTest functions."""
-    name = "natronTestShapes_" + node.getScriptName()
-    panel = settings_panel(node)
-    trees = [w for w in panel.findChildren(QtWidgets.QTreeWidget)
-             if w.isVisible() and w.parentWidget().metaObject().className() == "Natron::RotoPanel"]
-    check(len(trees) == 1, "the shape lists of the Roto panel of %s: %r" % (node.getScriptName(), trees))
-    trees[0].setObjectName(name)
-    return trees[0]
-
-
 def delete_base_layer(roto):
     """Delete the base layer of roto, with its shapes, in its Roto panel (open), then close the panel."""
-    tree = shapes_tree(roto)
+    tree = roto_shapes_tree(roto)
     click_tree_item(tree.objectName(), roto.getRotoContext().getBaseLayer().getLabel())
     press_key(tree, "Delete")
     wait_idle()

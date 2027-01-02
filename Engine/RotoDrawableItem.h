@@ -76,6 +76,21 @@ enum RotoOpenSplineEndTypeEnum
 };
 
 /**
+ * @brief When the shutter of a motion-blurred shape opens, relative to the current frame f (its Shutter Offset
+ * parameter, #2400). The options, their order and their ids are those of the Shutter Offset of the OpenFX plug-ins'
+ * motion blur (SupportExt's ofxsShutter.h), which the reference host's menu has too. The default is Centered, what
+ * the reference host gives a shape made through its Python API or read from a script that doesn't set it (measured
+ * black-box), although its panel shows Start while no shape is selected.
+ **/
+enum RotoMotionBlurShutterOffsetEnum
+{
+    eRotoMotionBlurShutterOffsetCentered = 0, // from f - shutter/2 to f + shutter/2
+    eRotoMotionBlurShutterOffsetStart, // from f to f + shutter
+    eRotoMotionBlurShutterOffsetEnd, // from f - shutter to f
+    eRotoMotionBlurShutterOffsetCustom // from f + the custom offset, for the shutter
+};
+
+/**
  * @class A base class for all items made by the roto context
  **/
 
@@ -141,6 +156,17 @@ public:
      * If isGloballyActivated() returns false, this function will return false as well.
      **/
     bool isActivated(double time) const;
+    // isActivated() at the frame time, whatever the render args of the thread (getRenderFrame() not applied)
+    bool isActivatedAtFrame(double time) const;
+
+    /**
+     * @brief The time at which the item is judged at time (its lifetime, and a paint stroke's mask): in the Global
+     * motion-blur mode during a render, the time the node renders at, whatever sample time the tree is rendered at,
+     * as in the reference host (measured black-box: a Single-frame shape is fully blurred, a paint stroke is drawn
+     * sharp at the frame); otherwise time. RotoPaint::render() gives the nodes of its tree render args at the time it
+     * renders at, which the item's merge node holds on this thread.
+     **/
+    double getRenderFrame(double time) const;
     void setActivated(bool a, double time);
 
     /**
@@ -218,10 +244,12 @@ public:
     KnobChoicePtr getTimeOffsetModeKnob() const;
     KnobChoicePtr getBrushSourceTypeKnob() const;
     KnobDoublePtr getBrushCloneTranslateKnob() const;
-    KnobDoublePtr getMotionBlurAmountKnob() const;
-    KnobDoublePtr getShutterOffsetKnob() const;
-    KnobDoublePtr getShutterKnob() const;
-    KnobChoicePtr getShutterTypeKnob() const;
+    // the motion-blur parameters (#2400): on, samples, shutter, shutter offset and custom offset
+    KnobBoolPtr getMotionBlurOnKnob() const;
+    KnobDoublePtr getMotionBlurSamplesKnob() const;
+    KnobDoublePtr getMotionBlurShutterKnob() const;
+    KnobChoicePtr getMotionBlurShutterOffsetKnob() const;
+    KnobDoublePtr getMotionBlurCustomShutterOffsetKnob() const;
 
     void setKeyframeOnAllTransformParameters(double time);
 
@@ -247,7 +275,11 @@ public:
     NodePtr getBlendNode() const;
     // those that exist of the nodes of a blending mode: the colour and blend nodes, and, for an operator animated from
     // blending modes to other operators, the Merge that masks the blend and the Switch that picks a tree per frame
+    // and, in the Global motion-blur mode, the RenderTimeHold that keeps a paint stroke at the frame
     std::vector<NodePtr> getBlendNodes() const;
+    // the node that the tree reads the item's effect node from: in the Global motion-blur mode, a paint stroke's
+    // RenderTimeHold (refreshStrokeHold()), otherwise the effect node
+    NodePtr getEffectOutputNode() const;
     NodePtr getMergeNode() const;
     NodePtr getTimeOffsetNode() const;
     NodePtr getFrameHoldNode() const;
@@ -283,17 +315,15 @@ private:
     void copyCloneKnobsToTransform();
 
     ImagePtr renderMaskInternal(const RectI & roi,
-                                                const ImagePlaneDesc& components,
-                                                const double startTime,
-                                                const double endTime,
-                                                const double timeStep,
-                                                const double time,
-                                                const bool inverted,
-                                                const ImageBitDepthEnum depth,
-                                                const unsigned int mipmapLevel,
-                                                const std::list<std::list<std::pair<Point, double> > >& strokes,
-                                                const std::vector<std::pair<double, double> >* visiblePortions,
-                                                const ImagePtr &image);
+                                const ImagePlaneDesc& components,
+                                const std::vector<double>& sampleTimes, // Bezier::getMotionBlurSampleTimes()
+                                const double time,
+                                const bool inverted,
+                                const ImageBitDepthEnum depth,
+                                const unsigned int mipmapLevel,
+                                const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                const std::vector<std::pair<double, double> >* visiblePortions,
+                                const ImagePtr &image);
 
 Q_SIGNALS:
 
@@ -325,6 +355,9 @@ private:
     RotoDrawableItem* findPreviousInHierarchy();
     // creates an internal node of the item, of that plug-in and major version, named after the item
     NodePtr createInternalNode(const char* pluginID, int majorVersion, const char* name);
+    // makes or disconnects the RenderTimeHold of a paint stroke in the Global motion-blur mode, and returns the node
+    // that the tree reads the effect node from (getEffectOutputNode())
+    NodePtr refreshStrokeHold();
     // creates colorNode and blendNode, for a blending mode of a shape or solid stroke
     void createBlendNodes();
     // creates blendMaskNode and switchNode, for an operator animated from blending modes to other operators

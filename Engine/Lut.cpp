@@ -207,16 +207,14 @@ Lut::toColorSpaceUint16FromLinearFloatFast(float v) const
     // - convert val8u-1, val8u and val8u+1 to float
     // - interpolate linearly in the right interval
     unsigned char v8u = toColorSpaceUint8FromLinearFloatFast(v);
-    unsigned char v8u_next, v8u_prev;
+    unsigned char v8u_prev;
     float v32f_next, v32f_prev;
     if (v8u == 0) {
         v8u_prev = 0;
-        v8u_next = 1;
         v32f_prev = fromColorSpaceUint8ToLinearFloatFast(0);
         v32f_next = fromColorSpaceUint8ToLinearFloatFast(1);
     } else if (v8u == 255) {
         v8u_prev = 254;
-        v8u_next = 255;
         v32f_prev = fromColorSpaceUint8ToLinearFloatFast(254);
         v32f_next = fromColorSpaceUint8ToLinearFloatFast(255);
     } else {
@@ -225,18 +223,23 @@ Lut::toColorSpaceUint16FromLinearFloatFast(float v) const
         if (v < v32f) {
             v8u_prev = v8u - 1;
             v32f_prev = fromColorSpaceUint8ToLinearFloatFast(v8u_prev);
-            v8u_next = v8u;
             v32f_next = v32f;
         } else {
             v8u_prev = v8u;
             v32f_prev = v32f;
-            v8u_next = v8u + 1;
-            v32f_next = fromColorSpaceUint8ToLinearFloatFast(v8u_next);
+            v32f_next = fromColorSpaceUint8ToLinearFloatFast(v8u + 1);
         }
     }
 
-    // interpolate linearly
-    return (v8u_prev << 8) + v8u_prev + (v - v32f_prev) * ( ( (v8u_next - v8u_prev) << 8 ) + (v8u_next + v8u_prev) ) / (v32f_next - v32f_prev) + 0.5;
+    // interpolate linearly: the 16-bit value of the 8-bit value b is 257 * b (charToUint16())
+    const float v16 = 257.f * ( v8u_prev + (v - v32f_prev) / (v32f_next - v32f_prev) );
+
+    // v may be out of the range of the color-space, or a NaN
+    if ( !(v16 > 0.f) ) {
+        return 0;
+    }
+
+    return (v16 >= 65535.f) ? 65535 : (unsigned short)(v16 + 0.5f);
 }
 
 float

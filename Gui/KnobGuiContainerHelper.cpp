@@ -25,6 +25,11 @@
 
 #include "KnobGuiContainerHelper.h"
 
+#include <algorithm> // max
+#include <iterator>
+#include <memory>
+#include <unordered_map>
+
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QScrollArea>
@@ -34,6 +39,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QMessageBox>
 #include <QPixmap>
 #include <QApplication>
+#include <QThread>
 #include <QUndoStack>
 #include <QUndoCommand>
 CLANG_DIAG_ON(deprecated)
@@ -48,6 +54,8 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/KnobGui.h"
 #include "Gui/ClickableLabel.h"
 #include "Gui/KnobGuiGroup.h"
+#include "Gui/EditorUndoStep.h"
+#include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeSettingsPanel.h"
 #include "Gui/GuiApplicationManager.h"
@@ -66,6 +74,9 @@ struct KnobGuiContainerHelperPrivate
 
     // Stores our KnobGui referred to by the internal Knob
     KnobsGuiMapping knobsMap;
+    // The entry of knobsMap of each knob, by its address: a panel with thousands of params looked them up in the
+    // list several times per param when it was built
+    std::unordered_map<const KnobI*, KnobsGuiMapping::iterator> knobsIndex;
     KnobPageGuiWPtr currentPage;
     PagesMap pages;
     QUndoStackPtr undoStack; /*!< undo/redo stack*/
@@ -79,6 +90,7 @@ struct KnobGuiContainerHelperPrivate
         : _p(p)
         , holder(holder)
         , knobsMap()
+        , knobsIndex()
         , currentPage()
         , pages()
         , undoStack()
@@ -96,6 +108,8 @@ struct KnobGuiContainerHelperPrivate
     KnobGuiPtr createKnobGui(const KnobIPtr &knob);
 
     KnobsGuiMapping::iterator findKnobGui(const KnobIPtr& knob);
+
+    void eraseKnobGui(const KnobIPtr& knob, KnobsGuiMapping::iterator it);
 
     void refreshPagesEnabledness();
 };
@@ -129,13 +143,9 @@ KnobGuiContainerHelper::getPages() const
 KnobGuiPtr
 KnobGuiContainerHelper::getKnobGui(const KnobIPtr& knob) const
 {
-    for (KnobsGuiMapping::const_iterator it = _imp->knobsMap.begin(); it != _imp->knobsMap.end(); ++it) {
-        if (it->first.lock() == knob) {
-            return it->second;
-        }
-    }
+    KnobsGuiMapping::iterator found = _imp->findKnobGui(knob);
 
-    return KnobGuiPtr();
+    return found != _imp->knobsMap.end() ? found->second : KnobGuiPtr();
 }
 
 int
@@ -160,6 +170,7 @@ KnobGuiContainerHelperPrivate::createKnobGui(const KnobIPtr &knob)
     }
     ret->initialize();
     knobsMap.push_back( std::make_pair(knob, ret) );
+    knobsIndex[knob.get()] = std::prev( knobsMap.end() );
 
     return ret;
 }
@@ -167,13 +178,26 @@ KnobGuiContainerHelperPrivate::createKnobGui(const KnobIPtr &knob)
 KnobsGuiMapping::iterator
 KnobGuiContainerHelperPrivate::findKnobGui(const KnobIPtr& knob)
 {
-    for (KnobsGuiMapping::iterator it = knobsMap.begin(); it != knobsMap.end(); ++it) {
-        if (it->first.lock() == knob) {
-            return it;
-        }
+    std::unordered_map<const KnobI*, KnobsGuiMapping::iterator>::const_iterator found = knobsIndex.find( knob.get() );
+
+    // an entry of a deleted knob whose address was given to another one is not that knob's
+    if ( knob && ( found != knobsIndex.end() ) && (found->second->first.lock() == knob) ) {
+        return found->second;
     }
 
     return knobsMap.end();
+}
+
+void
+KnobGuiContainerHelperPrivate::eraseKnobGui(const KnobIPtr& knob,
+                                            KnobsGuiMapping::iterator it)
+{
+    std::unordered_map<const KnobI*, KnobsGuiMapping::iterator>::iterator found = knobsIndex.find( knob.get() );
+
+    if ( ( found != knobsIndex.end() ) && (found->second == it) ) {
+        knobsIndex.erase(found);
+    }
+    knobsMap.erase(it);
 }
 
 KnobPageGuiPtr
@@ -328,20 +352,28 @@ getStandardIcon(QMessageBox::Icon icon,
 /**
  * @brief Given a knob "ref" within a vector of knobs, returns a vector
  * of all knobs that should be on the same horizontal line as this knob.
+ * *hint is where ref is looked for first, and is set to the index after it: the knobs are usually
+ * given in the order of the vector, which made a group of thousands of params quadratic.
  **/
 static void
 findKnobsOnSameLine(const KnobsVec& knobs,
                     const KnobIPtr& ref,
-                    KnobsVec& knobsOnSameLine)
+                    KnobsVec& knobsOnSameLine,
+                    std::size_t* hint)
 {
     int idx = -1;
 
-    for (U32 k = 0; k < knobs.size(); ++k) {
-        if (knobs[k] == ref) {
-            idx = k;
-            break;
+    if ( (*hint < knobs.size()) && (knobs[*hint] == ref) ) {
+        idx = static_cast<int>(*hint);
+    } else {
+        for (U32 k = 0; k < knobs.size(); ++k) {
+            if (knobs[k] == ref) {
+                idx = k;
+                break;
+            }
         }
     }
+    *hint = static_cast<std::size_t>(idx + 1);
     assert(idx != -1);
     if (idx < 0) {
         return;
@@ -413,6 +445,13 @@ KnobGuiContainerHelper::initializeKnobVectorInternal(const KnobsVec& siblingsVec
     // Hold a pointer to the previous child if the previous child did not want to create a new line
     KnobsVec::const_iterator prev = siblingsVec.end();
 
+    // The children of the parent group of the last knob, and where to look for the next knob in them or in
+    // siblingsVec (see findKnobsOnSameLine()): read once per group, not once per knob
+    KnobGroup* lastParentGroup = 0;
+    KnobsVec groupsiblings;
+    std::size_t groupHint = 0;
+    std::size_t siblingsHint = 0;
+
     for (KnobsVec::const_iterator it2 = siblingsVec.begin(); it2 != siblingsVec.end(); ++it2) {
         bool makeNewLine = true;
         int lastKnobSpacing = 0;
@@ -435,11 +474,15 @@ KnobGuiContainerHelper::initializeKnobVectorInternal(const KnobsVec& siblingsVec
             if (isParentGroup) {
                 // If the parent knob is a group, knobs on the same line have to be found in the children
                 // of the parent
-                KnobsVec groupsiblings = isParentGroup->getChildren();
-                findKnobsOnSameLine(groupsiblings, *it2, knobsOnSameLine);
+                if (isParentGroup != lastParentGroup) {
+                    groupsiblings = isParentGroup->getChildren();
+                    lastParentGroup = isParentGroup;
+                    groupHint = 0;
+                }
+                findKnobsOnSameLine(groupsiblings, *it2, knobsOnSameLine, &groupHint);
             } else {
                 // Parent is a page, find the siblings in the children of the page
-                findKnobsOnSameLine(siblingsVec, *it2, knobsOnSameLine);
+                findKnobsOnSameLine(siblingsVec, *it2, knobsOnSameLine, &siblingsHint);
             }
         }
 
@@ -506,33 +549,163 @@ workAroundGridLayoutBug(QGridLayout* layout)
 {
     // See http://stackoverflow.com/questions/14033902/qt-qgridlayout-automatically-centers-moves-items-to-the-middle for
     // a bug of QGridLayout: basically all items are centered, but we would like to add stretch in the bottom of the layout.
-    // To do this we add an empty widget with an expanding vertical size policy.
-    QWidget* foundSpacer = 0;
+    // To do this we add an empty widget with an expanding vertical size policy, moved to a new last row after each row.
+    // The layout keeps it in a property: looking for it row by row, with one QGridLayout::itemAtPosition() (a walk of
+    // all the items) per row, made the panel of a plug-in with thousands of params (most of them secret, each with its
+    // own row) take minutes to open. Its item was added before the widgets of the last row, near the end of the items.
+    const char* const spacerProperty = "natronBottomSpacer";
+    QWidget* foundSpacer = qobject_cast<QWidget*>( layout->property(spacerProperty).value<QObject*>() );
 
-    for (int i = 0; i < layout->rowCount(); ++i) {
-        QLayoutItem* item = layout->itemAtPosition(i, 0);
-        if (!item) {
-            continue;
-        }
-        QWidget* w = item->widget();
-        if (!w) {
-            continue;
-        }
-        if ( w->objectName() == QString::fromUtf8("emptyWidget") ) {
-            foundSpacer = w;
-            break;
-        }
-    }
     if (foundSpacer) {
-        layout->removeWidget(foundSpacer);
+        // as layout->removeWidget(foundSpacer), from the end
+        for (int i = layout->count() - 1; i >= 0; --i) {
+            if (layout->itemAt(i)->widget() == foundSpacer) {
+                delete layout->takeAt(i);
+                layout->invalidate();
+                break;
+            }
+        }
     } else {
         foundSpacer = new QWidget( layout->parentWidget() );
         foundSpacer->setObjectName( QString::fromUtf8("emptyWidget") );
         foundSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        // the spacer is a child of the widget of the layout: it lives as long as the layout
+        layout->setProperty( spacerProperty, QVariant::fromValue<QObject*>(foundSpacer) );
     }
 
     ///And add our stretch
     layout->addWidget(foundSpacer, layout->rowCount(), 0, 1, 2);
+}
+
+// Whether the param has a row in the layout of the panel
+static bool
+hasKnobRow(const KnobGuiPtr& knobGui)
+{
+    return knobGui->hasWidgetBeenCreated() || knobGui->areWidgetsDeferred();
+}
+
+// The row of the tab group of group in layout, or -1
+static int
+tabGroupRow(KnobGuiGroup* group,
+            QGridLayout* layout)
+{
+    TabGroup* tabs = group->getTabWidget();
+    const int tabsIndex = tabs ? layout->indexOf(tabs) : -1;
+    int row = -1;
+
+    if (tabsIndex >= 0) {
+        int column, rowSpan, columnSpan;
+        layout->getItemPosition(tabsIndex, &row, &column, &rowSpan, &columnSpan);
+    }
+
+    return row;
+}
+
+// The last row, in layout, of the children of group and of the rows under them, or -1 if none has a row. The rows of
+// the children follow their order, except for the tabs, which share the tab group of the group, put at the first tab:
+// that is the last row of the children that has one (the last row under it for a group, whose children come after
+// it), or the row of the tab group if it is lower. A tab has no row of its own, and a deleted child has none either.
+static int
+lastRowOfChildren(KnobGuiGroup* group,
+                  QGridLayout* layout)
+{
+    const std::list<KnobGuiWPtr>& children = group->getChildren();
+    int last = tabGroupRow(group, layout);
+
+    for (std::list<KnobGuiWPtr>::const_reverse_iterator it = children.rbegin(); it != children.rend(); ++it) {
+        KnobGuiPtr child = it->lock();
+        if ( !child || !hasKnobRow(child) ) {
+            continue;
+        }
+        KnobGroupPtr childIsGroup = std::dynamic_pointer_cast<KnobGroup>( child->getKnob() );
+        if ( childIsGroup && childIsGroup->isTab() ) {
+            continue;
+        }
+        int row = child->getActualIndexInLayout();
+        if (row < 0) {
+            continue;
+        }
+        KnobGuiGroup* childGroup = dynamic_cast<KnobGuiGroup*>( child.get() );
+        if (childGroup) {
+            row = std::max( row, lastRowOfChildren(childGroup, layout) );
+        }
+
+        return std::max(last, row);
+    }
+
+    return last;
+}
+
+// The label of a param and its warning indicator, in labelLayout if it is not 0
+static void
+createKnobLabel(const KnobGuiPtr& ret,
+                QWidget* parent,
+                QHBoxLayout* labelLayout,
+                KnobClickableLabel** labelOut,
+                Label** warningLabelOut)
+{
+    KnobIPtr knob = ret->getKnob();
+    const std::string& labelIconFilePath = knob->getIconLabel();
+    KnobClickableLabel* label = new KnobClickableLabel(QString(), ret, parent);
+    Label* warningLabel = new Label(parent);
+    warningLabel->setVisible(false);
+    QFontMetrics fm(label->font(), 0);
+    int pixSize = fm.height();
+    QPixmap stdErrorPix;
+    stdErrorPix = getStandardIcon(QMessageBox::Critical, pixSize, label);
+    warningLabel->setPixmap(stdErrorPix);
+
+    bool pixmapSet = false;
+    if ( !labelIconFilePath.empty() ) {
+        QPixmap pix;
+
+        if (labelIconFilePath == "dialog-warning") {
+            pix = getStandardIcon(QMessageBox::Warning, pixSize, label);
+        } else if (labelIconFilePath == "dialog-question") {
+            pix = getStandardIcon(QMessageBox::Question, pixSize, label);
+        } else if (labelIconFilePath == "dialog-error") {
+            pix = stdErrorPix;
+        } else if (labelIconFilePath == "dialog-information") {
+            pix = getStandardIcon(QMessageBox::Information, pixSize, label);
+        } else {
+            pix.load( QString::fromUtf8( labelIconFilePath.c_str() ) );
+            if (pix.width() != pixSize) {
+                pix = pix.scaled(pixSize, pixSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            }
+        }
+        if ( !pix.isNull() ) {
+            pixmapSet = true;
+            label->setPixmap(pix);
+        }
+    }
+    if (!pixmapSet) {
+        QString labelStr( QString::fromUtf8( ret->getDescriptionLabel().c_str() ) );
+        /*labelStr += ":";*/
+        if ( ret->isLabelBold() ) {
+            label->setBold(true);
+        }
+        label->setText_overload(labelStr );
+    }
+    QObject::connect( label, SIGNAL(clicked(bool)), ret.get(), SIGNAL(labelClicked(bool)) );
+
+    if (labelLayout) {
+        labelLayout->addWidget(warningLabel);
+        labelLayout->addWidget(label);
+    }
+    *labelOut = label;
+    *warningLabelOut = warningLabel;
+}
+
+// The layout of a row (fieldContainer) or of its label (labelContainer)
+static QHBoxLayout*
+createKnobRowLayout(QWidget* container)
+{
+    QHBoxLayout* layout = new QHBoxLayout(container);
+
+    layout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
+    layout->setSpacing( TO_DPIY(2) );
+
+    return layout;
 }
 
 KnobGuiPtr
@@ -549,16 +722,15 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
     KnobPagePtr isPage = std::dynamic_pointer_cast<KnobPage>(knob);
 
     // Is this knob already described in the gui ?
-    for (KnobsGuiMapping::const_iterator it = _imp->knobsMap.begin(); it != _imp->knobsMap.end(); ++it) {
-        if ( (it->first.lock() == knob) && it->second ) {
+    {
+        KnobsGuiMapping::const_iterator it = _imp->findKnobGui(knob);
+        if ( ( it != _imp->knobsMap.end() ) && it->second ) {
             if (isPage) {
                 return it->second;
             } else if ( isGroup && ( ( !isGroup->isTab() && it->second->hasWidgetBeenCreated() ) || isGroup->isTab() ) ) {
                 return it->second;
-            } else if ( it->second->hasWidgetBeenCreated() ) {
+            } else if ( it->second->hasWidgetBeenCreated() || it->second->areWidgetsDeferred() ) {
                 return it->second;
-            } else {
-                break;
             }
         }
     }
@@ -616,7 +788,9 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             }
             page->groupAsTab->addTab( isGroup, QString::fromUtf8( isGroup->getLabel().c_str() ) );
             if (!existed) {
+                // the tab bar takes the row, even if its tabs have no params yet (an empty row has no height)
                 page->gridLayout->addWidget(page->groupAsTab, page->currentRow, 0, 1, 2);
+                ++page->currentRow;
             }
 
             page->groupAsTab->refreshTabSecretNess( isGroup.get() );
@@ -625,6 +799,8 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             assert(parentIsGroup);
             assert(parentGui);
             if (parentGui) {
+                // the tab group of a group is put in the layout at its first tab: the later ones would move it
+                const bool tabGroupExisted = parentGui->getTabWidget() != 0;
                 TabGroup* groupAsTab = parentGui->getOrCreateTabWidget();
                 assert(groupAsTab);
                 if (groupAsTab) {
@@ -654,14 +830,18 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
                         QGridLayout* layout = parentTabGroup->addTab( parentIsGroup, QString::fromUtf8( parentIsGroup->getLabel().c_str() ) );
                         assert(layout);
                         layout->addWidget(groupAsTab, 0, 0, 1, 2);
-                    } else {
+                    } else if (!tabGroupExisted) {
                         KnobPagePtr topLevelPage = knob->getTopLevelPage();
                         KnobPageGuiPtr page = getOrCreatePage(topLevelPage);
                         assert(page);
                         page->gridLayout->addWidget(groupAsTab, page->currentRow, 0, 1, 2);
+                        ++page->currentRow;
                     }
                     groupAsTab->refreshTabSecretNess( isGroup.get() );
                 }
+                // the group shows and hides the tab with its other children, which shows and hides its params
+                // (this runs once per tab: the early return above catches the tabs that have a KnobGui)
+                parentGui->addKnob(ret);
             }
         }
     }
@@ -693,16 +873,21 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             --page->currentRow;
         }
 
+        // A secret param that has its own row gets an empty row, and its widgets when it is first shown: most of the
+        // params of a plug-in with thousands of them are secret, and their widgets made its panel slow to open
+        const bool deferWidgets = makeNewLine && knob->isNewLineActivated() && knobsOnSameLine.empty() && !isGroup &&
+                                  !knob->isDynamicallyCreated() && !knob->getCustomInteract() && knob->getIsSecret() &&
+                                  !ret->isLabelOnSameColumn() && ret->canCreateWidgetsLater();
         QWidget* fieldContainer = 0;
         QHBoxLayout* fieldLayout = 0;
 
         if (makeNewLine) {
             ///if new line is not turned off, create a new line
             fieldContainer = createKnobHorizontalFieldContainer(page->tab);
-            fieldLayout = new QHBoxLayout(fieldContainer);
-            fieldLayout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
-            fieldLayout->setSpacing( TO_DPIY(2) );
-            fieldLayout->setAlignment(Qt::AlignLeft);
+            if (!deferWidgets) {
+                fieldLayout = createKnobRowLayout(fieldContainer);
+                fieldLayout->setAlignment(Qt::AlignLeft);
+            }
         } else {
             ///otherwise re-use the last row's widget and layout
             assert(lastRowWidget);
@@ -711,70 +896,23 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
         }
 
         assert(fieldContainer);
-        assert(fieldLayout);
+        assert(fieldLayout || deferWidgets);
 
         ///Create the label if needed
         KnobClickableLabel* label = 0;
         Label* warningLabel = 0;
-        std::string descriptionLabel = ret->getDescriptionLabel();
-        const std::string& labelIconFilePath = knob->getIconLabel();
         QWidget *labelContainer = 0;
         QHBoxLayout *labelLayout = 0;
         const bool hasLabel = ret->shouldCreateLabel();
         if (hasLabel) {
             if (makeNewLine) {
                 labelContainer = new QWidget(page->tab);
-                labelLayout = new QHBoxLayout(labelContainer);
-                labelLayout->setContentsMargins( TO_DPIX(3), 0, 0, TO_DPIY(NATRON_SETTINGS_VERTICAL_SPACING_PIXELS) );
-                labelLayout->setSpacing( TO_DPIY(2) );
-            }
-
-            label = new KnobClickableLabel(QString(), ret, page->tab);
-            warningLabel = new Label(page->tab);
-            warningLabel->setVisible(false);
-            QFontMetrics fm(label->font(), 0);
-            int pixSize = fm.height();
-            QPixmap stdErrorPix;
-            stdErrorPix = getStandardIcon(QMessageBox::Critical, pixSize, label);
-            warningLabel->setPixmap(stdErrorPix);
-
-            bool pixmapSet = false;
-            if ( !labelIconFilePath.empty() ) {
-                QPixmap pix;
-
-                if (labelIconFilePath == "dialog-warning") {
-                    pix = getStandardIcon(QMessageBox::Warning, pixSize, label);
-                } else if (labelIconFilePath == "dialog-question") {
-                    pix = getStandardIcon(QMessageBox::Question, pixSize, label);
-                } else if (labelIconFilePath == "dialog-error") {
-                    pix = stdErrorPix;
-                } else if (labelIconFilePath == "dialog-information") {
-                    pix = getStandardIcon(QMessageBox::Information, pixSize, label);
-                } else {
-                    pix.load( QString::fromUtf8( labelIconFilePath.c_str() ) );
-                    if (pix.width() != pixSize) {
-                        pix = pix.scaled(pixSize, pixSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-                    }
-                }
-                if ( !pix.isNull() ) {
-                    pixmapSet = true;
-                    label->setPixmap(pix);
+                if (!deferWidgets) {
+                    labelLayout = createKnobRowLayout(labelContainer);
                 }
             }
-            if (!pixmapSet) {
-                QString labelStr( QString::fromUtf8( descriptionLabel.c_str() ) );
-                /*labelStr += ":";*/
-                if ( ret->isLabelBold() ) {
-                    label->setBold(true);
-                }
-                label->setText_overload(labelStr );
-            }
-            QObject::connect( label, SIGNAL(clicked(bool)), ret.get(), SIGNAL(labelClicked(bool)) );
-
-
-            if (makeNewLine) {
-                labelLayout->addWidget(warningLabel);
-                labelLayout->addWidget(label);
+            if (!deferWidgets) {
+                createKnobLabel(ret, page->tab, labelLayout, &label, &warningLabel);
             }
         } // hasLabel
 
@@ -827,10 +965,15 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             assert(layout);
         }
 
-        // Fill the fieldLayout with the widgets
-        ret->createGUI(fieldContainer, labelContainer, label, warningLabel, fieldLayout, makeNewLine, lastKnobLineSpacing, knobsOnSameLine);
+        if (deferWidgets) {
+            ret->reserveRowForLaterWidgets(fieldContainer, labelContainer);
+        } else {
+            // Fill the fieldLayout with the widgets
+            ret->createGUI(fieldContainer, labelContainer, label, warningLabel, fieldLayout, makeNewLine, lastKnobLineSpacing,
+                           knobsOnSameLine);
 
-        ret->setEnabledSlot();
+            ret->setEnabledSlot();
+        }
 
         // Must add the row to the layout before calling setSecret()
         if (makeNewLine) {
@@ -838,11 +981,10 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             if (closestParentGroupTab) {
                 rowIndex = layout->rowCount();
             } else if ( parentGui && knob->isDynamicallyCreated() ) {
-                const std::list<KnobGuiWPtr>& children = parentGui->getChildren();
-                if ( children.empty() ) {
+                // after the last row of the group's children and of the rows under them
+                rowIndex = lastRowOfChildren(parentGui, layout);
+                if (rowIndex < 0) {
                     rowIndex = parentGui->getActualIndexInLayout();
-                } else {
-                    rowIndex = children.back().lock()->getActualIndexInLayout();
                 }
                 ++rowIndex;
             } else {
@@ -862,7 +1004,7 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
             if (!hasLabel) {
                 layout->addWidget(fieldContainer, rowIndex, 0, 1, 2);
             } else {
-                if (label) {
+                if (labelContainer) {
                     if (labelOnSameColumn) {
                         labelLayout->addWidget(fieldContainer);
                         layout->addWidget(labelContainer, rowIndex, 0, 1, 2);
@@ -878,7 +1020,7 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
 
         ret->setSecret();
 
-        if ( knob->isNewLineActivated() && ret->shouldAddStretch() ) {
+        if ( !deferWidgets && knob->isNewLineActivated() && ret->shouldAddStretch() ) {
             fieldLayout->addStretch();
         }
 
@@ -900,6 +1042,30 @@ KnobGuiContainerHelper::findKnobGuiOrCreate(const KnobIPtr & knob,
 
     return ret;
 } // findKnobGuiOrCreate
+
+void
+KnobGuiContainerHelper::createDeferredKnobWidgets(const KnobGuiPtr& knobGui)
+{
+    // as findKnobGuiOrCreate() does for a param that has its own row, in the containers that it reserved
+    assert( knobGui->areWidgetsDeferred() );
+    QWidget* fieldContainer = knobGui->getFieldContainer();
+    QWidget* labelContainer = knobGui->getLabelContainer();
+    assert(fieldContainer);
+    QHBoxLayout* fieldLayout = createKnobRowLayout(fieldContainer);
+    fieldLayout->setAlignment(Qt::AlignLeft);
+
+    KnobClickableLabel* label = 0;
+    Label* warningLabel = 0;
+    if (labelContainer) {
+        createKnobLabel( knobGui, labelContainer, createKnobRowLayout(labelContainer), &label, &warningLabel );
+    }
+    knobGui->createGUI( fieldContainer, labelContainer, label, warningLabel, fieldLayout, true /*isOnNewLine*/, 0,
+                        KnobsVec() );
+    knobGui->setEnabledSlot();
+    if ( knobGui->shouldAddStretch() ) {
+        fieldLayout->addStretch();
+    }
+}
 
 QWidget*
 KnobGuiContainerHelper::createKnobHorizontalFieldContainer(QWidget* parent) const
@@ -951,48 +1117,38 @@ KnobGuiContainerHelper::deleteKnobGui(const KnobIPtr& knob)
             }
         }
         if ( isGrp && isGrp->isTab() ) {
-            //find parent page
-            KnobIPtr parent = knob->getParentKnob();
-            KnobPagePtr isParentPage = std::dynamic_pointer_cast<KnobPage>(parent);
-            KnobGroup* isParentGroup = dynamic_cast<KnobGroup*>( parent.get() );
-
-            assert(isParentPage || isParentGroup);
-            if (isParentPage) {
-                PagesMap::iterator page = _imp->pages.find(isParentPage);
-                assert( page != _imp->pages.end() );
-                TabGroup* groupAsTab = page->second->groupAsTab;
-                if (groupAsTab) {
+            // Remove the tab from the tab group that holds it, of a page or of a group: the parent of the param is
+            // already reset when Effect.removeParam() deletes its GUI (KnobHolder::deleteKnob())
+            for (PagesMap::iterator it = _imp->pages.begin(); it != _imp->pages.end(); ++it) {
+                TabGroup* groupAsTab = it->second->groupAsTab;
+                if ( groupAsTab && groupAsTab->hasTab(isGrp) ) {
                     groupAsTab->removeTab(isGrp);
                     if ( groupAsTab->isEmpty() ) {
-                        delete page->second->groupAsTab;
-                        page->second->groupAsTab = 0;
+                        delete it->second->groupAsTab;
+                        it->second->groupAsTab = 0;
                     }
                 }
-            } else if (isParentGroup) {
-                KnobsGuiMapping::iterator found  = _imp->findKnobGui(knob);
-                assert( found != _imp->knobsMap.end() );
-                KnobGuiGroup* parentGroupGui = dynamic_cast<KnobGuiGroup*>( found->second.get() );
-                assert(parentGroupGui);
-                if (parentGroupGui) {
-                    TabGroup* groupAsTab = parentGroupGui->getOrCreateTabWidget();
-                    if (groupAsTab) {
-                        groupAsTab->removeTab(isGrp);
-                        if ( groupAsTab->isEmpty() ) {
-                            parentGroupGui->removeTabWidget();
-                        }
+            }
+            for (KnobsGuiMapping::iterator it = _imp->knobsMap.begin(); it != _imp->knobsMap.end(); ++it) {
+                KnobGuiGroup* groupGui = dynamic_cast<KnobGuiGroup*>( it->second.get() );
+                TabGroup* groupAsTab = groupGui ? groupGui->getTabWidget() : 0;
+                if ( groupAsTab && groupAsTab->hasTab(isGrp) ) {
+                    groupAsTab->removeTab(isGrp);
+                    if ( groupAsTab->isEmpty() ) {
+                        groupGui->removeTabWidget();
                     }
                 }
             }
 
             KnobsGuiMapping::iterator it  = _imp->findKnobGui(knob);
             if ( it != _imp->knobsMap.end() ) {
-                _imp->knobsMap.erase(it);
+                _imp->eraseKnobGui(knob, it);
             }
         } else {
             KnobsGuiMapping::iterator it  = _imp->findKnobGui(knob);
             if ( it != _imp->knobsMap.end() ) {
                 it->second->removeGui();
-                _imp->knobsMap.erase(it);
+                _imp->eraseKnobGui(knob, it);
             }
         }
     }
@@ -1030,6 +1186,7 @@ KnobGuiContainerHelper::refreshGuiForKnobsChanges(bool restorePageIndex)
     {
         KnobsGuiMapping mapping = _imp->knobsMap;
         _imp->knobsMap.clear();
+        _imp->knobsIndex.clear();
         for (KnobsGuiMapping::iterator it = mapping.begin(); it != mapping.end(); ++it) {
             assert(it->second);
             KnobIPtr knob = it->first.lock();
@@ -1187,6 +1344,33 @@ KnobGuiContainerHelper::getLastUndoCommand() const
     return _imp->undoStack->command(_imp->undoStack->index() - 1);
 }
 
+namespace {
+// the UndoCommandRunning_RAII objects that are active
+int gUndoCommandsRunning = 0;
+}
+
+UndoCommandRunning_RAII::UndoCommandRunning_RAII(bool active)
+    : _active(active)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    if (_active) {
+        ++gUndoCommandsRunning;
+    }
+}
+
+UndoCommandRunning_RAII::~UndoCommandRunning_RAII()
+{
+    if (_active) {
+        --gUndoCommandsRunning;
+    }
+}
+
+bool
+UndoCommandRunning_RAII::isRunning()
+{
+    return gUndoCommandsRunning > 0;
+}
+
 void
 KnobGuiContainerHelper::pushUndoCommand(QUndoCommand* cmd)
 {
@@ -1195,10 +1379,41 @@ KnobGuiContainerHelper::pushUndoCommand(QUndoCommand* cmd)
 
         return;
     }
+    if ( UndoCommandRunning_RAII::isRunning() ) {
+        // an edit made by the undo or the redo of a command: not a step of its own
+        const std::unique_ptr<QUndoCommand> applied(cmd);
+        applied->redo();
+
+        return;
+    }
+    // An edit made during the first redo of an edit of a panel, of the Curve Editor, of the Dope Sheet or of the curve
+    // view of a parametric parameter, e.g. a plug-in's answer to a preset pick or to a moved key in
+    // kOfxActionInstanceChanged, is part of that step (EditorUndoStepCommand)
+    EditorUndoStepCommand* step = EditorUndoStepCommand::getPushing( getGui() );
+    if (step) {
+        step->addEdit(cmd);
+
+        return;
+    }
+    // An edit made while a node graph of this project pushes a step, e.g. a plug-in's answer to a new input in
+    // kOfxActionInstanceChanged during the first redo of a connection, is part of that step (NodeGraph::UndoStep_RAII):
+    // the step's undo undoes the connection, then the edit, and its redo redoes them in the reverse order
+    NodeGraph* graph = NodeGraph::getGraphPushingUndoCommand();
+    if ( graph && (graph->getGui() == getGui()) ) {
+        graph->pushUndoCommand(cmd);
+
+        return;
+    }
+    // with what its first redo makes the panels push (EditorUndoStepCommand), e.g. the plug-in's answer to the edit.
+    // The undo group of a Python callback that it runs stays a step of the node graph, as App.undo() documents.
+    EditorUndoStepCommand* const newStep = new EditorUndoStepCommand( cmd, getGui() );
     _imp->undoStack->setActive();
-    _imp->cmdBeingPushed = cmd;
+    _imp->cmdBeingPushed = newStep;
     _imp->clearedStackDuringPush = false;
-    _imp->undoStack->push(cmd);
+    _imp->undoStack->push(newStep);
+    // the undo group of a Python callback that the edit ran is a step of the node graph, whose push made its stack the
+    // active one: Edit > Undo after the edit undoes the edit
+    _imp->undoStack->setActive();
 
     //We may be in a situation where the command was not pushed because the stack was cleared
     if (!_imp->clearedStackDuringPush) {

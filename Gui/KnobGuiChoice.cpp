@@ -193,14 +193,14 @@ KnobComboBox::dropEvent(QDropEvent* e)
 void
 KnobComboBox::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     ComboBox::focusInEvent(e);
 }
 
 void
 KnobComboBox::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     ComboBox::focusOutEvent(e);
 }
 
@@ -224,7 +224,7 @@ KnobGuiChoice::~KnobGuiChoice()
 void
 KnobGuiChoice::removeSpecificGui()
 {
-    for (KnobComboBox* comboBox : _comboBoxes) {
+    for (KnobComboBox * comboBox : _comboBoxes) {
         comboBox->deleteLater();
     }
     _comboBoxes.clear();
@@ -270,7 +270,11 @@ KnobGuiChoice::onCurrentIndexChanged(int dimension,
     if ( (i < 0) || ( i >= (int)_menuEntries.size() ) ) {
         return;
     }
-    pushUndoCommand( new KnobUndoCommand<int>(shared_from_this(), knob->getValue(dimension), _menuEntries[i], dimension, false, 0) );
+    // each pick is its own undo step: two picks in a row are two steps, as two values typed in a field
+    KnobUndoCommand<int>* command = new KnobUndoCommand<int>(shared_from_this(), knob->getValue(dimension),
+                                                             _menuEntries[i], dimension, false, 0);
+    command->setMergeable(false);
+    pushUndoCommand(command);
 }
 
 int
@@ -301,7 +305,7 @@ KnobGuiChoice::onEntryAppended()
 
     for (std::size_t i = _menuEntries.size(); i < order.size(); ++i) {
         const ChoiceOption& option = options[order[i]];
-        for (KnobComboBox* comboBox : _comboBoxes) {
+        for (KnobComboBox * comboBox : _comboBoxes) {
             if ( knob->getHostCanAddOptions() ) {
                 comboBox->insertItem(comboBox->count() - 1, QString::fromUtf8(option.label.c_str()), QIcon(), QKeySequence(), QString::fromUtf8(option.tooltip.c_str()));
             } else {
@@ -328,7 +332,7 @@ KnobGuiChoice::onEntriesPopulated()
 {
     KnobChoicePtr knob = _knob.lock();
 
-    for (KnobComboBox* comboBox : _comboBoxes) {
+    for (KnobComboBox * comboBox : _comboBoxes) {
         comboBox->clear();
     }
     _menuEntries.clear();
@@ -345,7 +349,7 @@ KnobGuiChoice::onEntriesPopulated()
     // the entries in their display order (kOfxParamPropChoiceOrder)
     for (int index : order) {
         const ChoiceOption& entry = entries[index];
-        for (KnobComboBox* comboBox : _comboBoxes) {
+        for (KnobComboBox * comboBox : _comboBoxes) {
             comboBox->addItem( QString::fromUtf8( entry.label.c_str() ), QIcon(), QKeySequence(), QString::fromUtf8( entry.tooltip.c_str() ) );
         }
     } // for all entries
@@ -354,7 +358,7 @@ KnobGuiChoice::onEntriesPopulated()
     // the "New" menu is only added to the menus to which the host can add options (the output channels, and the
     // plug-in menus with kNatronOfxParamPropChoiceHostCanAddOptions): it creates a plane on the node
     if (knob->getHostCanAddOptions()) {
-        for (KnobComboBox* comboBox : _comboBoxes) {
+        for (KnobComboBox * comboBox : _comboBoxes) {
             comboBox->addItemNew();
         }
     }
@@ -369,11 +373,11 @@ KnobGuiChoice::onItemNewSelected()
 {
     NewLayerDialog dialog( ImagePlaneDesc::getNoneComponents(), getGui() );
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         ImagePlaneDesc comps = dialog.getComponents();
         if ( comps == ImagePlaneDesc::getNoneComponents() ) {
             Dialogs::errorDialog( tr("Layer").toStdString(), tr("A layer must contain at least 1 channel and channel names must be "
-                                                                "Python compliant.").toStdString() );
+                                     "Python compliant.").toStdString() );
 
             return;
         }
@@ -417,7 +421,7 @@ KnobGuiChoice::updateToolTip()
 {
     QString tt = toolTip();
 
-    for (KnobComboBox* comboBox : _comboBoxes) {
+    for (KnobComboBox * comboBox : _comboBoxes) {
         comboBox->setToolTip( tt );
     }
 }
@@ -529,7 +533,7 @@ KnobGuiChoice::reflectAnimationLevel(int dimension,
 void
 KnobGuiChoice::_hide()
 {
-    for (KnobComboBox* comboBox : _comboBoxes) {
+    for (KnobComboBox * comboBox : _comboBoxes) {
         comboBox->hide();
     }
 }
@@ -537,7 +541,7 @@ KnobGuiChoice::_hide()
 void
 KnobGuiChoice::_show()
 {
-    for (KnobComboBox* comboBox : _comboBoxes) {
+    for (KnobComboBox * comboBox : _comboBoxes) {
         comboBox->show();
     }
 }
@@ -550,6 +554,8 @@ KnobGuiChoice::setEnabled()
     for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
         bool b = knob->isEnabled(i) && knob->getExpression(i).empty();
         _comboBoxes[i]->setEnabled_natron(b);
+        // a linked dimension: readable, in italic (a disabled one keeps the disabled look)
+        _comboBoxes[i]->setLinked( knob->isSlave(i) );
     }
 }
 
@@ -557,9 +563,12 @@ void
 KnobGuiChoice::setReadOnly(bool readOnly,
                            int dimension)
 {
+    KnobChoicePtr knob = _knob.lock();
+
     for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
         if ( (dimension == -1) || (dimension == i) ) {
-            _comboBoxes[i]->setEnabled_natron(!readOnly);
+            // not editable under an expression
+            _comboBoxes[i]->setEnabled_natron( !readOnly && knob && knob->getExpression(i).empty() );
         }
     }
 }
@@ -567,7 +576,7 @@ KnobGuiChoice::setReadOnly(bool readOnly,
 void
 KnobGuiChoice::setDirty(bool dirty)
 {
-    for (KnobComboBox* comboBox : _comboBoxes) {
+    for (KnobComboBox * comboBox : _comboBoxes) {
         comboBox->setDirty(dirty);
     }
 }

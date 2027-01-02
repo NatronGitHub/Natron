@@ -21,8 +21,25 @@
 # see https://stackoverflow.com/a/24067243
 function version_gt() { test "$(printf '%s\n' "$@" | $GSORT -V | head -n 1)" != "$1"; }
 
+# The time limit, in seconds, of each process (NATRON_VALGRIND_SHARDS) of the Linux x86_64 package script's
+# (build-Linux-installer.sh) unit tests under valgrind (run_with_backtrace): the suite, without
+# NATRON_VALGRIND_GTEST_FILTER's tests, took 40 minutes on a GitHub x86_64 runner on 2026-12-20 (1411 tests), and
+# 6041 s (1786 tests) on 2026-12-29 on an 8-core x86_64 host, in the Rocky 9 SDK image of 2026-12-22, as one process.
+# In two shards, they took 4054 s on a 4-core host and 3163 s on an 8-core host on 2026-12-29; on the GitHub runner on
+# 2026-12-30 (run 52641562580), the first took 4883 s, 3178 s of them in one test that valgrind's default scheduler
+# starved (see NATRON_VALGRIND's --fair-sched=yes). The package job allows 345 minutes (linux_packages.yml) for the
+# shards and its other steps (about 72 minutes): two shards of that first one's length take about 235 minutes, and two
+# shards at their limits (with run_with_backtrace's 4 minutes past it) about 320
+NATRON_VALGRIND_TIME_LIMIT=7200
+
+# The number of processes (gtest shards, run one after the other) of the Linux x86_64 package script's unit tests under
+# valgrind, each within NATRON_VALGRIND_TIME_LIMIT: memcheck's memory grows with the tests that one process runs; for
+# the whole suite, one process reached 11.2 GB after 85 % of its tests on 2026-12-29 (the package job's runner has
+# 16 GB), and the two shards peaked at 8.5 and 8.1 GB
+NATRON_VALGRIND_SHARDS=2
+
 # The Tests that the Linux x86_64 package script (build-Linux-installer.sh) doesn't run
-# under valgrind, which must fit the whole suite in 60 minutes (run_with_backtrace 3600); all of them run without valgrind in CI
+# under valgrind, where each shard of the suite must fit in NATRON_VALGRIND_TIME_LIMIT; all of them run without valgrind in CI
 # (ci.yml) and in the package runs on the other platforms:
 # - DeepGraphRender.VeryDeepChain (a 5000-node graph) takes 7 minutes without valgrind and more than
 #   the whole limit with it; VeryDeepMaskChainLayers and VeryDeepChainOfDisabledNodes(NeedingOpenGL) (long chains too)
@@ -53,19 +70,52 @@ source "$(dirname "${BASH_SOURCE[0]}")/sdk-common.sh"
 #   ones, so that an error repeated in a loop hides all the later ones), and exit status 99 if any
 #   error remains outside the suppressions, which fails the job (valgrind_status explains it);
 # - each error printed with its suppression and 40 frames, so that an exact one can be added to
-#   include/natron/valgrind.supp.
+#   include/natron/valgrind.supp;
+# - the fair scheduler: valgrind runs one thread at a time, and by default it passes the turn
+#   through a pipe, which the thread that gives it up (by a yield, or at the end of its time slice)
+#   can take back at once. On the GitHub runner, the loop of a race test then kept it for most of
+#   the time, so that the other thread, which the test waits for, barely ran
+#   (OfxParamReadAsOne.LinkedValueSetByAnotherThread and .AnimationKeyedByAnotherThread: 113 and
+#   148 of their 200 writes in 60 s; ProjectAutoSave.CallbackDuringPyPlugInfos: not done after
+#   600 s; OfxMultiThreadSuite.ImagesAreReleasedOnAnotherThread: the image not taken in 10 s;
+#   ReadWriteDecoderChoice.PluginReadOnAnotherThreadWhileTheMainThreadReplacesIt: 3178 s), while
+#   on another host they took seconds. --fair-sched=yes gives the turn to the threads in the order they asked for it
+#   (https://valgrind.org/docs/manual/manual-core.html#manual-core.pthreads_perf_sched), in every
+#   test; those race tests also sleep briefly under valgrind (NatronTest::runningOnValgrind()),
+#   which gives the turn with either scheduler. On the 615 tests that came before
+#   CallbackDuringPyPlugInfos in that run, it took 1 % longer.
 # QT_ENABLE_REGEXP_JIT=0: the PCRE2 JIT of QRegularExpression generates code that valgrind can't
 # follow (frames "???" with no object) and that reads 16 bytes at a time past the end of the string;
 # without it, PCRE2's interpreter gives the same matches, and valgrind checks them.
-NATRON_VALGRIND=(valgrind --tool=memcheck --error-limit=no --error-exitcode=99 --num-callers=40 --gen-suppressions=all --suppressions="$INC_PATH/natron/valgrind.supp")
+NATRON_VALGRIND=(valgrind --tool=memcheck --fair-sched=yes --error-limit=no --error-exitcode=99 --num-callers=40 --gen-suppressions=all --suppressions="$INC_PATH/natron/valgrind.supp")
 NATRON_VALGRIND_ENV=(QT_ENABLE_REGEXP_JIT=0)
 
 # valgrind_status STATUS: prints why a NATRON_VALGRIND run failed, returns STATUS
 valgrind_status() {
     if [ "$1" = 99 ]; then
-        echo "*** valgrind found memory errors (each one is printed above with its suppression): fix them, or add the exact suppression of a false positive to tools/jenkins/include/natron/valgrind.supp"
+        echo "*** valgrind found memory errors (each one is printed above with its suppression): fix them, or add an exact suppression to tools/jenkins/include/natron/valgrind.supp, only for an error that its header allows"
+    elif [ "$1" = 137 ]; then
+        echo "*** valgrind was killed (SIGKILL), most likely by the kernel's out-of-memory killer: memcheck's memory grows with the tests that one process runs, so raise NATRON_VALGRIND_SHARDS (common.sh)"
     fi
     return "$1"
+}
+
+# valgrind_tests TESTS: runs the Tests binary TESTS under NATRON_VALGRIND, without
+# NATRON_VALGRIND_GTEST_FILTER's tests, in NATRON_VALGRIND_SHARDS gtest shards run one after the
+# other, each within NATRON_VALGRIND_TIME_LIMIT; every shard runs, and the function returns the
+# status of the first shard that failed (each failure explained by valgrind_status)
+valgrind_tests() {
+    local shard shard_status status=0
+    for (( shard = 0; shard < NATRON_VALGRIND_SHARDS; shard++ )); do
+        echo "*** Tests under valgrind: shard $(( shard + 1 )) of $NATRON_VALGRIND_SHARDS"
+        shard_status=0
+        run_with_backtrace "$NATRON_VALGRIND_TIME_LIMIT" env "${NATRON_VALGRIND_ENV[@]}" PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" GTEST_TOTAL_SHARDS="$NATRON_VALGRIND_SHARDS" GTEST_SHARD_INDEX="$shard" QT_QPA_PLATFORM=offscreen "${NATRON_VALGRIND[@]}" "$1" || shard_status=$?
+        if [ "$shard_status" != 0 ]; then
+            valgrind_status "$shard_status" || true
+            [ "$status" != 0 ] || status=$shard_status
+        fi
+    done
+    return "$status"
 }
 
 # macOS and Windows: the SDK prefix and the architecture (Linux: sdk-common.sh)

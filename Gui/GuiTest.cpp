@@ -29,6 +29,7 @@
 #include <cstring>
 #include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -78,6 +79,8 @@
 #include "Engine/Plugin.h"
 #include "Engine/ViewerInstance.h"
 #include "Engine/Project.h"
+#include "Engine/RotoContext.h"
+#include "Engine/Settings.h"
 
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveEditorUndoRedo.h"
@@ -107,6 +110,10 @@
 Q_GUI_EXPORT void qt_handleMouseEvent(QWindow* window, const QPointF& local, const QPointF& global,
                                       Qt::MouseButtons state, Qt::MouseButton button, QEvent::Type type,
                                       Qt::KeyboardModifiers mods, int timestamp);
+// and of a key event, which QTest's key functions use (qtestkeyboard.h declares it, in Qt 5.15 and Qt 6): see
+// windowSystemKey()
+Q_GUI_EXPORT void qt_handleKeyEvent(QWindow* window, QEvent::Type t, int k, Qt::KeyboardModifiers mods,
+                                    const QString& text, bool autorep, ushort count);
 
 NATRON_NAMESPACE_ENTER
 
@@ -127,6 +134,7 @@ struct GuiTestState
     Qt::MouseButtons pressedButtons;
     QPoint cursorPos; // global position of the last synthetic pen event (cursorPos())
     bool cursorPosSet; // false before the first pen event
+    QPoint realPointerAtPenEvent; // with the real focus, where the real pointer was at the last pen event (cursorPos())
     QPointer<QWidget> hovered; // the widget of the last synthetic pen event (for Enter/Leave)
     QPointer<QWidget> focused; // the target of the last synthetic key event or press (for FocusIn/FocusOut)
     std::vector<QPointer<QWidget> > activated; // the widgets that got a synthetic WindowActivate (updateActivated())
@@ -138,6 +146,7 @@ struct GuiTestState
     QPointer<QWidget> dragOver; // the widget the drag is over (for DragEnter/DragLeave)
     bool dragAccepted; // whether dragOver accepted the last DragEnter/DragMove (else it gets no Drop)
     int windowSystemTimestamp; // the timestamp of the last penEvent(windowSystem=True), in ms
+    bool windowSystemDelivering; // penEvent(windowSystem=True) is delivering its event (isTestWindowSystemMouseEvent())
     int quitHoldMs; // see holdQuitAfterGuiClosing()
     bool quitHoldAfterProjectReset;
 
@@ -158,6 +167,7 @@ struct GuiTestState
         , dragOver()
         , dragAccepted(false)
         , windowSystemTimestamp(0)
+        , windowSystemDelivering(false)
         , quitHoldMs(0)
         , quitHoldAfterProjectReset(false)
     {
@@ -171,6 +181,29 @@ state()
 
     return s;
 }
+
+// GuiTestState::windowSystemDelivering for the time of a delivery of penEvent(windowSystem=True), restored after it:
+// the event may run an event loop (QMenu::exec()) in which the test sends events of its own
+class WindowSystemDelivery
+{
+public:
+    explicit WindowSystemDelivery(bool delivering)
+        : _previous(state().windowSystemDelivering)
+    {
+        state().windowSystemDelivering = delivering;
+    }
+
+    ~WindowSystemDelivery()
+    {
+        state().windowSystemDelivering = _previous;
+    }
+
+    WindowSystemDelivery(const WindowSystemDelivery&) = delete;
+    WindowSystemDelivery& operator=(const WindowSystemDelivery&) = delete;
+
+private:
+    const bool _previous;
+};
 
 struct ButtonName
 {
@@ -824,6 +857,29 @@ py_persistentMessage(PyObject* /*self*/,
     return PyUnicode_FromString( message.toUtf8().constData() );
 }
 
+// neatRenderPending(nodeName): whether the neat render of the last paint stroke of the RotoPaint node of that fully
+// qualified name is asked for or running (RotoContext::evaluateNeatStrokeRender()): False once its pen-up is done,
+// which waits for it, and leaves none asked for when no viewer renders the node
+PyObject*
+py_neatRenderPending(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* name = 0;
+    if ( !PyArg_ParseTuple(args, "s", &name) ) {
+        return NULL;
+    }
+    Gui* gui = getGui();
+    const NodePtr node = gui ? gui->getApp()->getProject()->getNodeByFullySpecifiedName(name) : NodePtr();
+    const RotoContextPtr context = node ? node->getRotoContext() : RotoContextPtr();
+    if (!context) {
+        PyErr_Format(PyExc_ValueError, "no Roto or RotoPaint node named %s", name);
+
+        return NULL;
+    }
+
+    return PyBool_FromLong( context->mustDoNeatRender() || context->isDoingNeatRender() );
+}
+
 PyObject*
 py_isRendering(PyObject* /*self*/,
                PyObject* /*args*/)
@@ -1170,33 +1226,27 @@ py_getPluginFlags(PyObject* /*self*/,
 
         return 0;
     }
-    PyObject* gpu = PyDict_New();
     PyObject* gpuSupported = PyDict_New();
-    if (!gpu || !gpuSupported) {
-        Py_XDECREF(gpu);
-        Py_XDECREF(gpuSupported);
-
+    if (!gpuSupported) {
         return 0;
     }
     for (GPUApi api : gpuApis()) {
-        if ( (PyDict_SetItemString(gpu, gpuApiName(api), plugin->isGPUApiEnabled(api) ? Py_True : Py_False) < 0) ||
-             (PyDict_SetItemString(gpuSupported, gpuApiName(api), (plugin->getGPUSupport(api) != GPUSupport::None) ? Py_True : Py_False) < 0) ) {
-            Py_DECREF(gpu);
+        if (PyDict_SetItemString(gpuSupported, gpuApiName(api), (plugin->getGPUSupport(api) != GPUSupport::None) ? Py_True : Py_False) < 0) {
             Py_DECREF(gpuSupported);
 
             return 0;
         }
     }
+    const std::string order = appPTR->getCurrentSettings()->getPluginGPUApiOrder( plugin->getPluginID().toStdString() );
     const std::string version = std::to_string( plugin->getMajorVersion() ) + "." + std::to_string( plugin->getMinorVersion() );
-    PyObject* ret = Py_BuildValue( "{s:s,s:O,s:O,s:O,s:O,s:O,s:O}",
+    PyObject* ret = Py_BuildValue( "{s:s,s:O,s:O,s:O,s:O,s:s,s:O}",
                                    "version", version.c_str(),
                                    "activated", plugin->isActivated() ? Py_True : Py_False,
                                    "renderScale", plugin->isRenderScaleEnabled() ? Py_True : Py_False,
                                    "multiThreading", plugin->isMultiThreadingEnabled() ? Py_True : Py_False,
                                    "deprecated", plugin->getIsDeprecated() ? Py_True : Py_False,
-                                   "gpu", gpu,
+                                   "gpuAPIOrder", order.c_str(),
                                    "gpuSupported", gpuSupported );
-    Py_DECREF(gpu);
     Py_DECREF(gpuSupported);
 
     return ret;
@@ -1457,7 +1507,10 @@ updateFocused(QWidget* w,
     // as in Qt, GuiTest::focusWidget() is already the new focus widget during the FocusOut of the old one
     QPointer<QWidget> old = focused;
     focused = w;
-    if (old) {
+    // With the real focus (NATRON_TEST_NO_FOCUS=0), not to a widget that no longer has it: Qt has sent it its
+    // FocusOut already, e.g. of the window deactivation when a dialog showed, and a second one, of another reason,
+    // would end what that one kept (the edit of a field, whose typing goes on when the dialog closes)
+    if ( old && ( GuiApplicationManager::isGuiTestNoFocus() || (QApplication::focusWidget() == old.data()) ) ) {
         QFocusEvent out(QEvent::FocusOut, Qt::OtherFocusReason);
         QCoreApplication::sendEvent(old.data(), &out);
     }
@@ -1570,17 +1623,22 @@ py_penEvent(PyObject* /*self*/,
             PyObject* args,
             PyObject* kwds)
 {
-    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", "windowSystem", 0 };
+    static const char* kwlist[] = { "target", "type", "x", "y", "button", "modifiers", "windowSystem", "realPointer", 0 };
     const char* targetName = 0;
     const char* typeStr = 0;
     double x = 0., y = 0.;
     const char* buttonStr = "left";
     const char* modsStr = "";
     int windowSystem = 0;
+    int realPointer = 0;
 
-    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|ssp", const_cast<char**>(kwlist),
-                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr, &windowSystem) ) {
+    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "ssdd|sspp", const_cast<char**>(kwlist),
+                                      &targetName, &typeStr, &x, &y, &buttonStr, &modsStr, &windowSystem, &realPointer) ) {
         return 0;
+    }
+    if (realPointer) {
+        // an event of the window system, which the test mode without the focus drops as one of the real pointer
+        windowSystem = 1;
     }
     QPointF pos;
     QWidget* target = 0;
@@ -1629,6 +1687,7 @@ py_penEvent(PyObject* /*self*/,
     // the substitute of QCursor::pos() in test mode
     state().cursorPos = global;
     state().cursorPosSet = true;
+    state().realPointerAtPenEvent = QCursor::pos();
     QPointer<QWidget> window = w->window();
     QPointer<QWidget> windowFocus = window->focusWidget();
     updateHovered(w, pos);
@@ -1638,8 +1697,11 @@ py_penEvent(PyObject* /*self*/,
         GuiTest::focusGivenByMouse( window->focusWidget() );
     }
     if ( (evType == QEvent::MouseButtonPress) || (evType == QEvent::MouseButtonDblClick) ) {
-        // the target, not a graph's viewport
-        updateFocused(target);
+        // the target, not a graph's viewport; not with the real focus for a press of the window system, whose
+        // delivery gives the focus as a real press does (to the target, to an ancestor, or nowhere)
+        if ( !handle || GuiApplicationManager::isGuiTestNoFocus() ) {
+            updateFocused(target);
+        }
         // the widget that gets the mouse events: a graph's viewport sends it to its scene (QGraphicsView::viewportEvent())
         updateActivated(w);
     }
@@ -1658,6 +1720,9 @@ py_penEvent(PyObject* /*self*/,
         int& timestamp = state().windowSystemTimestamp;
         const int doubleClickInterval = QGuiApplication::styleHints()->mouseDoubleClickInterval();
         timestamp += (evType == QEvent::MouseButtonPress) ? doubleClickInterval + 1 : 1;
+        // let it through the filter of the real pointer's events (isTestWindowSystemMouseEvent()), unless it
+        // stands for one of them
+        WindowSystemDelivery delivery(!realPointer);
         qt_handleMouseEvent( handle, QPointF( handle->mapFromGlobal(global) ), QPointF(global), pressed, button, evType,
                              mods, timestamp );
     } else {
@@ -1684,6 +1749,35 @@ keyText(Qt::Key key,
     }
 
     return text;
+}
+
+// Whether Qt's shortcut map would trigger a in w: an action with Qt::WidgetShortcut only when w is one of its widgets,
+// with Qt::WidgetWithChildrenShortcut when w or one of its ancestors is (the Qt::ShortcutContext documentation; e.g.
+// the Connect Viewer to Input actions, which are the viewer input menus' only). The window and application shortcuts
+// are triggered as before.
+bool
+shortcutContextMatches(const QAction* a,
+                       QWidget* w)
+{
+    const Qt::ShortcutContext context = a->shortcutContext();
+    if ( (context != Qt::WidgetShortcut) && (context != Qt::WidgetWithChildrenShortcut) ) {
+        return true;
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QList<QObject*> owners = a->associatedObjects();
+#else
+    const QList<QWidget*> owners = a->associatedWidgets();
+#endif
+    for (QWidget* p = w; p; p = p->parentWidget()) {
+        if ( owners.contains(p) ) {
+            return true;
+        }
+        if (context == Qt::WidgetShortcut) {
+            break;
+        }
+    }
+
+    return false;
 }
 
 // Delivers a key as Qt does: a ShortcutOverride event, then a matching shortcut, else the key events.
@@ -1725,6 +1819,11 @@ sendKeyCombination(QWidget* w,
         }
         for (QAction* a : actions) {
             if ( !a->isEnabled() || !a->shortcuts().contains(seq) ) {
+                continue;
+            }
+            if ( !shortcutContextMatches(a, w) ) {
+                std::cout << "NatronGuiTest: shortcut " << seq.toString(QKeySequence::PortableText).toStdString()
+                          << " of \"" << a->text().toStdString() << "\" is not for this widget" << std::endl;
                 continue;
             }
             std::cout << "NatronGuiTest: shortcut " << seq.toString(QKeySequence::PortableText).toStdString()
@@ -1771,6 +1870,85 @@ py_sendKey(PyObject* /*self*/,
         const int c = seq[i];
         sendKeyCombination( w, Qt::Key(c & ~Qt::KeyboardModifierMask), Qt::KeyboardModifiers(c & Qt::KeyboardModifierMask) );
 #endif
+    }
+
+    Py_RETURN_NONE;
+}
+
+// Keys typed as the window system delivers them (QTest's way, qt_handleKeyEvent()): to the window that has the real
+// keyboard focus, where Qt gives them to its focus widget, after the shortcut override and the shortcuts, as for a
+// real key press. Only with the real focus (NATRON_TEST_NO_FOCUS=0): the synthetic focus never activates a window.
+PyObject*
+py_windowSystemKey(PyObject* /*self*/,
+                   PyObject* args)
+{
+    const char* keys = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &keys) ) {
+        return 0;
+    }
+    if ( GuiApplicationManager::isGuiTestNoFocus() ) {
+        PyErr_SetString(PyExc_RuntimeError, "windowSystemKey() needs the real focus (NATRON_TEST_NO_FOCUS=0)");
+
+        return 0;
+    }
+    const QKeySequence seq = QKeySequence::fromString(QString::fromUtf8(keys), QKeySequence::PortableText);
+    if ( seq.isEmpty() ) {
+        PyErr_Format(PyExc_ValueError, "invalid key sequence %s", keys);
+
+        return 0;
+    }
+    // each event goes to the window that has the focus when it is sent: a key may move the focus to another window
+    bool noWindow = false;
+    auto send = [&noWindow](QEvent::Type type, int key, Qt::KeyboardModifiers mods, const QString & text) {
+        QWindow* window = QGuiApplication::focusWindow();
+        if (!window) {
+            noWindow = true;
+
+            return;
+        }
+        qt_handleKeyEvent(window, type, key, mods, text, false, 1);
+        QCoreApplication::processEvents();
+    };
+    // the modifier keys are pressed before the key and released after it, as QTest does (qtestkeyboard.h), each with
+    // the modifiers already held: code that tracks the modifiers from their key events sees them
+    static const struct
+    {
+        Qt::KeyboardModifier modifier;
+        Qt::Key key;
+    } modifierKeys[] = {
+        { Qt::ShiftModifier, Qt::Key_Shift }, { Qt::ControlModifier, Qt::Key_Control }, { Qt::AltModifier, Qt::Key_Alt },
+        { Qt::MetaModifier, Qt::Key_Meta }
+    };
+    for (int i = 0; i < seq.count() && !noWindow; ++i) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        const Qt::Key key = seq[i].key();
+        const Qt::KeyboardModifiers mods = seq[i].keyboardModifiers();
+#else
+        const Qt::Key key = Qt::Key(seq[i] & ~Qt::KeyboardModifierMask);
+        const Qt::KeyboardModifiers mods( seq[i] & Qt::KeyboardModifierMask );
+#endif
+        const QString text = keyText(key, mods);
+        Qt::KeyboardModifiers held;
+        for (const auto& m : modifierKeys) {
+            if (mods & m.modifier) {
+                send(QEvent::KeyPress, m.key, held, QString());
+                held |= m.modifier;
+            }
+        }
+        send(QEvent::KeyPress, key, mods, text);
+        send(QEvent::KeyRelease, key, mods, text);
+        for (auto m = std::rbegin(modifierKeys); m != std::rend(modifierKeys); ++m) {
+            if (mods & m->modifier) {
+                send(QEvent::KeyRelease, m->key, held, QString());
+                held &= ~m->modifier;
+            }
+        }
+    }
+    if (noWindow) {
+        PyErr_SetString(PyExc_RuntimeError, "windowSystemKey(): no window has the keyboard focus");
+
+        return 0;
     }
 
     Py_RETURN_NONE;
@@ -2343,6 +2521,90 @@ py_getEdgeStyle(PyObject* /*self*/,
                           "dpiScale", appPTR->getLogicalDPIXRATIO() );
 }
 
+// getEdgeStateColor(node, inputNb, state): the colour of the arrow of input inputNb of node (-1: its output arrow)
+// when it is in state, "selected", "highlighted" (a connection hint) or "rendering", as (r, g, b, a) from 0 to 1,
+// whatever its state is now.
+PyObject*
+py_getEdgeStateColor(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* nodeName = 0;
+    int inputNb = 0;
+    const char* state = 0;
+
+    if ( !PyArg_ParseTuple(args, "sis", &nodeName, &inputNb, &state) ) {
+        return 0;
+    }
+    NodeGuiPtr nodeUi = nodeGuiFromName(nodeName);
+    if (!nodeUi) {
+        return 0;
+    }
+    if ( (inputNb < -1) || ( inputNb >= nodeUi->getNode()->getNInputs() ) ) {
+        PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
+
+        return 0;
+    }
+    Edge* edge = (inputNb < 0) ? nodeUi->getOutputArrow() : nodeUi->getInputArrow(inputNb);
+    if (!edge) {
+        PyErr_Format(PyExc_ValueError, "%s has no arrow %d", nodeName, inputNb);
+
+        return 0;
+    }
+    const std::string s(state);
+    if ( (s != "selected") && (s != "highlighted") && (s != "rendering") ) {
+        PyErr_Format(PyExc_ValueError, "unknown state %s (selected, highlighted or rendering)", state);
+
+        return 0;
+    }
+    const QColor c = edge->stateColor(s == "selected", s == "highlighted", s == "rendering");
+
+    return Py_BuildValue( "(dddd)", c.redF(), c.greenF(), c.blueF(), c.alphaF() );
+}
+
+// getThemeColors(theme): the colours of the "dark" or "light" theme, whatever the selected one, as a dict that maps
+// the script name of each Appearance colour preference to its value in that theme: (r, g, b) or (r, g, b, a), as many
+// values from 0 to 1 as the preference has.
+PyObject*
+py_getThemeColors(PyObject* /*self*/,
+                  PyObject* args)
+{
+    const char* theme = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &theme) ) {
+        return 0;
+    }
+    const std::string t(theme);
+    if ( (t != "dark") && (t != "light") ) {
+        PyErr_Format(PyExc_ValueError, "unknown theme %s (dark or light)", theme);
+
+        return 0;
+    }
+    PyObject* colors = PyDict_New();
+    if (!colors) {
+        return 0;
+    }
+    for (const auto& color : appPTR->getCurrentSettings()->getThemeColors(t == "light")) {
+        PyObject* value = PyTuple_New( color.second.size() );
+        if (!value) {
+            Py_DECREF(colors);
+
+            return 0;
+        }
+        for (std::size_t i = 0; i < color.second.size(); ++i) {
+            PyTuple_SET_ITEM( value, i, PyFloat_FromDouble(color.second[i]) );
+        }
+        const int failed = PyDict_SetItemString(colors, color.first.c_str(), value);
+        Py_DECREF(value);
+        if (failed < 0) {
+            Py_DECREF(colors);
+
+            return 0;
+        }
+    }
+
+    return colors;
+}
+
 // getVisibleRect(graph="NodeGraph"): the part of a node graph shown in its view, as (x, y, width, height) in
 // the node graph coordinates of penEvent().
 PyObject*
@@ -2438,12 +2700,23 @@ py_wheelEvent(PyObject* /*self*/,
     const QPoint global = w->mapToGlobal( pos.toPoint() );
     state().cursorPos = global;
     state().cursorPosSet = true;
+    state().realPointerAtPenEvent = QCursor::pos();
     updateHovered(w, pos);
     QWheelEvent e( pos, QPointF(global), QPoint(), QPoint(0, delta), state().pressedButtons, mods, Qt::NoScrollPhase, false );
     QCoreApplication::sendEvent(w, &e);
     QCoreApplication::processEvents();
 
     Py_RETURN_NONE;
+}
+
+// cursorPos(): the position of the mouse cursor for Natron (GuiTest::cursorPos()), in global coordinates
+PyObject*
+py_cursorPos(PyObject* /*self*/,
+             PyObject* /*args*/)
+{
+    const QPoint p = GuiTest::cursorPos();
+
+    return Py_BuildValue( "(ii)", p.x(), p.y() );
 }
 
 PyMethodDef guiTestMethods[] = {
@@ -2475,7 +2748,7 @@ PyMethodDef guiTestMethods[] = {
       "getTimelineKeyframes() -> list of int\n"
       "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },
     { "penEvent", (PyCFunction)(void (*)(void))py_penEvent, METH_VARARGS | METH_KEYWORDS,
-      "penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)\n"
+      "penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False, realPointer=False)\n"
       "Send a mouse event to target: a viewer (its node script name), at the canvas coordinates (x, y); "
       "the node graph ('nodeGraph' or 'NodeGraph') or another node graph by its object name, at the node "
       "graph coordinates (x, y) (as Effect.getPosition()); the Curve Editor ('curveEditor') or the curves of a "
@@ -2485,11 +2758,17 @@ PyMethodDef guiTestMethods[] = {
       "type is 'press', 'doubleclick', 'move' or 'release'; button is 'left', 'middle', 'right' or 'none' (the button "
       "of a press or release; a move has the pressed buttons); modifiers is e.g. 'Shift+Ctrl'. "
       "windowSystem=True delivers the event through QGuiApplication, as one of the window system (no doubleclick). "
+      "realPointer=True delivers it so, as an event of the real pointer, which the synthetic focus drops. "
       "The real cursor is not moved." },
     { "sendKey", py_sendKey, METH_VARARGS,
       "sendKey(target, keys)\n"
       "Send keys (e.g. 'F', 'Ctrl+Z', 'Backspace', in QKeySequence portable text) to target (as for "
       "penEvent()). A key that the target does not override triggers the matching shortcut." },
+    { "windowSystemKey", py_windowSystemKey, METH_VARARGS,
+      "windowSystemKey(keys)\n"
+      "Type keys (as for sendKey()) as the window system delivers them: to the window that has the keyboard focus, "
+      "where Qt gives them to its focus widget, after the shortcuts; the modifier keys are pressed before a key and "
+      "released after it, as QTest does. Needs the real focus (NATRON_TEST_NO_FOCUS=0)." },
     { "keyEvent", py_keyEvent, METH_VARARGS,
       "keyEvent(target, type, key, modifiers='')\n"
       "Send one key press (type 'press') or release ('release') of key (a key in QKeySequence portable text, or "
@@ -2502,6 +2781,9 @@ PyMethodDef guiTestMethods[] = {
       "syntheticFocus() -> bool\n"
       "True with the synthetic keyboard focus (NATRON_TEST_NO_FOCUS, the default in test mode), False with the real "
       "one (NATRON_TEST_NO_FOCUS=0)." },
+    { "neatRenderPending", py_neatRenderPending, METH_VARARGS,
+      "neatRenderPending(nodeName) -> bool\n"
+      "Whether the neat render of the last paint stroke of that RotoPaint node is asked for or running." },
     { "draftRender", py_draftRender, METH_NOARGS,
       "draftRender() -> bool\n"
       "Whether the viewers render in draft mode, as during a drag of an overlay." },
@@ -2564,10 +2846,21 @@ PyMethodDef guiTestMethods[] = {
       "connection hint of its node graph to an input (-2) or from an output (-3), is drawn when it is not selected, "
       "highlighted or rendering: width (the pen width), color (r, g, b, a), from 0 to 1, and dpiScale (the interface "
       "scale that the width preference is multiplied by)." },
+    { "getEdgeStateColor", py_getEdgeStateColor, METH_VARARGS,
+      "getEdgeStateColor(node, inputNb, state) -> (r, g, b, a)\n"
+      "The colour of the arrow of the input inputNb of node (its fully qualified name), or of its output arrow (inputNb "
+      "-1), when it is in state: 'selected', 'highlighted' (a connection hint) or 'rendering', from 0 to 1, whatever "
+      "its state is now." },
     { "getVisibleRect", py_getVisibleRect, METH_VARARGS,
       "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
       "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "
       "penEvent()." },
+    // Preferences (#2316)
+    { "getThemeColors", py_getThemeColors, METH_VARARGS,
+      "getThemeColors(theme) -> dict\n"
+      "The colours of the 'dark' or 'light' theme, whatever the selected one: the value in that theme of each "
+      "Appearance colour preference, by script name: (r, g, b) or (r, g, b, a), as many values from 0 to 1 as the "
+      "preference has." },
     // Viewer
     { "getOverlayInfo", py_getOverlayInfo, METH_VARARGS,
       "getOverlayInfo(viewer) -> list of dict\n"
@@ -2580,6 +2873,10 @@ PyMethodDef guiTestMethods[] = {
       "wheelEvent(target, x, y, delta, modifiers='')\n"
       "Turn the mouse wheel by delta (120 is one notch, positive away from the user) at (x, y) in target (as for "
       "penEvent())." },
+    { "cursorPos", py_cursorPos, METH_NOARGS,
+      "cursorPos() -> (x, y)\n"
+      "The global position of the mouse cursor for Natron: that of the last pen event, or where Natron moved the "
+      "cursor since." },
     { "getTreeItemPosition", py_getTreeItemPosition, METH_VARARGS,
       "getTreeItemPosition(tree, path) -> (x, y)\n"
       "The centre of the visible item at path (the item texts separated by '/', e.g. 'Transform1/Translate/x') "
@@ -2619,8 +2916,8 @@ PyMethodDef guiTestMethods[] = {
       "getPluginFlags(pluginID, majorVersion=-1) -> dict\n"
       "The flags of a plug-in version that Preferences > Plug-ins edits (the one that a new node of majorVersion gets, "
       "-1: the highest; AppManager::getPluginBinary()): version ('major.minor'), activated "
-      "(Enabled), renderScale (R-S), multiThreading (M-T), gpu (a dict: for each GPU API name, e.g. 'OpenGL', "
-      "whether it is enabled), gpuSupported (for each GPU API name, whether the plug-in supports it) and "
+      "(Enabled), renderScale (R-S), multiThreading (M-T), gpuAPIOrder (its GPU API order, '' if it has none), "
+      "gpuSupported (a dict: for each GPU API name, e.g. 'OpenGL', whether the plug-in supports it) and "
       "deprecated." },
     { "getUndoStack", py_getUndoStack, METH_VARARGS,
       "getUndoStack(target) -> dict\n"
@@ -2870,10 +3167,35 @@ cursorPos()
             }
         }
 
+        if ( !GuiApplicationManager::isGuiTestNoFocus() && state().cursorPosSet &&
+             (QCursor::pos() != state().realPointerAtPenEvent) ) {
+            // with the real focus, the real pointer moved since the last pen event (the window system's events, e.g.
+            // XTest's, which the pen events don't move): it is the cursor
+            return QCursor::pos();
+        }
+
         return state().cursorPos;
     }
 
     return QCursor::pos();
+}
+
+bool
+moveCursor(const QPoint& pos)
+{
+    if ( appPTR && appPTR->isTestMode() && GuiApplicationManager::isGuiTestNoFocus() ) {
+        state().cursorPos = pos;
+        state().cursorPosSet = true;
+
+        return true;
+    }
+    const QString platform = QGuiApplication::platformName();
+    if ( ( platform != QLatin1String("xcb") ) && ( platform != QLatin1String("windows") ) ) {
+        return false;
+    }
+    QCursor::setPos(pos);
+
+    return true;
 }
 
 QWidget*
@@ -2955,6 +3277,14 @@ mouseButtons()
     }
 
     return QGuiApplication::mouseButtons();
+}
+
+bool
+isTestWindowSystemMouseEvent(const QInputEvent& e)
+{
+    // the real pointer's events, delivered during the test's (in an event loop that it runs), have the timestamps of
+    // the window system
+    return state().windowSystemDelivering && ( e.timestamp() == static_cast<ulong>(state().windowSystemTimestamp) );
 }
 
 void

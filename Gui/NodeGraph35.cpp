@@ -26,6 +26,7 @@
 #include "NodeGraph.h"
 #include "NodeGraphPrivate.h"
 
+#include <algorithm> // any_of
 #include <cmath>
 #include <stdexcept>
 
@@ -41,6 +42,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/KnobSerialization.h" // createDefaultValueForParam
 #include "Engine/Node.h"
+#include "Engine/NodeUpgrade.h" // isNodeUpgradable
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
 #include "Engine/FileSystemModel.h"
@@ -71,8 +73,9 @@ NodeGraph::getFullSceneScreenShot()
     // Make sure the visible rect is included in the scene rect
     sceneR = sceneR.united(viewRect);
 
-    int navWidth = std::ceil(width() * NATRON_NAVIGATOR_BASE_WIDTH);
-    int navHeight = std::ceil(height() * NATRON_NAVIGATOR_BASE_HEIGHT);
+    const QSize navSize = navigatorSize( size() );
+    const int navWidth = navSize.width();
+    const int navHeight = navSize.height();
 
     // Make sceneR and viewRect keep the same aspect ratio as the navigator
     double scaleFactor = 1.;
@@ -182,6 +185,13 @@ NodeGraph::moveToTrash(NodeGui* node)
         if (it->get() == node) {
             (*it)->setUserSelected(false);
             _imp->_selection.erase(it);
+            break;
+        }
+    }
+    for (NodesGuiList::iterator it = _imp->_selectionBeforePress.begin();
+         it != _imp->_selectionBeforePress.end(); ++it) {
+        if (it->get() == node) {
+            _imp->_selectionBeforePress.erase(it);
             break;
         }
     }
@@ -328,7 +338,7 @@ NodeGraph::showMenu(const QPoint & pos)
     _imp->_menu->clear();
 
     QAction* createNode = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphCreateNode,
-                                                  kShortcutDescActionGraphCreateNode, _imp->_menu);
+                                                 kShortcutDescActionGraphCreateNode, _imp->_menu);
     _imp->_menu->addAction(createNode);
 
 
@@ -410,6 +420,48 @@ NodeGraph::showMenu(const QPoint & pos)
     selectSimilarAction->setEnabled( !_imp->_selection.empty() );
     QObject::connect( selectSimilarAction, SIGNAL(triggered()), this, SLOT(selectSimilarNodes()) );
     editMenu->addAction(selectSimilarAction);
+
+    QAction* selectUpstreamAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectUpstream,
+                                                           kShortcutDescActionGraphSelectUpstream, editMenu);
+    selectUpstreamAction->setEnabled( !_imp->_selection.empty() );
+    QObject::connect( selectUpstreamAction, SIGNAL(triggered()), this, SLOT(selectUpstreamNodes()) );
+    editMenu->addAction(selectUpstreamAction);
+
+    QAction* selectDownstreamAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDownstream,
+                                                             kShortcutDescActionGraphSelectDownstream, editMenu);
+    selectDownstreamAction->setEnabled( !_imp->_selection.empty() );
+    QObject::connect( selectDownstreamAction, SIGNAL(triggered()), this, SLOT(selectDownstreamNodes()) );
+    editMenu->addAction(selectDownstreamAction);
+
+    QAction* selectConnectedAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectConnected,
+                                                            kShortcutDescActionGraphSelectConnected, editMenu);
+    selectConnectedAction->setEnabled( !_imp->_selection.empty() );
+    QObject::connect( selectConnectedAction, SIGNAL(triggered()), this, SLOT(selectConnectedNodes()) );
+    editMenu->addAction(selectConnectedAction);
+
+    // (#2994) a selected node whose plug-in or PyPlug has a newer version installed, which it can get
+    QAction* upgradeAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphUpgradeNodes,
+                                                    kShortcutDescActionGraphUpgradeNodes, editMenu);
+    bool upgradable = false;
+    for (NodesGuiList::const_iterator it = _imp->_selection.begin(); !upgradable && it != _imp->_selection.end(); ++it) {
+        upgradable = isNodeUpgradable( (*it)->getNode() );
+    }
+    upgradeAction->setEnabled(upgradable);
+    QObject::connect( upgradeAction, SIGNAL(triggered()), this, SLOT(upgradeSelectedNodes()) );
+    editMenu->addAction(upgradeAction);
+
+    QAction* replaceAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphReplaceNode,
+                                                    kShortcutDescActionGraphReplaceNode, editMenu);
+    replaceAction->setEnabled( (_imp->_selection.size() == 1) && isNodeReplaceable( _imp->_selection.front()->getNode() ) );
+    editMenu->addAction(replaceAction);
+
+    QAction* readWrittenFilesAction = new ActionWithShortcut(kShortcutGroupNodegraph, kShortcutIDActionGraphReadWrittenFiles,
+                                                             kShortcutDescActionGraphReadWrittenFiles, editMenu);
+    readWrittenFilesAction->setEnabled( std::any_of( _imp->_selection.begin(), _imp->_selection.end(), [](const NodeGuiPtr& n) {
+        return !getWrittenFile( n->getNode() ).empty();
+    } ) );
+    QObject::connect( readWrittenFilesAction, SIGNAL(triggered()), this, SLOT(createReadNodesFromSelectedWriteNodes()) );
+    editMenu->addAction(readWrittenFilesAction);
 
 
     //QFont font(appFont,appFontSize);
@@ -499,7 +551,7 @@ NodeGraph::showMenu(const QPoint & pos)
     _imp->_menu->addSeparator();
 
     std::list<ToolButton*> orederedToolButtons = getGui()->getToolButtonsOrdered();
-    for (std::list<ToolButton*>::iterator it = orederedToolButtons.begin(); it != orederedToolButtons.end(); ++it) {
+    for (std::list<ToolButton * >::iterator it = orederedToolButtons.begin(); it != orederedToolButtons.end(); ++it) {
         (*it)->getMenu()->setIcon( (*it)->getMenuIcon() );
         _imp->_menu->addAction( (*it)->getMenu()->menuAction() );
     }
@@ -514,6 +566,8 @@ NodeGraph::showMenu(const QPoint & pos)
         popFindDialog();
     } else if (ret == createNode) {
         popCreateNodeDialog();
+    } else if (ret == replaceAction) {
+        replaceSelectedNode();
     } else if (ret == duplicateAction) {
         duplicateSelectedNodes(scenePos);
     } else if (ret == cloneAction) {

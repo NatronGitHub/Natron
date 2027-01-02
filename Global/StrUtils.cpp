@@ -139,6 +139,9 @@ namespace StrUtils {
     } // is_utf8
     
     /*Converts a std::string to wide string*/
+    // UTF-8 to UTF-16 on Windows, to UTF-32 elsewhere (wchar_t), whatever the C locale is: natron-python converts its
+    // Python home and arguments before anything sets a locale. An invalid sequence gives U+FFFD, as on Windows
+    // (MultiByteToWideChar without MB_ERR_INVALID_CHARS).
     std::wstring
             utf8_to_utf16(const std::string & str)
     {
@@ -152,27 +155,59 @@ namespace StrUtils {
         return native;
 
 #else
+        static_assert(sizeof(wchar_t) == 4, "wchar_t holds a code point outside Windows");
         std::wstring dest;
-        size_t max = str.size() * 4;
-        mbtowc (NULL, NULL, max);  /* reset mbtowc */
-
-        const char* cstr = str.c_str();
-
-        while (max > 0) {
-            wchar_t w;
-            size_t length = mbtowc(&w, cstr, max);
-            if (length < 1) {
-                break;
+        dest.reserve( str.size() );
+        const std::size_t n = str.size();
+        std::size_t i = 0;
+        while (i < n) {
+            const unsigned char c = static_cast<unsigned char>(str[i]);
+            if (c < 0x80) {
+                dest.push_back( static_cast<wchar_t>(c) );
+                ++i;
+                continue;
             }
-            dest.push_back(w);
-            cstr += length;
-            max -= length;
+            // the length of the sequence, its first bits, and the smallest code point it may encode (no overlong form)
+            std::size_t len;
+            char32_t cp;
+            char32_t min;
+            if ( (c >= 0xC2) && (c <= 0xDF) ) {
+                len = 2;
+                cp = c & 0x1F;
+                min = 0x80;
+            } else if ( (c >= 0xE0) && (c <= 0xEF) ) {
+                len = 3;
+                cp = c & 0x0F;
+                min = 0x800;
+            } else if ( (c >= 0xF0) && (c <= 0xF4) ) {
+                len = 4;
+                cp = c & 0x07;
+                min = 0x10000;
+            } else {
+                dest.push_back(L'\xFFFD');
+                ++i;
+                continue;
+            }
+            std::size_t k = 1;
+            while ( (k < len) && (i + k < n) && ( (static_cast<unsigned char>(str[i + k]) & 0xC0) == 0x80 ) ) {
+                cp = (cp << 6) | (static_cast<unsigned char>(str[i + k]) & 0x3F);
+                ++k;
+            }
+            if ( (k < len) || (cp < min) || (cp > 0x10FFFF) || ( (cp >= 0xD800) && (cp <= 0xDFFF) ) ) {
+                // a truncated, overlong or out-of-range sequence: one U+FFFD for the bytes read
+                dest.push_back(L'\xFFFD');
+            } else {
+                dest.push_back( static_cast<wchar_t>(cp) );
+            }
+            i += k;
         }
 
         return dest;
 #endif
     } // utf8_to_utf16
 
+    // UTF-16 (Windows) or UTF-32 (elsewhere) to UTF-8, whatever the C locale is; a code point that is not valid
+    // (a surrogate, or past U+10FFFF) gives U+FFFD
     std::string
             utf16_to_utf8 (const std::wstring& str)
     {
@@ -185,17 +220,29 @@ namespace StrUtils {
         return utf8;
 #else
         std::string utf8;
-        for (std::size_t i = 0; i < str.size(); ++i) {
-            char c[MB_LEN_MAX];
-            int nbBytes = wctomb(c, str[i]);
-            if (nbBytes > 0) {
-                for (int j = 0; j < nbBytes; ++j) {
-                    utf8.push_back(c[j]);
-                }
+        utf8.reserve( str.size() );
+        for (const wchar_t w : str) {
+            char32_t cp = static_cast<char32_t>(w);
+            if ( (cp > 0x10FFFF) || ( (cp >= 0xD800) && (cp <= 0xDFFF) ) ) {
+                cp = 0xFFFD;
+            }
+            if (cp < 0x80) {
+                utf8.push_back( static_cast<char>(cp) );
+            } else if (cp < 0x800) {
+                utf8.push_back( static_cast<char>( 0xC0 | (cp >> 6) ) );
+                utf8.push_back( static_cast<char>( 0x80 | (cp & 0x3F) ) );
+            } else if (cp < 0x10000) {
+                utf8.push_back( static_cast<char>( 0xE0 | (cp >> 12) ) );
+                utf8.push_back( static_cast<char>( 0x80 | ( (cp >> 6) & 0x3F ) ) );
+                utf8.push_back( static_cast<char>( 0x80 | (cp & 0x3F) ) );
             } else {
-                break;
+                utf8.push_back( static_cast<char>( 0xF0 | (cp >> 18) ) );
+                utf8.push_back( static_cast<char>( 0x80 | ( (cp >> 12) & 0x3F ) ) );
+                utf8.push_back( static_cast<char>( 0x80 | ( (cp >> 6) & 0x3F ) ) );
+                utf8.push_back( static_cast<char>( 0x80 | (cp & 0x3F) ) );
             }
         }
+
         return utf8;
 #endif
     } // utf16_to_utf8
@@ -377,6 +424,33 @@ namespace StrUtils {
         }
 #endif
         return pathName;
+    }
+
+    bool isPathSeparator(char c)
+    {
+#if defined(__NATRON_WIN32__)
+        return (c == '/') || (c == '\\');
+#else
+        return c == '/'; // a backslash is a character of file names
+#endif
+    }
+
+    bool isRootFolder(const std::string &path)
+    {
+        const std::size_t n = path.size();
+
+        return n && isPathSeparator(path[n - 1]) && ( (n == 1) || ( (n == 3) && (path[1] == ':') ) );
+    }
+
+    std::string withoutTrailingSeparators(const std::string &folder)
+    {
+        std::string result = folder;
+
+        while ( (result.size() > 1) && isPathSeparator(result[result.size() - 1]) && !isRootFolder(result) ) {
+            result.erase(result.size() - 1);
+        }
+
+        return result;
     }
 
     std::string fromNativeSeparators(const std::string &pathName)

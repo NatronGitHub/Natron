@@ -14,8 +14,7 @@ from natrontest import *
 QtCore, QtGui, QtWidgets = qt_modules()
 
 ROTO = "fr.inria.built-in.Roto"
-require_plugin(GENERATOR)
-require_plugin("net.sf.openfx.RotoPlugin")
+require_plugin(GENERATOR, "net.sf.openfx.RotoPlugin")
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)
@@ -85,28 +84,29 @@ def native(portable):
 recorder = line_edit("Type to set shortcut")
 alternative = line_edit("Type to set an alternative shortcut")
 window = recorder.window()
+# the rows are read through the model, with no QTreeWidgetItem wrapper (see tree_rows())
 trees = [t for t in window.findChildren(QtWidgets.QTreeWidget)
-         if t.findItems("Nudge Left", QtCore.Qt.MatchExactly | QtCore.Qt.MatchRecursive, 0)]
+         if any(text == "Nudge Left" for text, _ in tree_rows(t))]
 check(len(trees) == 1, "the shortcuts tree of the Preferences: %d" % len(trees))
 tree = trees[0]
 
 
-def find_child(item, text):
-    """The descendant of item with this text in column 0, or None (walking down, by index)."""
-    for i in range(item.childCount()):
-        child = item.child(i)
-        found = child if child.text(0) == text else find_child(child, text)
-        if found is not None:
-            return found
-    return None
+def under(index, ancestor):
+    """Whether the row at index is below the row at ancestor."""
+    index = index.parent()
+    while index.isValid():
+        if index == ancestor:
+            return True
+        index = index.parent()
+    return False
 
 
-groups = [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
-roto_groups = [g for g in groups if g.text(0) == "Roto Viewer Interface"]
-check(len(roto_groups) == 1, "the Roto group of the shortcuts: %r" % [g.text(0) for g in groups])
-nudges = [n for n in [find_child(roto_groups[0], "Nudge Left")] if n is not None]
-check(len(nudges) == 1, "Nudge Left in the Roto Viewer Interface group of the shortcuts")
-tree.setCurrentItem(nudges[0])
+groups = [(text, index) for text, index in tree_rows(tree) if not index.parent().isValid()]
+roto_groups = [index for text, index in groups if text == "Roto Viewer Interface"]
+check(len(roto_groups) == 1, "the Roto group of the shortcuts: %r" % sorted(text for text, _ in groups))
+nudges = [index for text, index in tree_rows(tree) if text == "Nudge Left" and under(index, roto_groups[0])]
+check(len(nudges) == 1, "Nudge Left in the Roto Viewer Interface group of the shortcuts: %d" % len(nudges))
+tree.setCurrentIndex(nudges[0])
 wait_idle()
 check(recorder.text() == native("Num+4"), "Nudge Left shows %r, expected %r" % (recorder.text(), native("Num+4")))
 

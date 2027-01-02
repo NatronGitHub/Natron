@@ -53,6 +53,13 @@ megabytes(unsigned long long bytes)
     return std::to_string(bytes >> 20) + " MB";
 }
 
+/// the CUDA version of the driver, e.g. "12.4"
+std::string
+driverVersion(const CU::DeviceInfo& d)
+{
+    return std::to_string(d.driverVersion / 1000) + '.' + std::to_string( (d.driverVersion % 1000) / 10 );
+}
+
 GPUDeviceInfo
 deviceInfo(const CU::DeviceInfo& d)
 {
@@ -66,7 +73,7 @@ deviceInfo(const CU::DeviceInfo& d)
     details << "<p><b>" << d.name << "</b><br/>"
             << "Compute capability " << d.computeMajor << '.' << d.computeMinor << ", " << megabytes(d.totalMem)
             << "<br/>PCI " << d.pciBusId << ", " << d.uuid
-            << "<br/>CUDA driver " << d.driverVersion / 1000 << '.' << (d.driverVersion % 1000) / 10 << "</p>";
+            << "<br/>CUDA driver " << driverVersion(d) << "</p>";
     info.details = details.str();
     info.memBytes = static_cast<std::int64_t>(d.totalMem);
 
@@ -143,11 +150,9 @@ public:
                                              OFX::Host::ImageEffect::Image* image,
                                              const OfxRectI& renderWindow) override
     {
-        OFX::Host::ImageEffect::Image* output = image ? _session->setOutput(clip, *image, renderWindow) : nullptr;
-
-        keepOutput(image, output != nullptr);
-
-        return output;
+        return setOutputKept(image, [&](OFX::Host::ImageEffect::Image & i) {
+            return _session->setOutput(clip, i, renderWindow);
+        });
     }
 
     OFX::Host::ImageEffect::Image* getImage(OFX::Host::ImageEffect::ClipInstance& clip,
@@ -157,7 +162,7 @@ public:
     }
 
     bool readOutput() override { return _session->readOutput(); }
-    bool failed() const override { return _session->failed(); }
+    bool apiFailed() const override { return _session->failed(); }
     OFX::Host::ImageEffect::GPURenderScope::API scopeApi() const override { return OFX::Host::ImageEffect::GPURenderScope::API::CUDA; }
     // the CUstream, nullptr if the plug-in or the host doesn't support streams (then the session opened none)
     void* nativeQueue() const override { return _session->stream().native(); }
@@ -192,6 +197,7 @@ public:
         std::vector<GPUDeviceInfo> devices;
         for (const CU::DeviceInfo& d : listed) {
             devices.push_back( deviceInfo(d) );
+            log( OFX::Host::LogLevel::Info, d.name + ": found (CUDA driver " + driverVersion(d) + ")" );
         }
         _devices.reset(listed);
         setDevices(devices);

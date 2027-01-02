@@ -244,7 +244,9 @@ KnobGui::onRemoveAnimationActionTriggered()
     pushUndoCommand( new RemoveKeysCommand(getGui()->getCurveEditor()->getCurveWidget(),
                                            toRemove) );
     //refresh the gui so it doesn't indicate the parameter is animated anymore
-    updateGUI(dim);
+    if (!_imp->widgetsDeferred) {
+        updateGUI(dim);
+    }
 }
 
 void
@@ -334,13 +336,14 @@ void
 KnobGui::setKeyframe(double time,
                      const KeyFrame& key,
                      int dimension,
-                     ViewSpec view)
+                     ViewSpec view,
+                     ValueChangedReasonEnum reason)
 {
     KnobIPtr knob = getKnob();
 
     assert( knob->getHolder()->getApp() );
 
-    bool keyAdded = knob->onKeyFrameSet(time, view, key, dimension);
+    bool keyAdded = knob->setKeyFrame(key, view, dimension, reason);
     Q_EMIT keyFrameSet();
     if ( !knob->getIsSecret() && keyAdded && knob->isDeclaredByPlugin() ) {
         knob->getHolder()->getApp()->addKeyframeIndicator(time);
@@ -366,27 +369,9 @@ KnobGui::onSetKeyActionTriggered()
             std::list<CurveGuiPtr> curves = getGui()->getCurveEditor()->findCurve(thisShared, i);
             for (std::list<CurveGuiPtr>::iterator it = curves.begin(); it != curves.end(); ++it) {
                 AddKeysCommand::KeyToAdd keyToAdd;
-                KeyFrame kf;
-                kf.setTime(time);
-                KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
-                KnobBoolBase* isBool = dynamic_cast<KnobBoolBase*>( knob.get() );
-                AnimatingKnobStringHelper* isString = dynamic_cast<AnimatingKnobStringHelper*>( knob.get() );
-                KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>( knob.get() );
-
-                if (isInt) {
-                    kf.setValue( isInt->getValue(i) );
-                } else if (isBool) {
-                    kf.setValue( isBool->getValue(i) );
-                } else if (isDouble) {
-                    kf.setValue( isDouble->getValue(i) );
-                } else if (isString) {
-                    std::string v = isString->getValue(i);
-                    double dv;
-                    isString->stringToKeyFrameValue(time, ViewIdx(0), v, &dv);
-                    kf.setValue(dv);
-                }
-
-                keyToAdd.keyframes.push_back(kf);
+                // the value there, with the interpolation of the param's new keyframes, or that of the keyframe there
+                // (Set Key on all the dimensions, one of them with a keyframe)
+                keyToAdd.keyframes.push_back( knob->keyFrameForSetKey(time, ViewIdx(0), i) );
                 keyToAdd.curveUI = *it;
                 keyToAdd.knobUI = thisShared;
                 keyToAdd.dimension = i;
@@ -417,7 +402,9 @@ KnobGui::removeKeyFrame(double time,
     if ( !knob->getIsSecret() ) {
         knob->getHolder()->getApp()->removeKeyFrameIndicator(time);
     }
-    updateGUI(dimension);
+    if (!_imp->widgetsDeferred) {
+        updateGUI(dimension);
+    }
 }
 
 void
@@ -465,7 +452,9 @@ KnobGui::removeKeyframes(const std::vector<KeyFrame>& keys,
        }*/
 
     Q_EMIT keyFrameRemoved();
-    updateGUI(dimension);
+    if (!_imp->widgetsDeferred) {
+        updateGUI(dimension);
+    }
 }
 
 QString
@@ -611,7 +600,9 @@ KnobGui::getKnobsCountOnSameLine() const
 void
 KnobGui::hide()
 {
-    if (!_imp->customInteract) {
+    if (_imp->widgetsDeferred) {
+        // only the reserved row (field and labelContainer) exists
+    } else if (!_imp->customInteract) {
         _hide();
     } else {
         _imp->customInteract->hide();
@@ -669,6 +660,10 @@ KnobGui::show(int /*index*/)
     if ( !getGui() ) {
         return;
     }
+    if (_imp->widgetsDeferred && !_imp->guiRemoved) {
+        // the first time the param is shown (by setSecret(), or by its group when it opens)
+        _imp->container->createDeferredKnobWidgets( shared_from_this() );
+    }
     if (!_imp->customInteract) {
         _show();
     } else {
@@ -700,7 +695,12 @@ KnobGui::show(int /*index*/)
 int
 KnobGui::getActualIndexInLayout() const
 {
-    QWidget* parent = isLabelOnSameColumn() ? _imp->labelContainer->parentWidget() : _imp->field->parentWidget();
+    // none after removeGui()
+    QWidget* container = isLabelOnSameColumn() ? _imp->labelContainer : _imp->field;
+    if (!container) {
+        return -1;
+    }
+    QWidget* parent = container->parentWidget();
 
     if (!parent) {
         return -1;
@@ -742,12 +742,14 @@ KnobGui::setEnabledSlot()
     if ( !getGui() ) {
         return;
     }
-    if (!_imp->customInteract) {
+    if (!_imp->customInteract && !_imp->widgetsDeferred) {
         setEnabled();
     }
     KnobIPtr knob = getKnob();
     if (_imp->descriptionLabel) {
         _imp->descriptionLabel->setReadOnly( !knob->isEnabled(0) );
+        // a linked parameter (slaveTo() disables the linked dimensions): readable, in italic
+        _imp->descriptionLabel->setLinked( knob->isSlave(0) );
     }
     KnobGuiPtr thisShared = shared_from_this();
     if ( knob->getHolder() && knob->getHolder()->getApp() ) {
@@ -765,6 +767,12 @@ QWidget*
 KnobGui::getFieldContainer() const
 {
     return _imp->field;
+}
+
+QWidget*
+KnobGui::getLabelContainer() const
+{
+    return _imp->labelContainer;
 }
 
 NATRON_NAMESPACE_EXIT

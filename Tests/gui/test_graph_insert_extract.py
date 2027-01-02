@@ -17,6 +17,9 @@ def check_chain(expected, what):
         check(got == up, "%s: the input of %s is %r, not %r" % (what, down, got, up))
 
 
+give_graph_room()  # room for the nodes and the drags on a small screen
+# the Viewer node is at the centre of the view when the project opens: on a small screen, where C goes; out of the way
+viewer_node(app).setPosition(200, 500)
 a = dot("A", 0, 0)
 b = dot("B", 0, 400)
 c = dot("C", 400, 200)

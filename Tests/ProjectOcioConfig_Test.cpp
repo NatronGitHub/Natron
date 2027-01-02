@@ -24,6 +24,7 @@
 
 #include "Global/Macros.h"
 
+#include <cstdlib>
 #include <map>
 #include <vector>
 #include <memory>
@@ -49,6 +50,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
+#include "Global/ProcInfo.h"
 
 #include "TestUtils.h"
 
@@ -72,7 +74,7 @@ public:
     OcioConfigScope()
         : _settings( appPTR->getCurrentSettings() )
         , _hadEnv( qEnvironmentVariableIsSet(NATRON_OCIO_ENV_VAR_NAME) )
-        , _env( QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ) )
+        , _env( qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME) )
         , _envAtStartup( _settings->getOcioEnvAtStartup() )
         , _envAtStartupInherited( _settings->isOcioEnvAtStartupInherited() )
         , _menu( _settings->getKnobByNameAndType<KnobChoice>("ocioConfig") )
@@ -217,10 +219,11 @@ private:
     bool _ok = false;
 };
 
+// (from the wide environment on Windows, as Natron sets it)
 QString
 currentOcioConfig()
 {
-    return QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    return qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
 }
 
 std::string
@@ -1372,4 +1375,91 @@ TEST(ProjectOcioConfig, ProcessStartedByNatronInheritsOcioAtStartup)
             qunsetenv(names[i]);
         }
     }
+}
+
+// A configuration in a folder whose name is not ASCII (e.g. under a user folder named with an accent) keeps its
+// characters in OCIO and in the variables that the processes that Natron starts read (#1081): on Windows, Natron set
+// them in the ANSI code page, and OpenColorIO, which reads the wide environment, got other characters
+TEST(ProjectOcioConfig, ConfigInNonAsciiFolderKeepsItsCharacters)
+{
+    OcioConfigScope scope;
+    QTemporaryDir tmp;
+
+    ASSERT_TRUE( tmp.isValid() );
+    // "OCIO \xc3\xa9\xe6\x97\xa5\xe6\x9c\xac": "OCIO é日本" in UTF-8 (not a u8 literal: char8_t in C++20)
+    const QString dir = tmp.path() + QString::fromUtf8("/OCIO \xc3\xa9\xe6\x97\xa5\xe6\x9c\xac");
+    const QString file = dir + QString::fromUtf8("/config.ocio");
+    ASSERT_TRUE( QDir().mkpath(dir) );
+    ASSERT_TRUE( NatronTest::writeFile( file, QByteArray("ocio_profile_version: 2\n") ) );
+    const QString marked = QString::fromUtf8("=") + file;
+    const char* const names[] = { "NATRON_OCIO_AT_STARTUP", "NATRON_OCIO_SET_BY_NATRON" };
+    // each variable as it was, restored on every path out of the test, a failed ASSERT included (OCIO: scope)
+    class RestoreVariable
+    {
+    public:
+        explicit RestoreVariable(const char* name)
+            : _name(name)
+            , _had( qEnvironmentVariableIsSet(name) )
+            , _value( qEnvironmentVariable(name) )
+        {
+        }
+
+        ~RestoreVariable()
+        {
+            if (_had) {
+                ProcInfo::putenv_wrapper( _name, _value.toStdString() );
+            } else {
+                qunsetenv(_name);
+            }
+        }
+
+        RestoreVariable(const RestoreVariable&) = delete;
+        RestoreVariable& operator=(const RestoreVariable&) = delete;
+
+    private:
+        const char* const _name;
+        const bool _had;
+        const QString _value;
+    };
+    const RestoreVariable atStartup(names[0]);
+    const RestoreVariable setByNatron(names[1]);
+
+    appPTR->getCurrentSettings()->setCurrentOcioConfig(file);
+    EXPECT_EQ( file.toStdString(), currentOcioConfig().toStdString() );
+    EXPECT_EQ( marked.toStdString(), qEnvironmentVariable(names[1]).toStdString() );
+#ifdef __NATRON_WIN32__
+    // what OpenColorIO and the child processes read
+    const wchar_t* wide = _wgetenv(L"OCIO");
+    ASSERT_NE( nullptr, wide );
+    EXPECT_TRUE( file.toStdWString() == wide );
+#endif
+    // a process that Natron started, whose first process had that configuration at its startup, reads it back
+    ProcInfo::putenv_wrapper( names[0], marked.toStdString() );
+    {
+        const SettingsPtr settings = std::make_shared<Settings>();
+        EXPECT_EQ( file.toStdString(), settings->getOcioEnvAtStartup().toStdString() );
+        EXPECT_TRUE( settings->isOcioEnvAtStartupInherited() );
+    }
+}
+
+// A configuration in a root folder: [OCIO] is the root, with its separator (the final "/" was removed, which left
+// [OCIO] "", so that the project kept the [OCIO] of the previous configuration, or "D:" for the root of drive D); the
+// final "/" of another folder still goes. The file needn't exist: Settings::setCurrentOcioConfig() only sets $OCIO and
+// the [OCIO] project path.
+TEST(ProjectOcioConfig, ConfigInARootFolder)
+{
+    OcioConfigScope scope;
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    for (const QString& root : { QDir::rootPath(), QString::fromUtf8("D:/") }) {
+        appPTR->getCurrentSettings()->setCurrentOcioConfig( root + QString::fromUtf8("config.ocio") );
+        EXPECT_EQ( root.toStdString(), ocioProjectPath(project) );
+    }
+    // another folder loses its final "/" only, as in 2.5: on Windows, a final backslash stays, which the values that
+    // 2.5 saved in that folder need ([OCIO]luts/a.cube)
+    appPTR->getCurrentSettings()->setCurrentOcioConfig( QString::fromUtf8("/NatronTest/ocio/config.ocio") );
+    EXPECT_EQ( std::string("/NatronTest/ocio"), ocioProjectPath(project) );
+#ifdef __NATRON_WIN32__
+    appPTR->getCurrentSettings()->setCurrentOcioConfig( QString::fromUtf8("C:\\ocio\\config.ocio") );
+    EXPECT_EQ( std::string("C:\\ocio\\"), ocioProjectPath(project) );
+#endif
 }

@@ -20,8 +20,8 @@
 #define NATRON_TESTS_TESTUTILS_H
 
 // Helpers shared by the tests (Tests/*_Test.cpp): skipping a test, the plug-ins it needs, the nodes
-// it creates and the project it changes, reading and writing files, OpenGL rendering, a deadlock watchdog
-// and a joining thread. The helpers for the OFX test plug-ins are in OfxTestPlugin.h.
+// it creates and the project it changes, reading and writing files, OpenGL rendering, a deadlock watchdog,
+// a joining thread and the death-test style. The helpers for the OFX test plug-ins are in OfxTestPlugin.h.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -31,6 +31,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -39,6 +40,7 @@
 #include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <iterator>
 #include <list>
 #include <map>
 #include <memory>
@@ -59,9 +61,20 @@
 
 #include <gtest/gtest.h>
 
+// RUNNING_ON_VALGRIND, where valgrind's header was there at build time (the Linux SDK, whose packages run the tests
+// under valgrind)
+#if defined(__has_include)
+#if __has_include(<valgrind/valgrind.h>)
+#include <valgrind/valgrind.h>
+#endif
+#endif
+
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/Curve.h"
+#include "Engine/EffectInstance.h"
+#include "Engine/KnobGuiI.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
 #include "Engine/LogEntry.h"
@@ -75,6 +88,22 @@
 #include "Engine/ViewerInstance.h"
 
 namespace NatronTest {
+// Whether the tests run under valgrind, which runs one thread at a time, for whole time slices: there, a race test
+// whose thread loops without blocking while another one must progress gives it the turn, or the other one barely runs
+// (false where valgrind's header was not there at build time). A short sleep always gives it; a yield may not, unless
+// valgrind runs with its fair scheduler (--fair-sched=yes, as the package script does: tools/jenkins/common.sh).
+inline bool
+runningOnValgrind()
+{
+#ifdef RUNNING_ON_VALGRIND
+
+    return RUNNING_ON_VALGRIND != 0;
+#else
+
+    return false;
+#endif
+}
+
 // The name of the current test, "Suite.Name" (empty outside a test, e.g. in an environment set-up)
 inline std::string
 currentTestName()
@@ -83,6 +112,31 @@ currentTestName()
 
     return info ? std::string( info->test_suite_name() ) + '.' + info->name() : std::string();
 }
+
+// For the scope of the object, death tests run in a new process ("threadsafe"), not in a fork() of this one, which
+// has threads (on Windows, the only style)
+class ThreadsafeDeathTests
+{
+public:
+    ThreadsafeDeathTests()
+        : _style( GTEST_FLAG_GET(death_test_style) )
+    {
+        GTEST_FLAG_SET(death_test_style, "threadsafe");
+    }
+
+    ~ThreadsafeDeathTests()
+    {
+        GTEST_FLAG_SET(death_test_style, _style);
+    }
+
+    ThreadsafeDeathTests(const ThreadsafeDeathTests&) = delete;
+    ThreadsafeDeathTests& operator=(const ThreadsafeDeathTests&) = delete;
+    ThreadsafeDeathTests(ThreadsafeDeathTests&&) = delete;
+    ThreadsafeDeathTests& operator=(ThreadsafeDeathTests&&) = delete;
+
+private:
+    const std::string _style;
+};
 
 // Says that the current test did not run, and why: google-test reports it as skipped ("[  SKIPPED ]",
 // with the reason), not as passed, unless it also failed. GTEST_SKIP() returns only from this function,
@@ -121,8 +175,8 @@ growsLinearly(unsigned long long smallCount,
     }
     if (largeCount > budget) {
         return testing::AssertionFailure() << "the count went from " << smallCount << " to " << largeCount
-                                           << " for a graph " << kGrowthSizeRatio << " times larger (budget: " << budget
-                                           << ")";
+               << " for a graph " << kGrowthSizeRatio << " times larger (budget: " << budget
+               << ")";
     }
 
     return testing::AssertionSuccess();
@@ -154,21 +208,64 @@ isPluginAvailable(const std::string& pluginID)
     }
 }
 
-// false, and the test is skipped, if one of the plug-ins was not loaded. bundle says where they come
-// from, e.g. "openfx-misc".
+// false, and the test is skipped, if one of the plug-ins was not loaded: the skip message names each one that is
+// missing. bundle says where they come from, e.g. "openfx-misc".
+[[nodiscard]] inline bool
+requirePlugins(const std::vector<const char*>& pluginIDs,
+               const char* bundle)
+{
+    std::string missing;
+    int missingCount = 0;
+
+    for (const char * id : pluginIDs) {
+        if ( !isPluginAvailable(id) ) {
+            missing += (missingCount ? ", " : "") + std::string(id);
+            ++missingCount;
+        }
+    }
+    if (missingCount) {
+        skip( std::string(missingCount == 1 ? "plug-in " : "plug-ins ") + missing + " not found (needs " + bundle +
+              " in OFX_PLUGIN_PATH)" );
+
+        return false;
+    }
+
+    return true;
+}
+
 [[nodiscard]] inline bool
 requirePlugins(std::initializer_list<const char*> pluginIDs,
                const char* bundle)
 {
-    for (const char* id : pluginIDs) {
-        if ( !isPluginAvailable(id) ) {
-            skip(std::string("plug-in ") + id + " not found (needs " + bundle + " in OFX_PLUGIN_PATH)");
+    return requirePlugins(std::vector<const char*>(pluginIDs), bundle);
+}
 
+// The plug-ins that a Tracker node needs: it creates internal Transform and CornerPin nodes, of openfx-misc
+constexpr const char* kTrackerPluginIDs[] = { PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN };
+
+// true if the host loaded the plug-ins that a Tracker node needs (kTrackerPluginIDs)
+inline bool
+areTrackerPluginsAvailable()
+{
+    for (const char * id : kTrackerPluginIDs) {
+        if ( !isPluginAvailable(id) ) {
             return false;
         }
     }
 
     return true;
+}
+
+// requirePlugins() for a test that makes a Tracker node: false, and the test is skipped, if one of the plug-ins it
+// needs (kTrackerPluginIDs) or of otherPluginIDs (from openfx-misc too) was not loaded
+[[nodiscard]] inline bool
+requireTrackerPlugins(std::initializer_list<const char*> otherPluginIDs = {})
+{
+    std::vector<const char*> pluginIDs( std::begin(kTrackerPluginIDs), std::end(kTrackerPluginIDs) );
+
+    pluginIDs.insert( pluginIDs.end(), otherPluginIDs.begin(), otherPluginIDs.end() );
+
+    return requirePlugins(pluginIDs, "openfx-misc");
 }
 
 // false, and the test is skipped, if the session has no OpenColorIO configuration: OCIO was not set when the tests
@@ -218,6 +315,22 @@ createNode(const std::string& pluginID,
     args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
 
     return app->createNode(args);
+}
+
+// The input of node whose label is label; -1, and the test fails, if none. Node::connectInput() and
+// replaceInput() require a valid input (asserted): check the result first.
+inline int
+inputNamed(const NATRON_NAMESPACE::NodePtr& node,
+           const std::string& label)
+{
+    for (int i = 0; i < node->getNInputs(); ++i) {
+        if (node->getInputLabel(i) == label) {
+            return i;
+        }
+    }
+    ADD_FAILURE() << node->getScriptName_mt_safe() << " (" << node->getPluginID() << ") has no input " << label;
+
+    return -1;
 }
 
 // The Viewer plug-in is not registered in background mode (AppManager::loadBuiltinNodePlugins()): the tests register
@@ -628,8 +741,8 @@ withoutKeyframeIDs(std::string xml)
 
 // false, and the test is skipped, if OpenGL rendering can't be enabled: no OpenGL renderer that can render. The
 // software renderers (e.g. Mesa's llvmpipe on the Linux CI) are refused unless NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1
-// (OpenGLRenderers::softwareAllowed(), #2083): then the "OpenGL Rendering" preference is hidden and
-// Settings::isOpenGLRenderingEnabled() is always false.
+// (OpenGLRenderers::softwareAllowed(), #2083): then Settings::isOpenGLRenderingEnabled() is
+// always false.
 [[nodiscard]] inline bool
 requireOpenGLRendering()
 {
@@ -664,32 +777,89 @@ requireOpenCLRendering()
     return true;
 }
 
-// Sets the rendering of a GPU API (Preferences/GPU Rendering, enable<API>Rendering: OpenGL by default) for the
-// lifetime of the object.
-// Changing that setting deletes the OpenFX plug-in load cache (Settings::onKnobValueChanged() calls
+// The GPU API order list with api above the CPU (at its default place among those that are), or without it: not used, also
+// by a plug-in that can't render on the CPU
+inline std::string
+withGPUApi(const std::string& list,
+           NATRON_NAMESPACE::GPUApi api,
+           bool allow)
+{
+    namespace List = NATRON_NAMESPACE::GPUApiList;
+    std::vector<std::string> ret;
+    for ( const QString& e : QString::fromStdString( list.empty() ? List::defaultList() : list ).split( QLatin1Char(',') ) ) {
+        ret.push_back( e.trimmed().toStdString() );
+    }
+    const auto found = std::find( ret.begin(), ret.end(), NATRON_NAMESPACE::gpuApiName(api) );
+    if ( allow && ( found < std::find(ret.begin(), ret.end(), List::kCPU) ) ) {
+        return list;
+    }
+    if ( found != ret.end() ) {
+        ret.erase(found);
+    }
+    if (!allow) {
+        return List::join(ret);
+    }
+    // before the first entry above the CPU that comes after api by default, or the CPU
+    const auto place = std::find_if(ret.begin(), ret.end(), [api](const std::string & e) {
+        for (NATRON_NAMESPACE::GPUApi other : NATRON_NAMESPACE::gpuApis()) {
+            if ( e == NATRON_NAMESPACE::gpuApiName(other) ) {
+                return other > api;
+            }
+        }
+
+        return e == List::kCPU;
+    });
+    ret.insert( place, NATRON_NAMESPACE::gpuApiName(api) );
+
+    return List::join(ret);
+}
+
+// The lines of NATRON_GPU_RENDER_LOG=1 (logGPURender(), logGPURenderFailed()) for the lifetime of the object
+struct ScopedGPURenderLog
+{
+    ScopedGPURenderLog() { NATRON_NAMESPACE::setGPURenderLogForTests(true); }
+
+    ~ScopedGPURenderLog() { NATRON_NAMESPACE::setGPURenderLogForTests(false); }
+
+    ScopedGPURenderLog(const ScopedGPURenderLog&) = delete;
+    ScopedGPURenderLog& operator=(const ScopedGPURenderLog&) = delete;
+};
+
+// Allows or refuses a GPU API (OpenGL by default) for the lifetime of the object, in Preferences > GPU Rendering: above
+// the CPU in the GPU API order, or not in it, with GPU Rendering enabled. The tests run in the background, where GPU Rendering
+// is off by default: then the first object refuses the other APIs.
+// Changing GPU Rendering deletes the OpenFX plug-in load cache (Settings::onKnobValueChanged() calls
 // AppManager::clearPluginsLoadedCache()). The cache files are saved first and written back afterwards:
 // the TestsOfxCache test (Tests/CMakeLists.txt) runs on the cache written by the full Tests run.
 class ScopedGPURendering
 {
 public:
     explicit ScopedGPURendering(NATRON_NAMESPACE::Settings::EnableOpenGLEnum value = NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled,
-                                const char* knobName = "enableOpenGLRendering")
-        : _knob( dynamic_cast<NATRON_NAMESPACE::KnobChoice*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName(knobName).get() ) )
-        , _savedValue(0)
+                                NATRON_NAMESPACE::GPUApi api = NATRON_NAMESPACE::GPUApi::OpenGL)
+        : _rendering( dynamic_cast<NATRON_NAMESPACE::KnobChoice*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName("enableGPURendering").get() ) )
+        , _order( dynamic_cast<NATRON_NAMESPACE::KnobString*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName(kGPUApiOrderKnobName).get() ) )
+        , _savedRendering(0)
         , _ofxCacheFiles()
     {
-        if (_knob) {
-            const QDir dir( ofxCacheDirPath() );
-            const QStringList files = dir.entryList(QDir::Files);
-            for (int i = 0; i < files.size(); ++i) {
-                QFile f( dir.absoluteFilePath(files[i]) );
-                if ( f.open(QIODevice::ReadOnly) ) {
-                    _ofxCacheFiles[files[i]] = f.readAll();
-                }
-            }
-            _savedValue = _knob->getValue();
-            _knob->setValue( (int)value );
+        if (!_rendering || !_order) {
+            ADD_FAILURE() << "no GPU preferences";
+
+            return;
         }
+        const QDir dir( ofxCacheDirPath() );
+        const QStringList files = dir.entryList(QDir::Files);
+        for (int i = 0; i < files.size(); ++i) {
+            QFile f( dir.absoluteFilePath(files[i]) );
+            if ( f.open(QIODevice::ReadOnly) ) {
+                _ofxCacheFiles[files[i]] = f.readAll();
+            }
+        }
+        _savedRendering = _rendering->getValue();
+        _savedOrder = _order->getValue();
+        const bool off = (_savedRendering != (int)NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled);
+        _order->setValue( withGPUApi( off ? NATRON_NAMESPACE::GPUApiList::kCPU : _savedOrder, api,
+                                                                 value == NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled ) );
+        _rendering->setValue( (int)NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled );
     }
 
     ScopedGPURendering(const ScopedGPURendering&) = delete;
@@ -697,11 +867,12 @@ public:
 
     ~ScopedGPURendering()
     {
-        if (!_knob) {
+        if (!_rendering || !_order) {
             return;
         }
         try {
-            _knob->setValue(_savedValue);
+            _rendering->setValue(_savedRendering);
+            _order->setValue(_savedOrder);
         } catch (const std::exception& e) {
             ADD_FAILURE() << "restoring the GPU rendering preference: " << e.what();
         }
@@ -729,12 +900,57 @@ private:
         return NATRON_NAMESPACE::appPTR->getDiskCacheLocation() + QString::fromUtf8("/OFXLoadCache");
     }
 
-    NATRON_NAMESPACE::KnobChoice* _knob;
-    int _savedValue;
+    NATRON_NAMESPACE::KnobChoice* _rendering;
+    NATRON_NAMESPACE::KnobString* _order;
+    int _savedRendering;
+    std::string _savedOrder;
     std::map<QString, QByteArray> _ofxCacheFiles;
 };
 
 typedef ScopedGPURendering ScopedOpenGLRendering;
+
+// Puts api above the CPU in the GPU API order of a node, or removes it, starting from the one that applies to it. False if the
+// node has no such parameter.
+[[nodiscard]] inline bool
+allowGPUApi(const NATRON_NAMESPACE::NodePtr& node,
+            NATRON_NAMESPACE::GPUApi api,
+            bool allow)
+{
+    NATRON_NAMESPACE::KnobStringPtr order = std::dynamic_pointer_cast<NATRON_NAMESPACE::KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+    if (!order) {
+        return false;
+    }
+    order->setValue( withGPUApi(node->getGPUApiOrderList(), api, allow) );
+
+    return true;
+}
+
+// The same for a plug-in, in the Preferences, for the lifetime of the object
+class ScopedPluginGPUApi
+{
+public:
+    ScopedPluginGPUApi(const std::string& pluginID,
+                       NATRON_NAMESPACE::GPUApi api,
+                       bool allow)
+        : _pluginID(pluginID)
+        , _saved( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getPluginGPUApiOrder(pluginID) )
+    {
+        const NATRON_NAMESPACE::SettingsPtr settings = NATRON_NAMESPACE::appPTR->getCurrentSettings();
+        settings->setPluginGPUApiOrder( pluginID, withGPUApi(_saved.empty() ? settings->getGPUApiOrder() : _saved, api, allow) );
+    }
+
+    ScopedPluginGPUApi(const ScopedPluginGPUApi&) = delete;
+    ScopedPluginGPUApi& operator=(const ScopedPluginGPUApi&) = delete;
+
+    ~ScopedPluginGPUApi()
+    {
+        NATRON_NAMESPACE::appPTR->getCurrentSettings()->setPluginGPUApiOrder(_pluginID, _saved);
+    }
+
+private:
+    std::string _pluginID;
+    std::string _saved;
+};
 
 // Makes the memory pressure monitor of the node cache (MemoryPressureMonitor) see the given level for the lifetime of the
 // object, instead of the system's: it trims the cache when the system is short of memory. A test that depends on what
@@ -859,7 +1075,8 @@ private:
 };
 
 // If the threads deadlock, nothing else can report it: abort after a while.
-// Stops (and joins its thread) when destroyed, also when the test exits early.
+// Stops (and joins its thread) when destroyed, also when the test exits early. The 60 s are 600 sleeps of 100 ms, not
+// wall-clock time: where this thread gets few turns (under valgrind, which runs one thread at a time), it fires later.
 class Watchdog
 {
     std::atomic<bool> _done;
@@ -935,6 +1152,47 @@ public:
 
 private:
     QMetaObject::Connection _connection;
+};
+
+// The GUI of a knob, for its GUI curves only (KnobGui keeps a copy of each internal curve, which the main thread edits
+// during a render): attached by knob->setKnobGuiPointer(), it makes the edits of the keys during a render go to its
+// curves, as in the Natron application, which the internal curves get when the render ends
+class CurvesOnlyKnobGui
+    : public NATRON_NAMESPACE::KnobGuiI
+{
+public:
+    explicit CurvesOnlyKnobGui(const NATRON_NAMESPACE::KnobIPtr& knob)
+    {
+        for (int i = 0; i < knob->getDimension(); ++i) {
+            _curves.push_back( std::make_shared<NATRON_NAMESPACE::Curve>( *knob->getCurve(NATRON_NAMESPACE::ViewIdx(0), i) ) );
+        }
+    }
+
+    virtual NATRON_NAMESPACE::CurvePtr getCurve(NATRON_NAMESPACE::ViewSpec /*view*/, int dimension) const OVERRIDE FINAL { return _curves[dimension]; }
+    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
+    virtual void redraw() OVERRIDE FINAL {}
+    virtual void getViewportSize(double &width, double &height) const OVERRIDE FINAL { width = height = 1.; }
+    virtual void getPixelScale(double & xScale, double & yScale) const OVERRIDE FINAL { xScale = yScale = 1.; }
+#ifdef OFX_EXTENSIONS_NATRON
+    virtual double getScreenPixelRatio() const OVERRIDE FINAL { return 1.; }
+#endif
+    virtual void getBackgroundColour(double &r, double &g, double &b) const OVERRIDE FINAL { r = g = b = 0.; }
+    virtual bool isGuiFrozenForPlayback() const OVERRIDE FINAL { return false; }
+    virtual void saveOpenGLContext() OVERRIDE FINAL {}
+    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
+    virtual bool getAllDimensionsVisible() const OVERRIDE FINAL { return true; }
+    virtual NATRON_NAMESPACE::RectD getViewportRect() const OVERRIDE FINAL { return NATRON_NAMESPACE::RectD(); }
+    virtual void getCursorPosition(double& x, double& y) const OVERRIDE FINAL { x = y = 0.; }
+    virtual void toWidgetCoordinates(double* /*x*/, double* /*y*/) const OVERRIDE FINAL {}
+    virtual void toCanonicalCoordinates(double* /*x*/, double* /*y*/) const OVERRIDE FINAL {}
+    virtual int getWidgetFontHeight() const OVERRIDE FINAL { return 10; }
+    virtual int getStringWidthForCurrentFont(const std::string& string) const OVERRIDE FINAL { return (int)string.size() * 10; }
+
+protected:
+    virtual void setKnobGuiPointer() OVERRIDE FINAL {}
+
+private:
+    std::vector<NATRON_NAMESPACE::CurvePtr> _curves;
 };
 
 // The viewport of the tests' overlay interacts (OverlaySupport): it draws nothing, and gives what

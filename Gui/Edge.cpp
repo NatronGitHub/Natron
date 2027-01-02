@@ -25,21 +25,24 @@
 
 #include "Edge.h"
 
-#include <algorithm> // min, max
+#include <algorithm> // min, max, find
 #include <cmath>
 #include <optional>
 #include <stdexcept>
+#include <vector>
 
 #include <QSize>
 #include <QPainter>
 #include <QApplication>
 #include <QGraphicsScene>
 
+#include "Gui/BackdropGui.h"
 #include "Gui/DotGui.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGraphTextItem.h"
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/ThemeColors.h"
 #include "Engine/Node.h"
 #include "Engine/Image.h"
 #include "Engine/Settings.h"
@@ -282,6 +285,49 @@ const QColor&
 Edge::getDefaultColor() const
 {
     return _imp->defaultColor;
+}
+
+QColor
+Edge::stateColor(bool selected,
+                 bool highlighted,
+                 bool rendering) const
+{
+    if (!selected && !highlighted && !rendering) {
+        return _imp->defaultColor;
+    }
+    // readable on the node graph, whose background is the base colour of the theme (QGraphicsView in the
+    // stylesheet), and in a light theme on the new backdrops too (the default backdrop colour of the theme): darker,
+    // a colour keeps its hue. In a dark theme, on the node graph only: lighter for the backdrops, which are lighter
+    // than the node graph there, a colour would turn pastel (the rendering orange a peach), so it stays vivid, with
+    // about 2:1 on the default backdrops. When a colour can't be readable on both (a dark backdrop colour on a light
+    // node graph), readable on the node graph only.
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    const bool light = settings->isLightAppearance();
+    const QColor background = ThemeColors::settingsColor(&Settings::getBaseColor);
+    float r, g, b;
+    settings->getDefaultBackdropColor(&r, &g, &b);
+    QColor backdrop;
+    backdrop.setRgbF( std::clamp(r, 0.f, 1.f), std::clamp(g, 0.f, 1.f), std::clamp(b, 0.f, 1.f) );
+    const auto onGraph = [&](const QColor & c) {
+        return ThemeColors::readableOn(c, background, 3.);
+    };
+    const auto readable = [&](const QColor & c) {
+        return light ? ThemeColors::readableOn(onGraph(c), backdrop, 3.) : onGraph(c);
+    };
+    const QColor& link = _imp->defaultColor;
+    if (selected) {
+        // white on the dark node graph of the Dark theme, the frame colour of the selected nodes in a light theme;
+        // the selection colour when that one is too close to the colour of the links (white links in the Dark theme)
+        const QColor preferred = light ? NodeGui::selectedColor() : QColor(Qt::white);
+        const QColor selection = ThemeColors::settingsColor(&Settings::getSelectionColor);
+
+        return ThemeColors::pickReadable({ readable(preferred), readable(selection),
+                                           onGraph(preferred), onGraph(selection) }, background, 3., link);
+    }
+    // green (darker on a light node graph), the rendering orange
+    const QColor state = highlighted ? QColor(Qt::green) : _imp->renderingColor;
+
+    return ThemeColors::pickReadable({ readable(state), onGraph(state) }, background, 3., link);
 }
 
 void
@@ -864,9 +910,39 @@ Edge::paint(QPainter *painter,
             return;
         }
     }
-    // the label follows a change of the text colour (a theme chosen in the Preferences repaints the node graph)
+    // the label follows a change of the text colour (a theme chosen in the Preferences repaints the node graph); over a
+    // Backdrop, it is black or white, whichever reads better on the Backdrop's colour, as the names of the nodes
     if (_imp->label) {
-        const QColor txt = labelTextColor();
+        QColor txt = labelTextColor();
+        if ( dst && _imp->label->isVisible() && !_imp->label->text().isEmpty() && !_imp->label->isTextTooSmall() ) {
+            // the topmost visible Backdrop under the label's centre; the node graph's scene has no index (NoIndex), so
+            // the Backdrops are found among the nodes, and when several are under the label (nested ones), the topmost
+            // is the last of them among their parent's children, which Qt sorts by stacking order
+            const QPointF center = _imp->label->sceneBoundingRect().center();
+            std::vector<const BackdropGui*> under;
+            const NodesGuiList& nodes = dst->getDagGui()->getAllActiveNodes();
+            for (NodesGuiList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+                const BackdropGui* backdrop = dynamic_cast<const BackdropGui*>( it->get() );
+                if ( backdrop && backdrop->isVisible() && backdrop->sceneBoundingRect().contains(center) ) {
+                    under.push_back(backdrop);
+                }
+            }
+            const BackdropGui* top = under.empty() ? nullptr : under.back();
+            if ( (under.size() > 1) && top->parentItem() ) {
+                const QList<QGraphicsItem*> stack = top->parentItem()->childItems();
+                for (int i = stack.size() - 1; i >= 0; --i) {
+                    const std::vector<const BackdropGui*>::const_iterator found =
+                        std::find( under.begin(), under.end(), dynamic_cast<const BackdropGui*>(stack[i]) );
+                    if ( found != under.end() ) {
+                        top = *found;
+                        break;
+                    }
+                }
+            }
+            if (top) {
+                txt = ThemeColors::blackOrWhiteOn( top->getFillColor() );
+            }
+        }
         if (_imp->label->brush().color() != txt) {
             _imp->label->setBrush(txt);
         }
@@ -895,21 +971,10 @@ Edge::paint(QPainter *painter,
         myPen.setStyle(Qt::SolidLine);
     }
 
-    QColor color, arrowColor;
-    if (_imp->useSelected) {
-        // white, or black if the link color is light (a user who chose white links still sees the selected ones)
-        const QColor& c = _imp->defaultColor;
-        const double luma = 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF();
-        color = arrowColor = (luma > 0.5) ? Qt::black : Qt::white;
-    } else if (_imp->useHighlight) {
-        color = arrowColor = Qt::green;
-    } else if (_imp->useRenderingColor) {
-        color = arrowColor = _imp->renderingColor;
-    } else {
-        color = arrowColor = _imp->defaultColor;
-        if ( isFaded() ) {
-            color.setAlphaF(0.4);
-        }
+    QColor color = stateColor(_imp->useSelected, _imp->useHighlight, _imp->useRenderingColor);
+    const QColor arrowColor = color;
+    if ( !_imp->useSelected && !_imp->useHighlight && !_imp->useRenderingColor && isFaded() ) {
+        color.setAlphaF(0.4);
     }
     myPen.setColor(color);
     painter->setPen(myPen);

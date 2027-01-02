@@ -45,6 +45,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/GroupOutput.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/NodeUpgrade.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/Project.h"
 #include "Engine/RotoLayer.h"
@@ -58,6 +59,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/GuiAppInstance.h"
 #include "Gui/Edge.h"
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/KnobGuiContainerHelper.h"
 #include "Gui/MultiInstancePanel.h"
 
 #define MINIMUM_VERTICAL_SPACE_BETWEEN_NODES 10
@@ -74,6 +76,7 @@ void
 NodeGraphUndoCommand::undo()
 {
     const AppInstance::UndoGroupsDisabler noUndoGroups;
+    const UndoCommandRunning_RAII running;
 
     undoEdit();
 }
@@ -88,6 +91,7 @@ NodeGraphUndoCommand::redo()
         return;
     }
     const AppInstance::UndoGroupsDisabler noUndoGroups;
+    const UndoCommandRunning_RAII running;
 
     redoEdit();
 }
@@ -186,7 +190,7 @@ AddMultipleNodesCommand::undoEdit()
     for (std::list<NodeGuiWPtr>::const_iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         NodeGuiPtr node = it->lock();
         std::list<ViewerInstance* > viewers = node->getNode()->getConnectedViewers();
-        for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
                 viewersToRefresh.push_back(*it2);
@@ -203,7 +207,7 @@ AddMultipleNodesCommand::undoEdit()
 
     _graph->getGui()->getApp()->triggerAutoSave();
 
-    for (std::list<ViewerInstance* >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
     _graph->updateNavigator();
@@ -244,7 +248,7 @@ AddMultipleNodesCommand::redoEdit()
 
     for (std::list<NodeGuiPtr> ::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         std::list<ViewerInstance* > viewers = (*it)->getNode()->getConnectedViewers();
-        for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
                 viewersToRefresh.push_back(*it2);
@@ -253,7 +257,7 @@ AddMultipleNodesCommand::redoEdit()
     }
 
 
-    for (std::list<ViewerInstance* >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
         if ( (*it)->getUiContext() ) {
             (*it)->renderCurrentFrame(true);
         }
@@ -339,7 +343,7 @@ RemoveMultipleNodesCommand::undoEdit()
             node->getNode()->showKeyframesOnTimeline( next == _nodes.end() );
         }
         std::list<ViewerInstance* > viewers = node->getNode()->getConnectedViewers();
-        for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
                 viewersToRefresh.push_back(*it2);
@@ -351,7 +355,7 @@ RemoveMultipleNodesCommand::undoEdit()
             ++next;
         }
     } // for(it)
-    for (std::list<ViewerInstance* >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
     _graph->getGui()->getApp()->triggerAutoSave();
@@ -382,7 +386,7 @@ RemoveMultipleNodesCommand::redoEdit()
         ///Make a copy before calling deactivate which will modify the list
         NodesWList outputs = node->getNode()->getGuiOutputs();
         std::list<ViewerInstance* > viewers = node->getNode()->getConnectedViewers();
-        for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
                 viewersToRefresh.push_back(*it2);
@@ -445,7 +449,7 @@ RemoveMultipleNodesCommand::redoEdit()
         }
     } // for(it)
 
-    for (std::list<ViewerInstance* >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewersToRefresh.begin(); it != viewersToRefresh.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -463,11 +467,11 @@ ConnectCommand::ConnectCommand(NodeGraph* graph,
                                const NodeGuiPtr & newSrc,
                                QUndoCommand *parent)
     : NodeGraphUndoCommand(parent),
-    _oldSrc(oldSrc),
-    _newSrc(newSrc),
-    _dst( edge->getDest() ),
-    _graph(graph),
-    _inputNb( edge->getInputNumber() )
+      _oldSrc(oldSrc),
+      _newSrc(newSrc),
+      _dst( edge->getDest() ),
+      _graph(graph),
+      _inputNb( edge->getInputNumber() )
 {
     NodeGuiPtr dst = _dst.lock();
     assert(dst);
@@ -533,7 +537,7 @@ ConnectCommand::doConnect(const NodeGuiPtr &oldSrc,
     if (isViewer) {
         ///if the node is an inspector  disconnect any current connection between the inspector and the _newSrc
         for (int i = 0; i < internalDst->getNInputs(); ++i) {
-            if ( (i != inputNb) && (internalDst->getInput(i) == internalNewSrc) ) {
+            if ( (i != inputNb) && (internalDst->getRealGuiInput(i) == internalNewSrc) ) {
                 internalDst->disconnectInput(i);
             }
         }
@@ -667,7 +671,7 @@ InsertNodeCommand::redoEdit()
     dstInternal->endInputEdition(false);
 
     std::list<ViewerInstance* > viewers = dstInternal->getConnectedViewers();
-    for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
+    for (std::list<ViewerInstance * >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
         (*it2)->renderCurrentFrame(true);
     }
 
@@ -1358,7 +1362,7 @@ addTreeInputs(const std::list<NodeGuiPtr> & nodes,
         } else {
             tree.inbetweenNodes.push_back(current);
             const std::vector<Edge*>& inputs = current->getInputsArrows();
-            for (std::vector<Edge*>::const_reverse_iterator it = inputs.rbegin(); it != inputs.rend(); ++it) {
+            for (std::vector<Edge * >::const_reverse_iterator it = inputs.rbegin(); it != inputs.rend(); ++it) {
                 NodeGuiPtr input = (*it)->getSource();
                 if (input) {
                     toVisit.push_back( std::move(input) );
@@ -1380,21 +1384,8 @@ extractTreesFromNodes(const std::list<NodeGuiPtr> & nodes,
             ExtractedTree tree;
             tree.output.node = *it;
             NodePtr n = (*it)->getNode();
-            // An output node appears once per link in getGuiOutputs(), and it may be connected
-            // to n through several of its inputs: record every (input number, output node) link once.
-            const NodesWList& outputs = n->getGuiOutputs();
-            std::set<NodePtr> visitedOutputs;
-            for (NodesWList::const_iterator it2 = outputs.begin(); it2 != outputs.end(); ++it2) {
-                NodePtr output = it2->lock();
-                if ( !output || !visitedOutputs.insert(output).second ) {
-                    continue;
-                }
-                int nInputs = output->getNInputs();
-                for (int idx = 0; idx < nInputs; ++idx) {
-                    if (output->getRealInput(idx) == n) {
-                        tree.output.outputs.push_back( std::make_pair(idx, output) );
-                    }
-                }
+            for ( const std::pair<NodePtr, int>& link : n->getGuiOutputLinks() ) {
+                tree.output.outputs.push_back( std::make_pair(link.second, link.first) );
             }
 
             const std::vector<Edge*>& inputs = (*it)->getInputsArrows();
@@ -1480,12 +1471,12 @@ ExtractNodeUndoRedoCommand::undoEdit()
 
         std::list<ViewerInstance* > tmp = output->getNode()->getConnectedViewers();
 
-        for (std::list<ViewerInstance* >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
             viewers.insert(*it2);
         }
     }
 
-    for (std::set<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -1503,7 +1494,7 @@ ExtractNodeUndoRedoCommand::redoEdit()
         NodeGuiPtr output = it->output.node.lock();
         std::list<ViewerInstance* > tmp = output->getNode()->getConnectedViewers();
 
-        for (std::list<ViewerInstance* >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
+        for (std::list<ViewerInstance * >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
             viewers.insert(*it2);
         }
 
@@ -1573,7 +1564,7 @@ ExtractNodeUndoRedoCommand::redoEdit()
         }
     }
 
-    for (std::set<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -1643,7 +1634,7 @@ GroupFromSelectionCommand::undoEdit()
     _graph->setSelection(nodesToSelect);
     // A render started when the outputs were reconnected above, while the originals were still
     // deactivated (a single-instance OFX plug-in without its instance), failed: render them again.
-    for (std::set<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -1729,9 +1720,9 @@ GroupFromSelectionCommand::redoEdit()
             internalNewNodes.push_back( it->second->getNode() );
         }
 
-        const auto isOriginalNode = [&originalNodes](const NodePtr& node) {
+        const auto isOriginalNode = [&originalNodes](const NodePtr & node) {
             return std::any_of( originalNodes.begin(), originalNodes.end(),
-                                [&node](const NodeGuiPtr& n) { return n->getNode() == node; } );
+            [&node](const NodeGuiPtr & n) { return n->getNode() == node; } );
         };
 
         // Extract all trees from these new nodes
@@ -1780,7 +1771,7 @@ GroupFromSelectionCommand::redoEdit()
 
                 // For each connected input of the original node, create a corresponding Input node with the appropriate name
                 NodePtr originalNodeInternal = foundOriginalNode->getNode();
-                const std::vector<NodeWPtr>& originalNodeInputs = originalNodeInternal->getInputs();
+                const std::vector<NodeWPtr>& originalNodeInputs = originalNodeInternal->getGuiInputs();
                 // Create an Input node only for the inputs that are connected or not optional: RotoPaint
                 // has 11 optional inputs, and Merge several A inputs and a mask (#223). If that leaves no
                 // input at all, keep the first non-mask input, so that the group can still be connected.
@@ -1850,7 +1841,7 @@ GroupFromSelectionCommand::redoEdit()
                     }
                     double thisInputX, thisInputY;
                     it2->node->getPosition(&thisInputX, &thisInputY);
-                    
+
                     thisInputX += offsetX;
                     thisInputY += offsetY;
 
@@ -1893,21 +1884,14 @@ GroupFromSelectionCommand::redoEdit()
                 hasCreatedOutput = true;
             }
             // Connect all outputs of the original node to the new Group
-            NodesWList originalOutputs;
-            foundOriginalOutputNode->getNode()->getOutputs_mt_safe(originalOutputs);
-            for (NodesWList::const_iterator it2 = originalOutputs.begin(); it2 != originalOutputs.end(); ++it2) {
-                NodePtr output = it2->lock();
-                if (!output) {
-                    continue;
-                }
-                int inputIdx = output->getInputIndex(foundOriginalOutputNode->getNode().get());
-                assert(inputIdx != -1);
-                output->replaceInput(isGrp->getNode(), inputIdx);
+            const NodePtr originalOutputNode = foundOriginalOutputNode->getNode();
+            for ( const std::pair<NodePtr, int>& output : originalOutputNode->getGuiOutputLinks() ) {
+                output.first->replaceInput(isGrp->getNode(), output.second);
                 // One entry per link: output may be connected to several of its inputs.
                 OutputLink link;
-                link.outputNode = output;
-                link.inputIdx = inputIdx;
-                link.inputNode = foundOriginalOutputNode->getNode();
+                link.outputNode = output.first;
+                link.inputIdx = output.second;
+                link.inputNode = originalOutputNode;
                 _outputLinks.push_back(link);
             }
         } // for all trees
@@ -1947,7 +1931,7 @@ GroupFromSelectionCommand::redoEdit()
 
     std::list<ViewerInstance*> viewers;
     _graph->getGroup()->getViewers(&viewers);
-    for (std::list<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::list<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
     NodeGraphI* graph_i = isGrp->getNodeGraph();
@@ -2078,17 +2062,15 @@ InlineGroupCommand::inlineGroups()
         double inputY = std::numeric_limits<int>::min();
         int maxInputs = group->getNode()->getNInputs();
         assert( maxInputs == (int)groupInputs.size() );
-        // The links as they are drawn: getInput() would go through a Group feeding the group to the node inside it,
-        // and through a GroupInput of an enclosing group to that group's input, in other graphs (#2816).
+        // The links as they are drawn, those made during a render included. getInput() would go through a Group feeding
+        // the group to the node inside it, and through a GroupInput of an enclosing group to that group's input, in
+        // other graphs (#2816).
         for (int i = 0; i < maxInputs; ++i) {
-            NodePtr input = group->getNode()->getRealInput(i);
+            NodePtr input = group->getNode()->getRealGuiInput(i);
             if (input) {
                 NodeToConnect ntc;
 
                 assert(groupInputs[i]);
-                std::list<std::pair<NodePtr, int> > outputConnected;
-                groupInputs[i]->getOutputsConnectedToThisNode(&outputConnected);
-
                 NodeGuiIPtr inputGui_i = input->getNodeGui();
                 assert(inputGui_i);
                 NodeGuiPtr inputGui = std::dynamic_pointer_cast<NodeGui>(inputGui_i);
@@ -2100,8 +2082,8 @@ InlineGroupCommand::inlineGroups()
                     inputY = p.y();
                 }
 
-                for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
-                    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( it2->first->getEffectInstance().get() );
+                for ( const std::pair<NodePtr, int>& link : groupInputs[i]->getGuiOutputLinks() ) {
+                    GroupOutput* isOutput = dynamic_cast<GroupOutput*>( link.first->getEffectInstance().get() );
                     if (isOutput) {
                         // the Output is connected to this Input: its link is made below, with the Output's
                         continue;
@@ -2109,13 +2091,13 @@ InlineGroupCommand::inlineGroups()
                     NodeGuiPtr outputGui;
                     ///Find the new node that was inlined, based on the script name of the old node in the group
                     for (std::list<std::pair<std::string, NodeGuiPtr> >::iterator it3 = newNodes.begin(); it3 != newNodes.end(); ++it3) {
-                        if ( it3->first == it2->first->getScriptName() ) {
+                        if ( it3->first == link.first->getScriptName() ) {
                             outputGui = it3->second;
                             break;
                         }
                     }
                     assert(outputGui);
-                    ntc.outputs.push_back( std::make_pair(outputGui, it2->second) );
+                    ntc.outputs.push_back( std::make_pair(outputGui, link.second) );
                 }
 
                 expandedGroup.connections[i] = ntc;
@@ -2127,7 +2109,7 @@ InlineGroupCommand::inlineGroups()
         // This is the y coord of the top most output
         double outputY = std::numeric_limits<int>::max();
         if (groupOutput) {
-            NodePtr groupOutputInput = groupOutput->getRealInput(0);
+            NodePtr groupOutputInput = groupOutput->getRealGuiInput(0);
             if (groupOutputInput) {
                 NodeToConnect outputConnection;
                 NodeGuiPtr inputGui;
@@ -2145,7 +2127,7 @@ InlineGroupCommand::inlineGroups()
                     // here left it unexpanded, with an undo step (#2816).
                     for (int i = 0; i < maxInputs; ++i) {
                         if (groupInputs[i] == groupOutputInput) {
-                            NodePtr input = group->getNode()->getRealInput(i);
+                            NodePtr input = group->getNode()->getRealGuiInput(i);
                             if (input) {
                                 inputGui = std::dynamic_pointer_cast<NodeGui>( input->getNodeGui() );
                                 assert(inputGui);
@@ -2157,10 +2139,8 @@ InlineGroupCommand::inlineGroups()
                 if (inputGui) {
                     outputConnection.input = inputGui;
 
-                    std::list<std::pair<NodePtr, int> > outputConnected;
-                    group->getNode()->getOutputsConnectedToThisNode(&outputConnected);
-                    for (std::list<std::pair<NodePtr, int> >::iterator it2 = outputConnected.begin(); it2 != outputConnected.end(); ++it2) {
-                        NodeGuiIPtr outputGui_i = it2->first->getNodeGui();
+                    for ( const std::pair<NodePtr, int>& link : group->getNode()->getGuiOutputLinks() ) {
+                        NodeGuiIPtr outputGui_i = link.first->getNodeGui();
                         assert(outputGui_i);
                         NodeGuiPtr outputGui = std::dynamic_pointer_cast<NodeGui>(outputGui_i);
                         assert(outputGui);
@@ -2173,7 +2153,7 @@ InlineGroupCommand::inlineGroups()
                         if (p.y() < outputY) {
                             outputY = p.y();
                         }
-                        outputConnection.outputs.push_back( std::make_pair(outputGui, it2->second) );
+                        outputConnection.outputs.push_back( std::make_pair(outputGui, link.second) );
                     }
                     expandedGroup.connections[-1] = outputConnection;
                 }
@@ -2275,14 +2255,14 @@ InlineGroupCommand::undoEdit()
             }
             groupNode->getNode()->activate(NodesList(), true, false);
             std::list<ViewerInstance*> connectedViewers = groupNode->getNode()->getConnectedViewers();
-            for (std::list<ViewerInstance*>::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
+            for (std::list<ViewerInstance * >::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
                 viewers.insert(*it2);
             }
         }
         nodesToSelect.push_back(groupNode);
     }
     _graph->setSelection(nodesToSelect);
-    for (std::set<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
 
@@ -2307,7 +2287,7 @@ InlineGroupCommand::redoEdit()
         NodeGuiPtr groupNode = it->group.lock();
         if (groupNode) {
             std::list<ViewerInstance*> connectedViewers = groupNode->getNode()->getConnectedViewers();
-            for (std::list<ViewerInstance*>::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
+            for (std::list<ViewerInstance * >::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
                 viewers.insert(*it2);
             }
             groupNode->getNode()->deactivate(NodesList(), true, false, true, false, false);
@@ -2340,11 +2320,55 @@ InlineGroupCommand::redoEdit()
     }
     _graph->setSelection(nodesToSelect);
 
-    for (std::set<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
+    for (std::set<ViewerInstance * >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }
     _graph->getGui()->getApp()->triggerAutoSave();
     _firstRedoCalled = true;
+}
+
+UpgradeNodesCommand::UpgradeNodesCommand(NodeGraph* graph,
+                                         std::unique_ptr<NodeUpgradeUndo> upgrades,
+                                         QUndoCommand* parent)
+    : NodeGraphUndoCommand(parent)
+    , _graph(graph)
+    , _upgrades( std::move(upgrades) )
+    , _firstRedoCalled(false)
+{
+    assert(_upgrades);
+    setText( tr("Upgrade node(s) to latest version") );
+}
+
+UpgradeNodesCommand::~UpgradeNodesCommand()
+{
+}
+
+void
+UpgradeNodesCommand::refresh()
+{
+    _graph->getGui()->getApp()->renderAllViewers(true);
+    _graph->scene()->update();
+    _graph->updateNavigator();
+}
+
+void
+UpgradeNodesCommand::undoEdit()
+{
+    _graph->clearSelection();
+    _upgrades->undo();
+    refresh();
+}
+
+void
+UpgradeNodesCommand::redoEdit()
+{
+    // the first redo: the upgrades are done, but a node tree creation renders nothing
+    if (_firstRedoCalled) {
+        _graph->clearSelection();
+        _upgrades->redo();
+    }
+    _firstRedoCalled = true;
+    refresh();
 }
 
 NATRON_NAMESPACE_EXIT

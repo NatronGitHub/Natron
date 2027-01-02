@@ -51,8 +51,9 @@ NodeGraph::isNearbyNavigator(const QPoint& widgetPos,
     }
 
     QRect visibleWidget = visibleWidgetRect();
-    int navWidth = std::ceil(width() * NATRON_NAVIGATOR_BASE_WIDTH);
-    int navHeight = std::ceil(height() * NATRON_NAVIGATOR_BASE_HEIGHT);
+    const QSize navSize = navigatorSize( size() );
+    const int navWidth = navSize.width();
+    const int navHeight = navSize.height();
     QPoint btmRightWidget = visibleWidget.bottomRight();
     QPoint navTopLeftWidget = btmRightWidget - QPoint(navWidth, navHeight );
 

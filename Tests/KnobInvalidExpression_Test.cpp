@@ -475,7 +475,7 @@ TEST(KnobInvalidExpressionRecheck, DeletedNodesAreNotReChecked)
 // the node): the re-check evaluated them, which could make the expression of a deleted node valid, or replace its error.
 TEST(KnobInvalidExpressionRecheck, TracksOfADeletedTrackerAreNotReChecked)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails

@@ -62,6 +62,24 @@
 
 NATRON_NAMESPACE_ENTER
 
+// The open-file and reload/rewrite buttons next to the path field: medium buttons, scaled to the screen like the
+// other buttons of the settings panels (KnobGuiValue, KnobGuiColor), with their icon at that size (#770)
+static Button*
+createIconButton(PixmapEnum pixmap,
+                 QWidget* parent)
+{
+    Button* button = new Button(parent);
+    const int iconSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+
+    button->setFixedSize( TO_DPIX(NATRON_MEDIUM_BUTTON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_SIZE) );
+    button->setIconSize( QSize(iconSize, iconSize) );
+    QPixmap pix;
+    appPTR->getIcon(pixmap, iconSize, &pix);
+    button->setIcon( QIcon(pix) );
+
+    return button;
+}
+
 // A new file path that uses [Project] before the project is saved, when [Project] has no value, would be in the root
 // folder of the file system: a file parameter refuses it and says why (#1539). Returns true if the path is refused,
 // after showing the current value back in lineEdit, before the dialog takes the focus (which finishes the editing
@@ -136,25 +154,18 @@ KnobGuiFile::createWidget(QHBoxLayout* layout)
     QObject::connect( _lineEdit, SIGNAL(editingFinished()), this, SLOT(onTextEdited()) );
 
 
-    _openFileButton = new Button( layout->parentWidget() );
-    _openFileButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    QPixmap pix;
-    appPTR->getIcon(NATRON_PIXMAP_OPEN_FILE, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pix);
-    _openFileButton->setIcon( QIcon(pix) );
+    _openFileButton = createIconButton( NATRON_PIXMAP_OPEN_FILE, layout->parentWidget() );
     _openFileButton->setToolTip( toolTip() );
     _openFileButton->setFocusPolicy(Qt::NoFocus); // exclude from tab focus
+    _openFileButton->setProperty(NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY, true); // (a press leaves the focus in the field)
     QObject::connect( _openFileButton, SIGNAL(clicked()), this, SLOT(onButtonClicked()) );
 
     layout->addWidget(_lineEdit);
     layout->addWidget(_openFileButton);
 
     if ( knob && knob->getHolder() ) {
-        _reloadButton = new Button( layout->parentWidget() );
-        _reloadButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
+        _reloadButton = createIconButton( NATRON_PIXMAP_VIEWER_REFRESH, layout->parentWidget() );
         _reloadButton->setFocusPolicy(Qt::NoFocus);
-        QPixmap pixRefresh;
-        appPTR->getIcon(NATRON_PIXMAP_VIEWER_REFRESH, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pixRefresh);
-        _reloadButton->setIcon( QIcon(pixRefresh) );
         _reloadButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Reload the file."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _reloadButton, SIGNAL(clicked()), this, SLOT(onReloadClicked()) );
         layout->addWidget(_reloadButton);
@@ -164,6 +175,13 @@ KnobGuiFile::createWidget(QHBoxLayout* layout)
 void
 KnobGuiFile::onButtonClicked()
 {
+    // the button leaves the focus in the line edit (NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY): a path typed but not
+    // committed yet is committed first, as in onReloadClicked(), so that the dialog starts from it and its undo step
+    // too; no dialog if the path was refused, or if the commit rebuilt the settings panel (keep this KnobGui alive)
+    KnobGuiPtr self = shared_from_this();
+    if ( !onTextEdited() || isGuiRemoved() ) {
+        return;
+    }
     open_file();
 }
 
@@ -334,26 +352,26 @@ KnobGuiFile::checkFileModificationAndWarn(SequenceTime time,
     return checkFileModificationAndWarnInternal(true, time, errorAndAbortRender);
 }
 
-void
+bool
 KnobGuiFile::onTextEdited()
 {
     if (!_lineEdit) {
-        return;
+        return false;
     }
     std::string str = _lineEdit->text().toStdString();
 
     ///don't do antyhing if the pattern is the same
     KnobFilePtr knob = _knob.lock();
     if (!knob) {
-        return;
+        return false;
     }
     std::string oldValue = knob->getValue();
 
     if (str == oldValue) {
-        return;
+        return true;
     }
     if ( refuseUnsetProjectPath(knob, str, _lineEdit) ) {
-        return;
+        return false;
     }
 
 //
@@ -368,6 +386,8 @@ KnobGuiFile::onTextEdited()
     KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldValue, str );
     command->setMergeable(false);
     pushUndoCommand(command);
+
+    return true;
 }
 
 void
@@ -387,18 +407,25 @@ KnobGuiFile::_show()
 void
 KnobGuiFile::setEnabled()
 {
-    bool enabled = getKnob()->isEnabled(0);
+    // not editable under an expression
+    const bool enabled = getKnob()->isEnabled(0) && getKnob()->getExpression(0).empty();
 
     _openFileButton->setEnabled(enabled);
     _lineEdit->setReadOnly_NoFocusRect(!enabled);
+    // a linked file name is drawn readable, in italic (a link disables the dimension)
+    _lineEdit->setLinked( getKnob()->isSlave(0) );
 }
 
 void
 KnobGuiFile::setReadOnly(bool readOnly,
                          int /*dimension*/)
 {
-    _openFileButton->setEnabled(!readOnly);
-    _lineEdit->setReadOnly_NoFocusRect(readOnly);
+    if (readOnly) {
+        _openFileButton->setEnabled(false);
+        _lineEdit->setReadOnly_NoFocusRect(true);
+    } else {
+        setEnabled(); // not under an expression
+    }
 }
 
 void
@@ -485,17 +512,15 @@ KnobGuiFile::reflectAnimationLevel(int /*dimension*/,
 
 void
 KnobGuiFile::reflectExpressionState(int /*dimension*/,
-                                    bool hasExpr)
+                                    bool /*hasExpr*/)
 {
     KnobFilePtr knob = _knob.lock();
     if (!knob) {
         return;
     }
-    bool isEnabled = knob->isEnabled(0);
 
     _lineEdit->setAnimation(3);
-    _lineEdit->setReadOnly_NoFocusRect(hasExpr || !isEnabled);
-    _openFileButton->setEnabled(!hasExpr || isEnabled);
+    setEnabled();
 }
 
 void
@@ -549,25 +574,18 @@ KnobGuiOutputFile::createWidget(QHBoxLayout* layout)
     QObject::connect( _lineEdit, SIGNAL(editingFinished()), this, SLOT(onTextEdited()) );
 
 
-    _openFileButton = new Button( layout->parentWidget() );
-    _openFileButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
-    QPixmap pix;
-    appPTR->getIcon(NATRON_PIXMAP_OPEN_FILE, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pix);
-    _openFileButton->setIcon( QIcon(pix) );
+    _openFileButton = createIconButton( NATRON_PIXMAP_OPEN_FILE, layout->parentWidget() );
     _openFileButton->setToolTip( toolTip() );
     _openFileButton->setFocusPolicy(Qt::NoFocus); // exclude from tab focus
+    _openFileButton->setProperty(NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY, true); // (a press leaves the focus in the field)
     QObject::connect( _openFileButton, SIGNAL(clicked()), this, SLOT(onButtonClicked()) );
 
     layout->addWidget(_lineEdit);
     layout->addWidget(_openFileButton);
 
     if ( knob && knob->getHolder() ) {
-        _rewriteButton = new Button( layout->parentWidget() );
-        _rewriteButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
+        _rewriteButton = createIconButton( NATRON_PIXMAP_VIEWER_REFRESH, layout->parentWidget() );
         _rewriteButton->setFocusPolicy(Qt::NoFocus);
-        QPixmap pixRefresh;
-        appPTR->getIcon(NATRON_PIXMAP_VIEWER_REFRESH, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pixRefresh);
-        _rewriteButton->setIcon( QIcon(pixRefresh) );
         _rewriteButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Rewrite the file."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _rewriteButton, SIGNAL(clicked()), this, SLOT(onRewriteClicked()) );
         layout->addWidget(_rewriteButton);
@@ -579,6 +597,11 @@ KnobGuiOutputFile::onButtonClicked()
 {
     KnobOutputFilePtr knob = _knob.lock();
     if (!knob) {
+        return;
+    }
+    // as in KnobGuiFile::onButtonClicked(): commit a path typed but not committed yet first
+    KnobGuiPtr self = shared_from_this();
+    if ( !onTextEdited() || isGuiRemoved() ) {
         return;
     }
     open_file( knob->isSequencesDialogEnabled() );
@@ -643,11 +666,11 @@ KnobGuiOutputFile::updateGUI(int /*dimension*/)
     _lineEdit->setText( QString::fromUtf8( knob->getValue().c_str() ) );
 }
 
-void
+bool
 KnobGuiOutputFile::onTextEdited()
 {
     if (!_lineEdit) {
-        return;
+        return false;
     }
     std::string newPattern = _lineEdit->text().toStdString();
 
@@ -660,20 +683,22 @@ KnobGuiOutputFile::onTextEdited()
 //
     KnobOutputFilePtr knob = _knob.lock();
     if (!knob) {
-        return;
+        return false;
     }
     const std::string oldPattern = knob->getValue();
     // as KnobGuiFile::onTextEdited(): an unchanged path pushes no undo command
     if (newPattern == oldPattern) {
-        return;
+        return true;
     }
     if ( refuseUnsetProjectPath(knob, newPattern, _lineEdit) ) {
-        return;
+        return false;
     }
     // as KnobGuiFile::onTextEdited(): its own undo step
     KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldPattern, newPattern );
     command->setMergeable(false);
     pushUndoCommand(command);
+
+    return true;
 }
 
 void
@@ -693,18 +718,25 @@ KnobGuiOutputFile::_show()
 void
 KnobGuiOutputFile::setEnabled()
 {
-    bool enabled = getKnob()->isEnabled(0);
+    // not editable under an expression
+    const bool enabled = getKnob()->isEnabled(0) && getKnob()->getExpression(0).empty();
 
     _openFileButton->setEnabled(enabled);
     _lineEdit->setReadOnly_NoFocusRect(!enabled);
+    // a linked file name is drawn readable, in italic (a link disables the dimension)
+    _lineEdit->setLinked( getKnob()->isSlave(0) );
 }
 
 void
 KnobGuiOutputFile::setReadOnly(bool readOnly,
                                int /*dimension*/)
 {
-    _openFileButton->setEnabled(!readOnly);
-    _lineEdit->setReadOnly_NoFocusRect(readOnly);
+    if (readOnly) {
+        _openFileButton->setEnabled(false);
+        _lineEdit->setReadOnly_NoFocusRect(true);
+    } else {
+        setEnabled(); // not under an expression
+    }
 }
 
 void
@@ -784,17 +816,15 @@ KnobGuiOutputFile::onSimplifyTriggered()
 
 void
 KnobGuiOutputFile::reflectExpressionState(int /*dimension*/,
-                                          bool hasExpr)
+                                          bool /*hasExpr*/)
 {
     KnobOutputFilePtr knob = _knob.lock();
     if (!knob) {
         return;
     }
-    bool isEnabled = knob->isEnabled(0);
 
     _lineEdit->setAnimation(3);
-    _lineEdit->setReadOnly_NoFocusRect(hasExpr || !isEnabled);
-    _openFileButton->setEnabled(!hasExpr || isEnabled);
+    setEnabled();
 }
 
 void
@@ -856,12 +886,10 @@ KnobGuiPath::createWidget(QHBoxLayout* layout)
         QObject::connect( _lineEdit, SIGNAL(editingFinished()), this, SLOT(onTextEdited()) );
 
         enableRightClickMenu(_lineEdit, 0);
-        _openFileButton = new Button( layout->parentWidget() );
-        _openFileButton->setFixedSize(NATRON_MEDIUM_BUTTON_SIZE, NATRON_MEDIUM_BUTTON_SIZE);
+        _openFileButton = createIconButton( NATRON_PIXMAP_OPEN_FILE, layout->parentWidget() );
         _openFileButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Click to select a path to append to/replace this variable."), NATRON_NAMESPACE::WhiteSpaceNormal) );
-        QPixmap pix;
-        appPTR->getIcon(NATRON_PIXMAP_OPEN_FILE, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pix);
-        _openFileButton->setIcon( QIcon(pix) );
+        _openFileButton->setFocusPolicy(Qt::NoFocus); // exclude from tab focus
+        _openFileButton->setProperty(NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY, true); // (a press keeps the focus)
         QObject::connect( _openFileButton, SIGNAL(clicked()), this, SLOT(onOpenFileButtonClicked()) );
 
         mainLayout->addWidget(_lineEdit);
@@ -873,6 +901,11 @@ KnobGuiPath::createWidget(QHBoxLayout* layout)
 void
 KnobGuiPath::onOpenFileButtonClicked()
 {
+    // as in KnobGuiFile::onButtonClicked(): commit a path typed but not committed yet first
+    KnobGuiPtr self = shared_from_this();
+    if ( !onTextEdited() || isGuiRemoved() ) {
+        return;
+    }
     std::vector<std::string> filters;
     SequenceFileDialog dialog( _mainContainer, filters, false, SequenceFileDialog::eFileDialogModeDir, _lastOpened.toStdString(), getGui(), true );
 
@@ -897,10 +930,7 @@ KnobGuiPath::addNewUserEntry(QStringList& row)
     SequenceFileDialog dialog( getGui(), filters, false, SequenceFileDialog::eFileDialogModeDir, _lastOpened.toStdString(), getGui(), true);
 
     if ( dialog.exec() ) {
-        std::string dirPath = dialog.selectedDirectory();
-        if ( !dirPath.empty() && (dirPath[dirPath.size() - 1] == '/') ) {
-            dirPath.erase(dirPath.size() - 1, 1);
-        }
+        const std::string dirPath = SequenceFileDialog::withoutTrailingSlash( dialog.selectedDirectory() );
         QString path = QString::fromUtf8( dirPath.c_str() );
         updateLastOpened(path);
 
@@ -922,10 +952,7 @@ KnobGuiPath::editUserEntry(QStringList& row)
     SequenceFileDialog dialog(getGui(), filters, false, SequenceFileDialog::eFileDialogModeDir, row[1].toStdString(), getGui(), true );
 
     if ( dialog.exec() ) {
-        std::string dirPath = dialog.selectedDirectory();
-        if ( !dirPath.empty() && (dirPath[dirPath.size() - 1] == '/') ) {
-            dirPath.erase(dirPath.size() - 1, 1);
-        }
+        const std::string dirPath = SequenceFileDialog::withoutTrailingSlash( dialog.selectedDirectory() );
         QString path = QString::fromUtf8( dirPath.c_str() );
         updateLastOpened(path);
         row[1] = path;
@@ -984,31 +1011,32 @@ KnobGuiPath::tableChanged(int row,
     }
 }
 
-void
+bool
 KnobGuiPath::onTextEdited()
 {
     if (!_lineEdit) {
-        return;
+        return false;
     }
-    std::string dirPath = _lineEdit->text().toStdString();
-
-    if ( !dirPath.empty() && (dirPath[dirPath.size() - 1] == '/') ) {
-        dirPath.erase(dirPath.size() - 1, 1);
-    }
+    const std::string text = _lineEdit->text().toStdString();
+    const std::string dirPath = SequenceFileDialog::withoutTrailingSlash(text); // (a root keeps its "/")
     updateLastOpened( QString::fromUtf8( dirPath.c_str() ) );
 
     KnobPathPtr knob = _knob.lock();
     if (!knob) {
-        return;
+        return false;
     }
     std::string oldValue = knob->getValue();
-    // as KnobGuiFile::onTextEdited(): an unchanged path pushes no undo command, a changed one is its own undo step
-    if (dirPath == oldValue) {
-        return;
+    // as KnobGuiFile::onTextEdited(): an unchanged path pushes no undo command, a changed one is its own undo step;
+    // the text as shown is unchanged too when the value ends with a "/" (set by a script, or a root from the dialog):
+    // the open button commits the field first, and nothing was typed
+    if ( (text == oldValue) || (dirPath == oldValue) ) {
+        return true;
     }
     KnobUndoCommand<std::string>* command = new KnobUndoCommand<std::string>( shared_from_this(), oldValue, dirPath );
     command->setMergeable(false);
     pushUndoCommand(command);
+
+    return true;
 }
 
 void
@@ -1060,8 +1088,11 @@ KnobGuiPath::setEnabled()
     if ( knob->isMultiPath() ) {
         KnobGuiTable::setEnabled();
     } else {
-        bool enabled = getKnob()->isEnabled(0);
+        // not editable under an expression
+        const bool enabled = knob->isEnabled(0) && knob->getExpression(0).empty();
         _lineEdit->setReadOnly_NoFocusRect(!enabled);
+        // a linked path is drawn readable, in italic (a link disables the dimension)
+        _lineEdit->setLinked( getKnob()->isSlave(0) );
         _openFileButton->setEnabled(enabled);
     }
 }
@@ -1076,9 +1107,11 @@ KnobGuiPath::setReadOnly(bool readOnly,
     }
     if ( knob->isMultiPath() ) {
         KnobGuiTable::setReadOnly(readOnly, dimension);
+    } else if (readOnly) {
+        _lineEdit->setReadOnly_NoFocusRect(true);
+        _openFileButton->setEnabled(false);
     } else {
-        _lineEdit->setReadOnly_NoFocusRect(readOnly);
-        _openFileButton->setEnabled(!readOnly);
+        setEnabled(); // not under an expression
     }
 }
 
@@ -1176,16 +1209,14 @@ KnobGuiPath::reflectAnimationLevel(int /*dimension*/,
 
 void
 KnobGuiPath::reflectExpressionState(int /*dimension*/,
-                                    bool hasExpr)
+                                    bool /*hasExpr*/)
 {
     KnobPathPtr knob = _knob.lock();
 
     if ( !knob->isMultiPath() ) {
-        bool isEnabled = knob->isEnabled(0);
         _lineEdit->setAnimation(3);
-        _lineEdit->setReadOnly_NoFocusRect(hasExpr || !isEnabled);
-        _openFileButton->setEnabled(!hasExpr || isEnabled);
     }
+    setEnabled();
 }
 
 void

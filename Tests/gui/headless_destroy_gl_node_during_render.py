@@ -10,6 +10,7 @@ main thread can delete the node while it renders: a render callback can't (it ru
 Effect.destroy() raises, and Effect.destroyLater() waits for the main thread).
 """
 
+import itertools
 import os
 import tempfile
 import threading
@@ -31,11 +32,12 @@ state = {"destroyed": False, "error": None}
 
 def main(app):
     natronheadless.require_plugins(SHADERTOY, CHECKERBOARD, GRADE, WRITER)
-    gl = natronheadless.natron.getSettings().getParam("enableOpenGLRendering")
-    if not gl.getIsVisible():
-        # (hidden when no OpenGL renderer can render)
+    settings = natronheadless.natron.getSettings()
+    # one parameter per OpenGL renderer, enabled if it can render
+    params = (settings.getParam("openGLDevice%d" % i) for i in itertools.count())
+    if not any(p.getIsEnabled() for p in itertools.takewhile(lambda p: p is not None, params)):
         raise natronheadless.Skipped("no OpenGL renderer")
-    gl.set(0)  # Enabled
+    settings.getParam("enableGPURendering").set(0)  # Enabled
     app.getProjectParam("outputFormat").set("PC_Video 640x480")
     checker = app.createNode(CHECKERBOARD)
     shadertoy = app.createNode(SHADERTOY)

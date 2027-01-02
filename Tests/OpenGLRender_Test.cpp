@@ -52,6 +52,8 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxNatron.h>
+
 #include <QtCore/QCoreApplication>
 
 #include <ofxhOpenGLContext.h>
@@ -231,6 +233,43 @@ TEST_F(OpenGLRender, ChainMatchesTheCPURender)
     EXPECT_LT(d, kTolerance) << "the OpenGL render differs from the CPU render";
 }
 
+// Generator -> TransformEdges, folded -> GLDraw: the texture that GLDraw loads in its OpenGL render has the folded
+// transform and its edge handling, as the image of its CPU render. Without them, an OpenGL render below a folded
+// transform was not transformed.
+TEST_F(OpenGLRender, TextureHasTheFoldedTransform)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginTransformEdges }) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr transform = nodes.create(kNatronTestPluginTransformEdges);
+    NodePtr draw = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, transform) );
+    ASSERT_TRUE( connect(transform, draw) );
+    ASSERT_TRUE( setMode(draw, 0) );
+    KnobDoublePtr tx = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName("tx") );
+    KnobIntPtr edges = std::dynamic_pointer_cast<KnobInt>( transform->getKnobByName("edges") );
+    ASSERT_TRUE(tx && edges) << "no tx or edges parameter";
+    tx->setValue(3.);
+    edges->setValue(kNatronOfxImageEffectPropTransformEdgesExtend);
+
+    for (const bool openGL : { false, true }) {
+        SCOPED_TRACE(openGL ? "OpenGL render" : "CPU render");
+        NatronTest::ScopedOpenGLRendering setting(openGL ? Settings::eEnableOpenGLEnabled : Settings::eEnableOpenGLDisabled);
+        const std::string renders = openGL ? "GLDraw.glRenders" : "GLDraw.cpuRenders";
+        const int before = counter(renders);
+        NatronTestPlugin::setCounter("GLDraw.sourceTx", -2);
+        NatronTestPlugin::setCounter("GLDraw.sourceEdges", -2);
+        appPTR->clearAllCaches();
+        ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(draw, 1.) ) );
+        EXPECT_LT( before, counter(renders) );
+        EXPECT_EQ( 3, counter("GLDraw.sourceTx") );
+        EXPECT_EQ( kNatronOfxImageEffectPropTransformEdgesExtend, counter("GLDraw.sourceEdges") );
+    }
+}
+
 // Host masking of an OpenGL render, with the R channel of an RGBA mask selected (#2196): Generator (0.5) -> GLDrawMasked
 // (the gradient of mode 2), whose Mask input is another gradient, R = (x + 0.5) / 4096 and A = 1. The masking blends
 // Source and the OpenGL render with the R channel, as on the CPU (#2037: the OpenGL mask shader always read A, which
@@ -250,12 +289,7 @@ TEST_F(OpenGLRender, HostMaskingWithTheRChannel)
     ASSERT_TRUE( connect(maskGenerator, mask) );
     ASSERT_TRUE( setMode(masked, 2) );
     ASSERT_TRUE( setMode(mask, 2) );
-    int maskInput = -1;
-    for (int i = 0; i < masked->getNInputs(); ++i) {
-        if (masked->getInputLabel(i) == "Mask") {
-            maskInput = i;
-        }
-    }
+    const int maskInput = NatronTest::inputNamed(masked, "Mask");
     ASSERT_NE(-1, maskInput) << "no Mask input";
     ASSERT_TRUE( masked->connectInput(mask, maskInput) );
     KnobBoolPtr enableMask = std::dynamic_pointer_cast<KnobBool>( masked->getKnobByName("enableMask_Mask") );
@@ -668,6 +702,32 @@ TEST_F(OpenGLRender, NeededWithoutContextIsNotAPersistentError)
     // with a free context, it renders
     EXPECT_TRUE( NatronTestPlugin::renderFrame(needed, 3.) );
     EXPECT_FALSE( printed.hasPersistentMessage(needed) );
+}
+
+// A plug-in that can render on the CPU, in a render that gets no context: it renders on the CPU, and the log of the GPU
+// renders (NATRON_GPU_RENDER_LOG=1) doesn't say that an OpenGL render failed
+TEST_F(OpenGLRender, CPURenderWithoutContextIsNotLoggedAsFailed)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gradient = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, gradient) );
+    const int glRenders = counter("GLDraw.glRenders");
+    const int cpuRenders = counter("GLDraw.cpuRenders");
+    const NatronTest::ScopedGPURenderLog log;
+    AllContextsLeased leased;
+    ASSERT_TRUE( leased.ok() );
+    testing::internal::CaptureStderr();
+    const ImagePtr image = NatronTestPlugin::renderFrame(gradient, 1.);
+    const std::string err = testing::internal::GetCapturedStderr();
+    EXPECT_TRUE(image);
+    EXPECT_EQ( 0, counter("GLDraw.glRenders") - glRenders );
+    EXPECT_EQ( 1, counter("GLDraw.cpuRenders") - cpuRenders );
+    EXPECT_EQ( std::string::npos, err.find("render failed: ") ) << err;
 }
 
 // The same with a CPU node downstream (TileFetcher, which fails when it can't fetch its input): its render fails too,

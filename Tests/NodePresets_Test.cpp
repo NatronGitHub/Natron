@@ -188,7 +188,7 @@ TEST(NodePresets, RotoPaintLoadReplacesShapes)
 TEST(NodePresets, TrackerLoadReplacesTracks)
 {
     // The Tracker node creates internal Transform and CornerPin nodes
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     AppInstancePtr app = appPTR->getTopLevelInstance();
@@ -240,7 +240,7 @@ TEST(NodePresets, TrackerLoadReplacesTracks)
 // the others make the track as Tracker.createTrack(True) does, which crashed them (#1949).
 TEST(NodePresets, TrackerLoadPatternMatchingTracks)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN, PLUGINID_OFX_TRACKERPM }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins({ PLUGINID_OFX_TRACKERPM }) ) {
         return;
     }
     AppInstancePtr app = appPTR->getTopLevelInstance();

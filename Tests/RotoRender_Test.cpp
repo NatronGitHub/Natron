@@ -30,6 +30,7 @@
 //   a shape that covers the format, over a smaller image (#2902);
 // - the feather fall-off curves, the fall-off and the bevelled corners against the reference host's renders (#2394);
 // - a negative feather distance, an inward feather (#2397);
+// - the feather ramp is the same whichever way the shape goes, a feather that crosses the shape included (#2428);
 // - the circle of the ellipse tool of Python (#2415);
 // - an animated operator of shapes that would share one Merge node (#2406);
 // - the antialiased edge of a shape without feather (#2395);
@@ -37,6 +38,10 @@
 //   host does (#2418);
 // - a value set by a script on a parameter of a selected shape, which the other selected shapes keep (#2509);
 // - a destroyed Roto node frees its shapes and their internal nodes (#2615).
+// - the motion blur of a shape: off by default, the average of the renders at the reference host's sample times, and
+//   a RoD over the shutter (#2400);
+// - the Global mode of the motion blur: the whole tree averaged over the node's shutter, the shapes' own settings
+//   ignored, overlapping shapes blurred together, the Bg held at the frame (#2400);
 // - the expressions of the parameters of shapes: evaluated with the shape and its node, rendered, set on the selected
 //   shapes from the node's parameter and kept after their deselection, undone, saved, and not loaded from a Natron 2.5
 //   project (#3156).
@@ -89,7 +94,6 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
-#include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"
@@ -187,64 +191,17 @@ renderFrame(const NodePtr& node,
             const RectI& window = RectI(),
             double time = kTime)
 {
-    EffectInstancePtr effect = node->getEffectInstance();
-    const ViewIdx view(0);
-    const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
+    // always a render window, so that the request pass gets it (in canonical coordinates), as from the viewer
+    // (ViewerInstance): with the RoD, every node of the tree would be asked for all of it, which a huge shape doesn't
+    // fit in memory
     const RectD rod = regionOfDefinition(node, mipmapLevel, time);
 
     if ( rod.isNull() ) {
         return ImagePtr();
     }
-    const RectI renderWindow = window.isNull() ? rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) ) : window;
-    RenderingFlagSetter flagIsRendering(node);
-    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
-    ParallelRenderArgsSetter frameRenderArgs( time, view,
-                                              true, // isRenderUserInteraction
-                                              false, // isSequential
-                                              abortInfo,
-                                              node, // tree root
-                                              0, // texture index
-                                              node->getApp()->getTimeLine().get(),
-                                              NodePtr(), // rotoPaint node
-                                              false, // isAnalysis
-                                              false, // isDraft
-                                              RenderStatsPtr() );
-    // the request pass gets the canonical render window, as from the viewer (ViewerInstance): with the RoD, every node
-    // of the tree would be asked for all of it, which a huge shape doesn't fit in memory
-    FrameRequestMap request;
-    const RectD canonicalWindow = renderWindow.toCanonical( mipmapLevel, effect->getAspectRatio(-1), rod );
-    const StatusEnum stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, canonicalWindow, node, request);
-    if (stat == eStatusFailed) {
-        return ImagePtr();
-    }
-    frameRenderArgs.updateNodesRequest(request);
+    const RectI renderWindow = window.isNull() ? rod.toPixelEnclosing( mipmapLevel, node->getEffectInstance()->getAspectRatio(-1) ) : window;
 
-    std::list<ImagePlaneDesc> planes;
-    {
-        ImagePlaneDesc plane, pairedPlane;
-        effect->getMetadataComponents(-1, &plane, &pairedPlane);
-        planes.push_back(plane);
-    }
-    const EffectInstance::RenderRoIArgs renderArgs( time, scale, mipmapLevel, view,
-                                                    true, // byPassCache
-                                                    renderWindow, rod, planes,
-                                                    effect->getBitDepth(-1),
-                                                    false, // calledFromGetImage
-                                                    effect.get(),
-                                                    eStorageModeRAM, // returnStorage
-                                                    time ); // callerRenderTime
-    std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
-    try {
-        if ( (effect->renderRoI(renderArgs, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
-            return ImagePtr();
-        }
-    } catch (const std::exception& e) {
-        std::cerr << "renderFrame: " << e.what() << std::endl;
-
-        return ImagePtr();
-    }
-
-    return outputPlanes.begin()->second;
+    return NatronTestPlugin::renderFrame(node, time, true, AbortableRenderInfoPtr(), &renderWindow, 0, true, false, mipmapLevel, true /*byPassCache*/);
 } // renderFrame
 
 struct XY
@@ -1250,6 +1207,123 @@ TEST_F(RotoRenderTest, FeatherCornerIsBevelled)
             const double dy = std::max(20. - (y + 0.5), 0.);
             EXPECT_NEAR(std::max(1. - (dx + dy) / 10., 0.), alpha.at(x, y), 2e-6) << "x=" << x << " y=" << y;
         }
+    }
+}
+
+namespace {
+// #2428: the largest difference, over the box from (90, 90) to (410, 410), between the alpha of a polygon with the
+// Linear fall-off curve and the given feather points, and the alpha of the same polygon drawn the other way round
+// (from the same first point), each in a Roto node made by makeRoto; where is the pixel where it is reached, and alpha
+// the alpha of the polygon.
+double
+largestDifferenceWithReversed(const std::function<NodePtr()>& makeRoto,
+                              const std::vector<XY>& points,
+                              const std::vector<XY>& feather,
+                              std::unique_ptr<Alpha>* alpha,
+                              std::string* where,
+                              double featherDistance = 0.)
+{
+    std::vector<XY> reversedPoints(1, points[0]);
+    reversedPoints.insert( reversedPoints.end(), points.rbegin(), std::prev( points.rend() ) );
+    std::vector<XY> reversedFeather(1, feather[0]);
+    reversedFeather.insert( reversedFeather.end(), feather.rbegin(), std::prev( feather.rend() ) );
+    NodePtr roto = makeRoto();
+    NodePtr reversedRoto = makeRoto();
+    if (!roto || !reversedRoto) {
+        ADD_FAILURE() << "makeRoto() failed";
+
+        return 1.;
+    }
+    BezierPtr shape = makePolygon(roto->getRotoContext(), points, featherDistance, feather);
+    BezierPtr reversed = makePolygon(reversedRoto->getRotoContext(), reversedPoints, featherDistance, reversedFeather);
+    if (!shape || !reversed) {
+        ADD_FAILURE() << "makePolygon() failed";
+
+        return 1.;
+    }
+    setFallOffCurve(shape, eRotoFeatherFallOffCurveLinear);
+    setFallOffCurve(reversed, eRotoFeatherFallOffCurveLinear);
+    alpha->reset( new Alpha( renderFrame(roto) ) );
+    const Alpha reversedAlpha( renderFrame(reversedRoto) );
+    double largest = 0.;
+    for (int y = 90; y < 410; ++y) {
+        for (int x = 90; x < 410; ++x) {
+            const double d = std::abs( reversedAlpha.at(x, y) - (*alpha)->at(x, y) );
+            if (d > largest) {
+                largest = d;
+                *where = "x=" + std::to_string(x) + " y=" + std::to_string(y);
+            }
+        }
+    }
+
+    return largest;
+}
+} // anonymous namespace
+
+// #2428: the feather ramp of a polygon is the same whichever way the polygon goes. The ramp of each side was two
+// triangles, split along a diagonal of the quadrilateral between the side and its feather segment, which changed with
+// the direction wherever the feather segment is not parallel to the side; it is now the bilinear patch of the four
+// points, where the point s(u) + v (f(u) - s(u)) of the side s and the feather segment f has the alpha 1 - v.
+// - A feather that crosses the shape, outside at one end of each side and inside at the other: the two directions were
+//   up to 0.93 apart, near where the feather crosses a side.
+// - Feather points all outside, dragged by uneven amounts: up to 0.009 apart.
+TEST_F(RotoRenderTest, FeatherRampDoesNotDependOnTheDirection)
+{
+    const auto make = [this]() {
+        return makeRoto();
+    };
+    const std::vector<XY> square = { {150., 150.}, {350., 150.}, {350., 350.}, {150., 350.} };
+    {
+        SCOPED_TRACE("crossing");
+        std::unique_ptr<Alpha> alpha;
+        std::string where;
+        const std::vector<XY> feather = { {100., 100.}, {300., 200.}, {400., 400.}, {200., 300.} };
+        EXPECT_LE(largestDifferenceWithReversed(make, square, feather, &alpha, &where), 1e-5) << "at " << where;
+        // the feather crosses the bottom side at (200, 150): a ramp on both sides of it
+        EXPECT_GT(alpha->at(190, 148), 0.5);
+        EXPECT_LT(alpha->at(240, 151), 0.5);
+    }
+    {
+        SCOPED_TRACE("uneven outward feather");
+        std::unique_ptr<Alpha> alpha;
+        std::string where;
+        const std::vector<XY> feather = { {100., 100.}, {400., 100.}, {475., 475.}, {100., 400.} };
+        EXPECT_LE(largestDifferenceWithReversed(make, square, feather, &alpha, &where), 1e-5) << "at " << where;
+        // below the bottom side, the point of the patch at v is at y = 150 - 50 v, whatever u: the alpha at the centre
+        // (x + 0.5, y + 0.5) of a pixel is 1 - v = (y + 0.5 - 100) / 50
+        for (int y = 101; y < 150; y += 12) {
+            EXPECT_NEAR( (y + 0.5 - 100.) / 50., alpha->at(250, y), 1e-5 ) << "y=" << y;
+        }
+    }
+    {
+        // each side crosses the shape off its middle, which is inside the shape, with a feather distance: the corners
+        // (150, 150) and (350, 350), where the feather is outside at both ends that meet, are bevelled outside the
+        // shape, in the wedges between the moved feather segments (about 1 - 27.6 / 40.8 at (130, 130) and (369, 369)).
+        // Their side was that of the middles of the segments, inside, which left them out: alpha 0 there
+        SCOPED_TRACE("asymmetric crossing with a feather distance");
+        std::unique_ptr<Alpha> alpha;
+        std::string where;
+        const std::vector<XY> feather = { {120., 120.}, {300., 220.}, {380., 380.}, {200., 300.} };
+        EXPECT_LE(largestDifferenceWithReversed(make, square, feather, &alpha, &where, 5.), 1e-5) << "at " << where;
+        EXPECT_GT(alpha->at(130, 130), 0.2);
+        EXPECT_GT(alpha->at(369, 369), 0.2);
+    }
+    {
+        // a concave shape (a notch from the top down to (250, 250)) whose bottom side's feather crosses it, from
+        // (50, 100) outside to (345, 340) inside, through the notch: the ramp of that side on its inner side lies over
+        // the notch, outside the shape, which it set with the outward rule, and inside the shape beside the notch,
+        // where the side, outward as a whole, left alpha 1. The notch keeps the ramp of its own sides (none here:
+        // alpha 0), and the inside ramps down under the feather, as in the reference render of this case
+        // (TestRotoParity's feather_points_concave_notch, the same shape at a fifth of the size)
+        SCOPED_TRACE("concave shape, crossing feather");
+        const std::vector<XY> notched = { {150., 150.}, {350., 150.}, {350., 350.}, {250., 250.}, {150., 350.} };
+        std::unique_ptr<Alpha> alpha;
+        std::string where;
+        const std::vector<XY> feather = { {50., 100.}, {345., 340.}, {350., 350.}, {250., 250.}, {150., 350.} };
+        EXPECT_LE(largestDifferenceWithReversed(make, notched, feather, &alpha, &where), 1e-5) << "at " << where;
+        EXPECT_EQ( 0., alpha->at(255, 259) ) << "in the notch, under the feather segment";
+        EXPECT_GT(alpha->at(300, 200), 0.) << "inside the shape, on the inner half of the patch";
+        EXPECT_LT(alpha->at(280, 190), 0.9) << "inside the shape, under the inward feather beside the notch";
     }
 }
 
@@ -3145,7 +3219,7 @@ TEST_F(RotoRenderTest, PremultiplyByShapesAfterASmallerWindow)
 
 // The neat render that follows a paint stroke, with a huge shape (4e10 pixels): the masks of the items other than the
 // stroke being painted are clipped to the RoI, as in the other renders; the whole box of every item was asked for
-// (#1942).
+// (#1942). Without a viewer, the pen-up leaves no neat render asked for: the next render was taken for it.
 TEST_F(RotoRenderTest, NeatRenderWithAHugeShape)
 {
     NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
@@ -3164,10 +3238,11 @@ TEST_F(RotoRenderTest, NeatRenderWithAHugeShape)
     stroke->setStrokeFinished();
     stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
     stroke->getBrushSizeKnob()->setValue(20.);
-    // the pen-up: the next render is the neat one (RotoContext::evaluateNeatStrokeRender(), which also waits for it)
+    // the pen-up (RotoContext::evaluateNeatStrokeRender()): no viewer renders the node, so no neat render started, and
+    // none stays asked for, which the next render would take for it
     context->evaluateNeatStrokeRender();
-    context->setIsDoingNeatRender(true);
-    ASSERT_TRUE( context->isDoingNeatRender() );
+    EXPECT_FALSE( context->mustDoNeatRender() );
+    EXPECT_FALSE( context->isDoingNeatRender() );
     // no stroke is being painted (headless): the mask of the shape covers the window, which a smaller request then
     // gets from the cache; the mask of the whole box, clipped to the format, was rendered
     const RectI window(250, 150, 350, 250);
@@ -3178,7 +3253,6 @@ TEST_F(RotoRenderTest, NeatRenderWithAHugeShape)
     EXPECT_TRUE( mask->getBounds().contains(inside) );
     EXPECT_TRUE( window.contains( mask->getBounds() ) ) << "the mask covers " << toString( mask->getBounds() );
     const Alpha image( renderFrame(rotoPaint, 0, RectI(0, 0, 500, 500)) );
-    context->setIsDoingNeatRender(false);
     EXPECT_EQ(1., image.at(300, 200) ) << "in the shape";
     EXPECT_GT(image.at(100, 50), 0.5) << "on the stroke";
     EXPECT_EQ(0., image.at(300, 50) ) << "outside";
@@ -7012,5 +7086,763 @@ TEST_F(RotoRenderTest, Natron25ProjectGivesTheNodesExpressionToTheItemsThatNatro
     EXPECT_EQ( "", strokeTranslate->getExpression(0) ) << "a selected stroke";
     EXPECT_DOUBLE_EQ( 0., strokeTranslate->getValueAtTime(20., 0) ) << "a selected stroke";
     EXPECT_EQ( warningsBefore + 1, NatronTest::errorLogCount(warning) ) << "the error log says that the stroke's isn't kept";
+    project->resetProject();
+}
+
+namespace {
+// The square from (200, 200) to (300, 300), without feather, moving right by 40 px a frame: keys of its Translate from
+// frame -1 to 3, on one line, so that between frames 0 and 2 it moves at a constant speed. Not selected, so that its
+// parameters keep their own values (RotoContext::selectInternal()).
+BezierPtr
+makeMovingSquare(const RotoContextPtr& context)
+{
+    BezierPtr shape = makePolygon(context, { {200., 300.}, {300., 300.}, {300., 200.}, {200., 200.} }, 0.);
+
+    if (!shape) {
+        return shape;
+    }
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    setFallOffCurve(shape, eRotoFeatherFallOffCurveLinear);
+    KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( shape->getKnobByName("translate") );
+    EXPECT_TRUE( bool(translate) );
+    if (translate) {
+        for (int t = -1; t <= 3; ++t) {
+            translate->setValueAtTime(t, 40. * (t - kTime), ViewSpec::all(), 0);
+        }
+    }
+
+    return shape;
+}
+
+// Turns the motion blur of shape on, with the given Samples, Shutter and Shutter Offset
+void
+setMotionBlur(const BezierPtr& shape,
+              double samples,
+              double shutter,
+              RotoMotionBlurShutterOffsetEnum offset,
+              double customOffset = 0.)
+{
+    shape->getMotionBlurOnKnob()->setValue(true);
+    shape->getMotionBlurSamplesKnob()->setValue(samples);
+    shape->getMotionBlurShutterKnob()->setValue(shutter);
+    shape->getMotionBlurShutterOffsetKnob()->setValue( (int)offset );
+    shape->getMotionBlurCustomShutterOffsetKnob()->setValue(customOffset);
+}
+} // anonymous namespace
+
+// #2400: a shape is not motion blurred unless its Motion Blur is on, off by default and in the shapes of a Natron 2.5
+// project. The parameters, the names that Python's getParam() reads, have the defaults of the reference host's
+// shapes: Samples 1, Shutter 0.5 frame, Shutter Offset Centered (measured black-box: a new shape, made by Python or read
+// from a script that doesn't set it, has the centred shutter, although the panel shows Start while no shape is
+// selected).
+TEST_F(RotoRenderTest, MotionBlurIsOffByDefault)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeMovingSquare( roto->getRotoContext() );
+    ASSERT_TRUE( bool(shape) );
+    std::vector<std::string> names;
+    names.push_back("motionBlurOn");
+    names.push_back("motionBlur");
+    names.push_back("motionBlurShutter");
+    names.push_back("motionBlurShutterOffset");
+    names.push_back("motionBlurCustomShutterOffset");
+    for (const std::string& name : names) {
+        EXPECT_TRUE( bool( shape->getKnobByName(name) ) ) << name;
+        EXPECT_TRUE( bool( roto->getKnobByName(name) ) ) << name << " on the node's panel";
+    }
+    EXPECT_FALSE( shape->getMotionBlurOnKnob()->getValue() );
+    EXPECT_EQ( 1., shape->getMotionBlurSamplesKnob()->getValue() );
+    EXPECT_EQ( 0.5, shape->getMotionBlurShutterKnob()->getValue() );
+    EXPECT_EQ( 100., shape->getMotionBlurSamplesKnob()->getMaximum() );
+    EXPECT_EQ( (int)eRotoMotionBlurShutterOffsetCentered, shape->getMotionBlurShutterOffsetKnob()->getValue() );
+    {
+        // the node panel's copy, which edits the selected shapes
+        KnobChoicePtr panelOffset = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("motionBlurShutterOffset") );
+        ASSERT_TRUE( bool(panelOffset) );
+        EXPECT_EQ( (int)eRotoMotionBlurShutterOffsetCentered, panelOffset->getDefaultValue(0) );
+    }
+    // the options of the OpenFX plug-ins' Shutter Offset (SupportExt's ofxsShutter), in its order
+    const char* const offsetIds[] = { "centered", "start", "end", "custom" };
+    ASSERT_EQ( 4, shape->getMotionBlurShutterOffsetKnob()->getNumEntries() );
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ( std::string(offsetIds[i]), shape->getMotionBlurShutterOffsetKnob()->getEntry(i).id ) << "i=" << i;
+    }
+    EXPECT_EQ( 0, (int)eRotoMotionBlurShutterOffsetCentered );
+    EXPECT_EQ( 0., shape->getMotionBlurCustomShutterOffsetKnob()->getValue() );
+    EXPECT_EQ( std::vector<double>(1, kTime), shape->getMotionBlurSampleTimes(kTime) );
+
+    // the square at frame 1, sharp
+    std::unique_ptr<Alpha> alpha( new Alpha( renderFrame(roto) ) );
+    EXPECT_EQ( 1., alpha->at(200, 250) );
+    EXPECT_EQ( 0., alpha->at(199, 250) );
+    EXPECT_EQ( 1., alpha->at(299, 250) );
+    EXPECT_EQ( 0., alpha->at(300, 250) );
+
+    // the genuine Natron 2.5.0 save of Tests/data: no motion blur
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ASSERT_TRUE( copyFeatherProject(dir, QString::fromUtf8("feather-2.5.ntp"), 5) );
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("feather-2.5.ntp") ) );
+    BezierPtr loaded = loadedShape(project);
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_FALSE( loaded->getMotionBlurOnKnob()->getValue() );
+    EXPECT_EQ( (int)eRotoMotionBlurShutterOffsetCentered, loaded->getMotionBlurShutterOffsetKnob()->getValue() );
+    EXPECT_EQ( std::vector<double>(1, kTime), loaded->getMotionBlurSampleTimes(kTime) );
+    project->resetProject();
+}
+
+// #2400: the times at which a motion-blurred shape is rendered, as the reference host renders them (black-box renders
+// of a moving square): floor(20 x Samples) times, whatever the speed and the shutter, at the middles of as many
+// equal parts of the shutter, which opens at the frame (Start), half a shutter before it (Centered), a shutter before
+// it (End) or at the Custom Offset from it. A shutter of 0, or Samples below 0.05 (no render), renders the frame alone:
+// the reference host renders a square with Samples 0 or 0.04 at the frame with Start and End, not a quarter frame
+// later or earlier, and one with Samples 0.06 once, at the middle of the shutter.
+TEST_F(RotoRenderTest, MotionBlurSampleTimes)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeMovingSquare( roto->getRotoContext() );
+    ASSERT_TRUE( bool(shape) );
+    const struct
+    {
+        double samples;
+        double shutter;
+        RotoMotionBlurShutterOffsetEnum offset;
+        double customOffset;
+        std::size_t count;
+        double open; // when the shutter opens, from the frame
+    } cases[] = {
+        { 1., 0.5, eRotoMotionBlurShutterOffsetStart, 0., 20, 0. },
+        { 1., 1., eRotoMotionBlurShutterOffsetCentered, 0., 20, -0.5 },
+        { 0.5, 1., eRotoMotionBlurShutterOffsetEnd, 0., 10, -1. },
+        { 0.25, 2., eRotoMotionBlurShutterOffsetCustom, -0.25, 5, -0.25 },
+        { 0.1, 1., eRotoMotionBlurShutterOffsetStart, 0., 2, 0. },
+        { 0.175, 1., eRotoMotionBlurShutterOffsetStart, 0., 3, 0. },
+        { 0.15, 1., eRotoMotionBlurShutterOffsetStart, 0., 3, 0. },
+        { 0.07, 1., eRotoMotionBlurShutterOffsetStart, 0., 1, 0. },
+        { 0.06, 0.5, eRotoMotionBlurShutterOffsetStart, 0., 1, 0. },
+        { 1.5, 0.5, eRotoMotionBlurShutterOffsetStart, 0., 30, 0. },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE( "samples " + std::to_string(c.samples) + ", shutter " + std::to_string(c.shutter) + ", offset " +
+                      std::to_string( (int)c.offset ) );
+        setMotionBlur(shape, c.samples, c.shutter, c.offset, c.customOffset);
+        const std::vector<double> times = shape->getMotionBlurSampleTimes(kTime);
+        ASSERT_EQ( c.count, times.size() );
+        for (std::size_t i = 0; i < times.size(); ++i) {
+            EXPECT_NEAR(kTime + c.open + (i + 0.5) * c.shutter / c.count, times[i], 1e-12) << "i=" << i;
+        }
+    }
+    setMotionBlur(shape, 1., 0., eRotoMotionBlurShutterOffsetCentered);
+    EXPECT_EQ( std::vector<double>(1, kTime), shape->getMotionBlurSampleTimes(kTime) );
+    for (double samples : { 0., 0.04 }) {
+        for ( RotoMotionBlurShutterOffsetEnum offset : { eRotoMotionBlurShutterOffsetStart, eRotoMotionBlurShutterOffsetEnd } ) {
+            setMotionBlur(shape, samples, 0.5, offset);
+            EXPECT_EQ( std::vector<double>(1, kTime), shape->getMotionBlurSampleTimes(kTime) ) << "samples " << samples
+                                                                                               << ", offset " << (int)offset;
+        }
+    }
+}
+
+// #2400: a motion-blurred shape is the average of the shape rendered at each time, not their union, and its RoD covers
+// the shutter. The square moves by 40 px a frame; with a centred shutter of 1 frame and 20 times, it is rendered moved
+// by -19, -17, ..., 19 px, whole pixels, so that each render has an alpha of 0 or 1: the alpha of a pixel is the number
+// of renders that cover it, divided by 20. The mask rendered before the motion blur is turned on, at the same frame, is
+// not reused.
+TEST_F(RotoRenderTest, MotionBlurAveragesTheRenders)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeMovingSquare( roto->getRotoContext() );
+    ASSERT_TRUE( bool(shape) );
+    const RectD sharp = regionOfDefinition(roto);
+    EXPECT_GT(sharp.x1, 190.);
+    EXPECT_LT(sharp.x2, 310.);
+    {
+        // rendered first without motion blur, at the same frame: turning it on renders the mask again
+        Alpha before( renderFrame(roto) );
+        EXPECT_EQ( 1., before.at(200, 250) );
+        EXPECT_EQ( 0., before.at(199, 250) );
+    }
+
+    setMotionBlur(shape, 1., 1., eRotoMotionBlurShutterOffsetCentered);
+    const RectD blurred = regionOfDefinition(roto);
+    EXPECT_LE(blurred.x1, 181.);
+    EXPECT_GT(blurred.x1, 170.);
+    EXPECT_GE(blurred.x2, 319.);
+    EXPECT_LT(blurred.x2, 330.);
+    EXPECT_EQ(sharp.y1, blurred.y1);
+    EXPECT_EQ(sharp.y2, blurred.y2);
+
+    Alpha alpha( renderFrame(roto) );
+    for (int x = 170; x < 330; ++x) {
+        int covering = 0;
+        for (int i = 0; i < 20; ++i) {
+            const int d = 2 * i - 19; // the shift of render i
+            covering += ( (200 + d <= x) && (x + 1 <= 300 + d) ) ? 1 : 0;
+        }
+        EXPECT_NEAR(covering / 20., alpha.at(x, 250), 1e-6) << "x=" << x;
+    }
+    EXPECT_NEAR(0.5, alpha.at(200, 250), 1e-6); // half of the renders, not all of them (a union would give 1)
+    // a pixel that every render covers is exactly opaque (the 20 alphas of 1 are summed, then divided once: added as
+    // 20 x 0.05 in float, they were 1.0000001), and exactly transparent if the shape is inverted
+    EXPECT_EQ( 1., alpha.at(250, 250) );
+    shape->getInvertedKnob()->setValue(true);
+    EXPECT_EQ( 0., Alpha( renderFrame(roto) ).at(250, 250) );
+}
+
+// #2400: Reset Center centres the transform of a motion-blurred shape on the shape at the current frame, not on the
+// box that its motion sweeps over the shutter (which the region of definition covers).
+TEST_F(RotoRenderTest, ResetCenterOfAMotionBlurredShape)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeMovingSquare( roto->getRotoContext() );
+    ASSERT_TRUE( bool(shape) );
+    setMotionBlur(shape, 1., 1., eRotoMotionBlurShutterOffsetStart); // from frame 1 to 2: a box from x = 200 to 340
+    const TimeLinePtr timeline = roto->getApp()->getTimeLine();
+    const SequenceTime savedTime = timeline->currentFrame();
+    timeline->seekFrame( (SequenceTime)kTime, false, NULL, eTimelineChangeReasonOtherSeek );
+    EXPECT_GE(shape->getBoundingBox(kTime).x2, 339.);
+    const RectD atFrame = shape->getBoundingBoxAtFrame(kTime);
+    EXPECT_NEAR(200., atFrame.x1, 1e-6);
+    EXPECT_NEAR(300., atFrame.x2, 1e-6);
+    shape->resetTransformCenter();
+    EXPECT_NEAR( 250., shape->getCenterKnob()->getValueAtTime(kTime, 0), 1e-6 ) << "x";
+    EXPECT_NEAR( 250., shape->getCenterKnob()->getValueAtTime(kTime, 1), 1e-6 ) << "y";
+    timeline->seekFrame(savedTime, false, NULL, eTimelineChangeReasonOtherSeek);
+}
+
+// #2400: the motion blur averages the renders at the sample times for every kind of shape: a closed shape with a
+// feather (the Linear fall-off curve, and the Natron 2.5 one, painted by cairo) and an open shape drawn as a ribbon.
+// Two times (Samples 0.1), with a Start shutter of 1 frame: 1.25 and 1.75.
+TEST_F(RotoRenderTest, MotionBlurOfEachKindOfShape)
+{
+    const struct
+    {
+        const char* name;
+        bool open;
+        RotoFeatherFallOffCurveEnum curve;
+    } kinds[] = {
+        { "closed, Linear", false, eRotoFeatherFallOffCurveLinear },
+        { "closed, Natron 2.5", false, eRotoFeatherFallOffCurveNatron25 },
+        { "open ribbon", true, eRotoFeatherFallOffCurveLinear },
+    };
+    for (const auto& kind : kinds) {
+        SCOPED_TRACE(kind.name);
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        RotoContextPtr context = roto->getRotoContext();
+        BezierPtr shape;
+        if (kind.open) {
+            shape = makeOpenShape(context, { {200., 250.}, {300., 280.} }, 10., false);
+        } else {
+            shape = makePolygon(context, { {200., 300.}, {300., 300.}, {300., 200.}, {200., 200.} }, 10.);
+        }
+        ASSERT_TRUE( bool(shape) );
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        setFallOffCurve(shape, kind.curve);
+        KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( shape->getKnobByName("translate") );
+        ASSERT_TRUE( bool(translate) );
+        for (int t = -1; t <= 3; ++t) {
+            translate->setValueAtTime(t, 15. * (t - kTime), ViewSpec::all(), 0);
+            translate->setValueAtTime(t, 6. * (t - kTime), ViewSpec::all(), 1);
+        }
+
+        setMotionBlur(shape, 0.1, 1., eRotoMotionBlurShutterOffsetStart);
+        const RectD rod = regionOfDefinition(roto);
+        ASSERT_FALSE( rod.isNull() );
+        const RectI window = rod.toPixelEnclosing(0, 1.);
+        Alpha blurred( renderFrame(roto, 0, window) );
+        shape->getMotionBlurOnKnob()->setValue(false);
+        Alpha first( renderFrame(roto, 0, window, kTime + 0.25) );
+        Alpha second( renderFrame(roto, 0, window, kTime + 0.75) );
+        double largest = 0.;
+        double darkest = 1.;
+        for (int y = window.y1; y < window.y2; ++y) {
+            for (int x = window.x1; x < window.x2; ++x) {
+                const double expected = ( first.at(x, y) + second.at(x, y) ) / 2.;
+                largest = std::max( largest, std::abs( expected - blurred.at(x, y) ) );
+                if ( (first.at(x, y) == 1.) || (second.at(x, y) == 1.) ) {
+                    darkest = std::min( darkest, blurred.at(x, y) );
+                }
+            }
+        }
+        EXPECT_LE(largest, 1e-6);
+        EXPECT_LT(darkest, 0.75) << "a pixel opaque at one time only is about half transparent";
+    }
+}
+
+namespace {
+// The Global motion-blur parameters of the node roto (#2400)
+struct GlobalMotionBlurKnobs
+{
+    KnobChoicePtr mode;
+    KnobDoublePtr samples;
+    KnobDoublePtr shutter;
+    KnobChoicePtr offset;
+    KnobDoublePtr customOffset;
+
+    explicit GlobalMotionBlurKnobs(const NodePtr& roto)
+        : mode( std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("motionBlurMode") ) )
+        , samples( std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName("globalMotionBlur") ) )
+        , shutter( std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName("globalMotionBlurShutter") ) )
+        , offset( std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("globalMotionBlurShutterOffset") ) )
+        , customOffset( std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName("globalMotionBlurCustomShutterOffset") ) )
+    {
+    }
+
+    bool valid() const
+    {
+        return mode && samples && shutter && offset && customOffset;
+    }
+
+    // the Global mode, with the given Samples, Shutter and Shutter Offset
+    void setGlobal(double samplesValue,
+                   double shutterValue,
+                   RotoMotionBlurShutterOffsetEnum offsetValue,
+                   double customOffsetValue = 0.)
+    {
+        mode->setValue( static_cast<int>(eRotoMotionBlurModeGlobal) );
+        samples->setValue(samplesValue);
+        shutter->setValue(shutterValue);
+        offset->setValue( static_cast<int>(offsetValue) );
+        customOffset->setValue(customOffsetValue);
+    }
+};
+
+// The shifts, in pixels, of a square moving by 40 px a frame at the given sample times of frame kTime
+std::vector<int>
+shiftsAt(const std::vector<double>& times)
+{
+    std::vector<int> shifts;
+    for (double t : times) {
+        shifts.push_back( static_cast<int>( std::lround( 40. * (t - kTime) ) ) );
+    }
+
+    return shifts;
+}
+
+// The alpha of pixel x of the 100 px square of makeMovingSquare(), at x 200 to 300 at kTime, rendered moved by each of
+// shifts (whole pixels: each render is 0 or 1 there) and averaged
+double
+averageCoverage(const std::vector<int>& shifts,
+                int x)
+{
+    int covering = 0;
+    for (int d : shifts) {
+        covering += ( (200 + d <= x) && (x + 1 <= 300 + d) ) ? 1 : 0;
+    }
+
+    return covering / static_cast<double>( shifts.size() );
+}
+} // anonymous namespace
+
+// #2400: the Global mode of the motion blur, as in the reference host: the node's Mode (Per-Shape by default) and its
+// Global parameters, enabled in the Global mode only, with the defaults of the reference host (Samples 1, Shutter 0.5,
+// Shutter Offset Centered, as the shapes'). The sample times are those of a shape (floor(20 x Samples) at the
+// middles of as many parts of the shutter), and the frame alone with Samples 0 or 0.04 or a shutter of 0, also with the
+// Start and End offsets. The shapes' own sample times are ignored in the Global mode.
+TEST_F(RotoRenderTest, GlobalMotionBlurParameters)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    RotoContextPtr context = roto->getRotoContext();
+    BezierPtr shape = makeMovingSquare(context);
+    ASSERT_TRUE( bool(shape) );
+    GlobalMotionBlurKnobs knobs(roto);
+    ASSERT_TRUE( knobs.valid() );
+    EXPECT_EQ( static_cast<int>(eRotoMotionBlurModePerShape), knobs.mode->getValue() );
+    ASSERT_EQ( 2, knobs.mode->getNumEntries() );
+    EXPECT_EQ( std::string("shape"), knobs.mode->getEntry(0).id );
+    EXPECT_EQ( std::string("global"), knobs.mode->getEntry(1).id );
+    EXPECT_EQ( 1., knobs.samples->getValue() );
+    EXPECT_EQ( 0.5, knobs.shutter->getValue() );
+    EXPECT_EQ( static_cast<int>(eRotoMotionBlurShutterOffsetCentered), knobs.offset->getValue() );
+    EXPECT_EQ( 0., knobs.customOffset->getValue() );
+    EXPECT_EQ( eRotoMotionBlurModePerShape, context->getMotionBlurMode() );
+    EXPECT_FALSE( knobs.samples->isEnabled(0) ) << "disabled in the Per-Shape mode";
+    EXPECT_EQ( std::vector<double>(1, kTime), context->getGlobalMotionBlurSampleTimes(kTime) );
+
+    setMotionBlur(shape, 1., 1., eRotoMotionBlurShutterOffsetStart);
+    EXPECT_EQ( 20u, shape->getMotionBlurSampleTimes(kTime).size() );
+    knobs.mode->setValue( static_cast<int>(eRotoMotionBlurModeGlobal) );
+    EXPECT_EQ( eRotoMotionBlurModeGlobal, context->getMotionBlurMode() );
+    EXPECT_TRUE( knobs.samples->isEnabled(0) );
+    EXPECT_TRUE( knobs.shutter->isEnabled(0) );
+    EXPECT_TRUE( knobs.offset->isEnabled(0) );
+    EXPECT_TRUE( knobs.customOffset->isEnabled(0) );
+    EXPECT_EQ( std::vector<double>(1, kTime), shape->getMotionBlurSampleTimes(kTime) ) << "the shape's own are ignored";
+
+    const struct
+    {
+        double samples;
+        double shutter;
+        RotoMotionBlurShutterOffsetEnum offset;
+        double customOffset;
+        std::size_t count;
+        double open; // when the shutter opens, from the frame
+    } cases[] = {
+        { 1., 0.5, eRotoMotionBlurShutterOffsetCentered, 0., 20, -0.25 },
+        { 0.25, 1., eRotoMotionBlurShutterOffsetStart, 0., 5, 0. },
+        { 0.25, 1., eRotoMotionBlurShutterOffsetEnd, 0., 5, -1. },
+        { 0.25, 1., eRotoMotionBlurShutterOffsetCustom, -0.25, 5, -0.25 },
+        { 0.175, 0.5, eRotoMotionBlurShutterOffsetCentered, 0., 3, -0.25 },
+        { 0.5, 0.5, eRotoMotionBlurShutterOffsetCentered, 0., 10, -0.25 },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE( "samples " + std::to_string(c.samples) + ", shutter " + std::to_string(c.shutter) + ", offset " +
+                      std::to_string( static_cast<int>(c.offset) ) );
+        knobs.setGlobal(c.samples, c.shutter, c.offset, c.customOffset);
+        const std::vector<double> times = context->getGlobalMotionBlurSampleTimes(kTime);
+        ASSERT_EQ( c.count, times.size() );
+        for (std::size_t i = 0; i < times.size(); ++i) {
+            EXPECT_NEAR(kTime + c.open + (i + 0.5) * c.shutter / c.count, times[i], 1e-12) << "i=" << i;
+        }
+    }
+    knobs.setGlobal(1., 0., eRotoMotionBlurShutterOffsetCentered);
+    EXPECT_EQ( std::vector<double>(1, kTime), context->getGlobalMotionBlurSampleTimes(kTime) );
+    for (double samples : { 0., 0.04 }) {
+        for ( RotoMotionBlurShutterOffsetEnum offset : { eRotoMotionBlurShutterOffsetStart, eRotoMotionBlurShutterOffsetEnd } ) {
+            knobs.setGlobal(samples, 0.5, offset);
+            EXPECT_EQ( std::vector<double>(1, kTime), context->getGlobalMotionBlurSampleTimes(kTime) ) << "samples " << samples
+                                                                                                       << ", offset " << static_cast<int>(offset);
+        }
+    }
+    knobs.mode->setValue( static_cast<int>(eRotoMotionBlurModePerShape) );
+    EXPECT_FALSE( knobs.samples->isEnabled(0) );
+    EXPECT_EQ( 20u, shape->getMotionBlurSampleTimes(kTime).size() ) << "the shape's own again";
+}
+
+// #2400: in the Global mode, the output is the average of the tree rendered at the node's sample times, with every
+// offset type, whatever the shapes' own motion blur (on here, with other settings, and ignored), and its RoD covers the
+// shutter; the Per-Shape mode, with the shape's blur off, renders the square sharp again. The square moves by 40 px a
+// frame: the shifts are whole pixels (5 or 20 renders over a shutter of 1 frame), so that each render is
+// 0 or 1 at a pixel. Samples 0 renders the frame alone, sharp, also with Start and End.
+TEST_F(RotoRenderTest, GlobalMotionBlurAveragesTheTree)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    RotoContextPtr context = roto->getRotoContext();
+    BezierPtr shape = makeMovingSquare(context);
+    ASSERT_TRUE( bool(shape) );
+    GlobalMotionBlurKnobs knobs(roto);
+    ASSERT_TRUE( knobs.valid() );
+    setMotionBlur(shape, 2., 2., eRotoMotionBlurShutterOffsetStart); // ignored in the Global mode
+
+    const struct
+    {
+        double samples;
+        double shutter;
+        RotoMotionBlurShutterOffsetEnum offset;
+        double customOffset;
+    } cases[] = {
+        { 1., 1., eRotoMotionBlurShutterOffsetCentered, 0. },
+        { 0.25, 1., eRotoMotionBlurShutterOffsetStart, 0. },
+        { 0.25, 1., eRotoMotionBlurShutterOffsetEnd, 0. },
+        { 0.25, 1., eRotoMotionBlurShutterOffsetCustom, -0.25 },
+        { 0.25, 1., eRotoMotionBlurShutterOffsetCentered, 0. },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE( "samples " + std::to_string(c.samples) + ", shutter " + std::to_string(c.shutter) + ", offset " +
+                      std::to_string( static_cast<int>(c.offset) ) );
+        knobs.setGlobal(c.samples, c.shutter, c.offset, c.customOffset);
+        const std::vector<int> shifts = shiftsAt( context->getGlobalMotionBlurSampleTimes(kTime) );
+        const int lowest = *std::min_element( shifts.begin(), shifts.end() );
+        const int highest = *std::max_element( shifts.begin(), shifts.end() );
+        const RectD rod = regionOfDefinition(roto);
+        EXPECT_LE(rod.x1, 200. + lowest);
+        EXPECT_GE(rod.x2, 300. + highest);
+        Alpha alpha( renderFrame(roto, 0, RectI(150, 240, 350, 260)) );
+        for (int x = 150; x < 350; ++x) {
+            EXPECT_NEAR(averageCoverage(shifts, x), alpha.at(x, 250), 1e-6) << "x=" << x;
+        }
+    }
+    for ( RotoMotionBlurShutterOffsetEnum offset : { eRotoMotionBlurShutterOffsetStart, eRotoMotionBlurShutterOffsetEnd } ) {
+        SCOPED_TRACE("Samples 0, offset " + std::to_string( static_cast<int>(offset) ));
+        knobs.setGlobal(0., 0.5, offset);
+        Alpha alpha( renderFrame(roto, 0, RectI(150, 240, 350, 260)) );
+        EXPECT_EQ( 0., alpha.at(199, 250) );
+        EXPECT_EQ( 1., alpha.at(200, 250) );
+        EXPECT_EQ( 1., alpha.at(299, 250) );
+        EXPECT_EQ( 0., alpha.at(300, 250) );
+    }
+    knobs.setGlobal(1., 0.5, eRotoMotionBlurShutterOffsetCentered);
+    knobs.mode->setValue( static_cast<int>(eRotoMotionBlurModePerShape) );
+    shape->getMotionBlurOnKnob()->setValue(false);
+    Alpha sharp( renderFrame(roto, 0, RectI(150, 240, 350, 260)) );
+    EXPECT_EQ( 0., sharp.at(199, 250) );
+    EXPECT_EQ( 1., sharp.at(200, 250) );
+}
+
+// #2400: the Global mode blurs the composite of the shapes, not each shape: two identical squares moving together,
+// merged with over, give at each time an alpha of 0 or 1, so their average is that of one square; blurred each on its
+// own (Per-Shape), the two half-transparent blurs over each other give 1 - (1 - a)^2.
+TEST_F(RotoRenderTest, GlobalMotionBlurBlursOverlappingShapesTogether)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    RotoContextPtr context = roto->getRotoContext();
+    BezierPtr first = makeMovingSquare(context);
+    BezierPtr second = makeMovingSquare(context);
+    ASSERT_TRUE(first && second);
+    GlobalMotionBlurKnobs knobs(roto);
+    ASSERT_TRUE( knobs.valid() );
+    knobs.setGlobal(0.25, 1., eRotoMotionBlurShutterOffsetCentered);
+    const std::vector<int> shifts = shiftsAt( context->getGlobalMotionBlurSampleTimes(kTime) );
+    Alpha global( renderFrame(roto, 0, RectI(150, 240, 350, 260)) );
+    knobs.mode->setValue( static_cast<int>(eRotoMotionBlurModePerShape) );
+    setMotionBlur(first, 0.25, 1., eRotoMotionBlurShutterOffsetCentered);
+    setMotionBlur(second, 0.25, 1., eRotoMotionBlurShutterOffsetCentered);
+    Alpha perShape( renderFrame(roto, 0, RectI(150, 240, 350, 260)) );
+    for (int x = 150; x < 350; ++x) {
+        const double a = averageCoverage(shifts, x);
+        EXPECT_NEAR(a, global.at(x, 250), 1e-6) << "x=" << x;
+        EXPECT_NEAR(1. - (1. - a) * (1. - a), perShape.at(x, 250), 1e-6) << "x=" << x;
+    }
+    // 1 of the 5 renders (shifts -16, -8, 0, 8, 16) covers x = 190: 0.2, where the shapes blurred each on its own give
+    // 1 - 0.8^2 = 0.36
+    EXPECT_NEAR(0.2, global.at(190, 250), 1e-6);
+    EXPECT_NEAR(0.36, perShape.at(190, 250), 1e-6);
+}
+
+namespace {
+// Keeps the images of the nodes of roto's tree in the cache, as when its settings panel is open in the GUI, or with
+// the Aggressive Caching preference (Node::shouldCacheOutput(): a node with one output whose image varies with the
+// frame isn't cached otherwise). The renders of two frames whose shutters share sample times could then reuse each
+// other's images, but for the frame in their hash (RotoPaint::render()). The number of nodes set.
+int
+forceCachingOfTheTree(const NodePtr& roto)
+{
+    NodesList nodes;
+    roto->getRotoContext()->getRotoPaintTreeNodes(&nodes);
+    int count = 0;
+    for (const NodePtr& node : nodes) {
+        if ( KnobBoolPtr force = std::dynamic_pointer_cast<KnobBool>( node->getKnobByName("forceCaching") ) ) {
+            force->setValue(true);
+            ++count;
+        }
+    }
+
+    return count;
+}
+} // anonymous namespace
+
+// #2400: the Global mode doesn't blur the background (the Bg input): it is held at the frame, as in the reference
+// host, by the RenderTimeHold node of the tree, which gets the render args of the frame like the other nodes of the
+// tree (without them it would hold nothing, and the Bg would be blurred). The Bg is a square moving by 40 px a frame
+// (another Roto node, sharp), the node a static square far from it; frames 1 and 2 are rendered one after the other,
+// with shutters that overlap (2 frames, Centered: frame 1 asks the tree from 0.05 to 1.95, frame 2 from 1.05 to 2.95),
+// and each has its Bg at its own frame. With the shapes' operator over, they share a Merge; with max, a blending mode,
+// the shape has its own nodes.
+TEST_F(RotoRenderTest, GlobalMotionBlurHoldsTheBackground)
+{
+    for ( MergingFunctionEnum op : { eMergeOver, eMergeMax } ) {
+        SCOPED_TRACE( std::string("operator ") + ( (op == eMergeOver) ? "over" : "max" ) );
+        NodePtr bg = makeRoto();
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE(bg && roto);
+        ASSERT_TRUE( bool( makeMovingSquare( bg->getRotoContext() ) ) );
+        RotoContextPtr context = roto->getRotoContext();
+        BezierPtr still = makePolygon(context, { {500., 300.}, {600., 300.}, {600., 200.}, {500., 200.} }, 0.);
+        // a second shape, outside the rows checked: with max, the merge of the first one reads the Bg and isn't the
+        // bottom node of the tree, whose cached image the render bypasses (renderFrame())
+        BezierPtr other = makePolygon(context, { {700., 300.}, {750., 300.}, {750., 200.}, {700., 200.} }, 0.);
+        ASSERT_TRUE(still && other);
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        for (const BezierPtr& shape : { still, other }) {
+            shape->getOperatorKnob()->setValue( static_cast<int>(op), ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        }
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        EXPECT_EQ( op == eMergeOver, context->isRotoPaintTreeConcatenatable() );
+        GlobalMotionBlurKnobs knobs(roto);
+        ASSERT_TRUE( knobs.valid() );
+        EXPECT_FALSE( bool( context->getBackgroundHoldNode() ) ) << "made by the Global mode only";
+        knobs.setGlobal(1., 2., eRotoMotionBlurShutterOffsetCentered);
+        ASSERT_TRUE( bool( context->getBackgroundHoldNode() ) );
+        EXPECT_EQ( context->getBackgroundHoldNode(), context->getTreeBackgroundNode() );
+        // frames 1 and 2 share ten sample times (1.05 to 1.95, the same doubles): frame 2 reads frame 1's images of
+        // the tree from the cache unless the frame is in their hash
+        ASSERT_GT(forceCachingOfTheTree(roto), 0);
+        for (int frame : { 1, 2 }) {
+            SCOPED_TRACE("frame " + std::to_string(frame));
+            const int x1 = 200 + 40 * (frame - static_cast<int>(kTime));
+            Alpha alpha( renderFrame(roto, 0, RectI(150, 240, 650, 260), frame) );
+            EXPECT_EQ( 0., alpha.at(x1 - 1, 250) );
+            EXPECT_EQ( 1., alpha.at(x1, 250) ) << "the Bg at the frame, not blurred";
+            EXPECT_EQ( 1., alpha.at(x1 + 99, 250) );
+            EXPECT_EQ( 0., alpha.at(x1 + 100, 250) );
+            EXPECT_EQ( 1., alpha.at(550, 250) ) << "the still square";
+        }
+        // the Per-Shape mode reads the Bg directly
+        knobs.mode->setValue( static_cast<int>(eRotoMotionBlurModePerShape) );
+        EXPECT_EQ( bg, context->getTreeBackgroundNode() );
+        EXPECT_FALSE( bool( context->getBackgroundHoldNode()->getInput(0) ) );
+    }
+}
+
+namespace {
+// Gives the TimeOffset node timeOffset the offset given, in frames (an integer parameter before TimeOffset 2)
+bool
+setTimeOffset(const NodePtr& timeOffset,
+              double offset)
+{
+    const KnobIPtr knob = timeOffset->getKnobByName("timeOffset");
+    if ( KnobDoublePtr d = std::dynamic_pointer_cast<KnobDouble>(knob) ) {
+        d->setValue(offset);
+
+        return true;
+    }
+    if ( KnobIntPtr i = std::dynamic_pointer_cast<KnobInt>(knob) ) {
+        i->setValue( static_cast<int>(offset) );
+
+        return true;
+    }
+
+    return false;
+}
+
+// Whether the alpha of row 250 of image is the 100 px square of makeMovingSquare() at frame, sharp, and the still
+// square at x 500 to 600
+::testing::AssertionResult
+isTheBgAtFrame(const Alpha& alpha,
+               int frame)
+{
+    const int x1 = 200 + 40 * ( frame - static_cast<int>(kTime) );
+    const struct
+    {
+        int x;
+        double value;
+    } expected[] = { { x1 - 1, 0. }, { x1, 1. }, { x1 + 99, 1. }, { x1 + 100, 0. }, { 550, 1. } };
+    for (const auto& e : expected) {
+        if ( alpha.at(e.x, 250) != e.value ) {
+            return ::testing::AssertionFailure() << "alpha " << alpha.at(e.x, 250) << " at x = " << e.x << ", not " << e.value;
+        }
+    }
+
+    return ::testing::AssertionSuccess();
+}
+} // anonymous namespace
+
+// #2400: the Global mode holds the Bg at the time the node renders at, which is not the time of the root of the render
+// when a time node is downstream: through a TimeOffset of -1 (its output at t is its input at t - offset), frame 1
+// renders the node at frame 2, its shapes over the shutter of frame 2 and its Bg at frame 2 (the hold kept the render
+// args of frame 1). The images of the tree, cached here (two shapes with max, forceCachingOfTheTree()), are keyed by
+// that frame: a render of the node itself at frame 2 afterwards, which reuses them, has its Bg at frame 2 too, and one
+// at frame 1, whose sample times are partly the same, its Bg at frame 1.
+TEST_F(RotoRenderTest, GlobalMotionBlurHoldsTheBackgroundAtTheTimeOfTheNode)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TIMEOFFSET }, "openfx-misc") ) {
+        return;
+    }
+    NodePtr bg = makeRoto();
+    NodePtr roto = makeRoto();
+    NodePtr timeOffset = _nodes.create(PLUGINID_OFX_TIMEOFFSET);
+    ASSERT_TRUE(bg && roto && timeOffset);
+    ASSERT_TRUE( bool( makeMovingSquare( bg->getRotoContext() ) ) );
+    BezierPtr still = makePolygon(roto->getRotoContext(), { {500., 300.}, {600., 300.}, {600., 200.}, {500., 200.} }, 0.);
+    // two shapes with max, cached, as in GlobalMotionBlurHoldsTheBackground: the merge of the first one, which reads
+    // the Bg, is cached and reused
+    BezierPtr other = makePolygon(roto->getRotoContext(), { {700., 300.}, {750., 300.}, {750., 200.}, {700., 200.} }, 0.);
+    ASSERT_TRUE(still && other);
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    for (const BezierPtr& shape : { still, other }) {
+        shape->getOperatorKnob()->setValue( static_cast<int>(eMergeMax), ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    }
+    ASSERT_TRUE( roto->connectInput(bg, 0) );
+    ASSERT_TRUE( timeOffset->connectInput(roto, 0) );
+    ASSERT_TRUE( setTimeOffset(timeOffset, -1.) );
+    GlobalMotionBlurKnobs knobs(roto);
+    ASSERT_TRUE( knobs.valid() );
+    knobs.setGlobal(1., 2., eRotoMotionBlurShutterOffsetCentered);
+    ASSERT_GT(forceCachingOfTheTree(roto), 0);
+    const RectI window(150, 240, 650, 260);
+    EXPECT_TRUE( isTheBgAtFrame(Alpha( renderFrame(timeOffset, 0, window, 1.) ), 2) ) << "through the TimeOffset";
+    EXPECT_TRUE( isTheBgAtFrame(Alpha( renderFrame(roto, 0, window, 2.) ), 2) ) << "the node itself, afterwards";
+    EXPECT_TRUE( isTheBgAtFrame(Alpha( renderFrame(roto, 0, window, 1.) ), 1) ) << "the node itself at frame 1";
+}
+
+// #2400: in the Global mode, the lifetime of a shape is judged at the frame, not at the sample times, as in the
+// reference host (measured black-box: a moving shape that exists at frame 2 only, from the start to frame 2, or from
+// frame 2 on, rendered at frame 2, is blurred over the whole shutter, as one that always exists; one that exists at
+// frame 3 only is not drawn at frame 2). No sample time is a whole frame: the shape would vanish, or fade. The region
+// of definition, which renderFrame() computes outside a render, without render args, judges them at the frame too.
+TEST_F(RotoRenderTest, GlobalMotionBlurJudgesLifetimesAtTheFrame)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeMovingSquare( roto->getRotoContext() );
+    ASSERT_TRUE( bool(shape) );
+    GlobalMotionBlurKnobs knobs(roto);
+    ASSERT_TRUE( knobs.valid() );
+    knobs.setGlobal(0.25, 1., eRotoMotionBlurShutterOffsetCentered);
+    const RectI window(150, 240, 350, 260);
+    const Alpha always( renderFrame(roto, 0, window) );
+    ASSERT_NEAR(0.2, always.at(190, 250), 1e-6) << "blurred";
+    // the options of the Life Time parameter (RotoPaintItemLifeTimeTypeEnum)
+    const int single = 1;
+    const int fromStart = 2;
+    const int toEnd = 3;
+    const struct
+    {
+        int type;
+        int frame;
+        bool drawn;
+    } lifetimes[] = {
+        { single, static_cast<int>(kTime), true },
+        { fromStart, static_cast<int>(kTime), true },
+        { toEnd, static_cast<int>(kTime), true },
+        { single, static_cast<int>(kTime) + 1, false },
+    };
+    ASSERT_EQ( std::string("Single"), shape->getLifeTimeKnob()->getEntry(single).id );
+    ASSERT_EQ( std::string("To end"), shape->getLifeTimeKnob()->getEntry(toEnd).id );
+    for (const auto& l : lifetimes) {
+        SCOPED_TRACE( "lifetime " + std::to_string(l.type) + ", frame " + std::to_string(l.frame) );
+        shape->getLifeTimeKnob()->setValue(l.type);
+        shape->getLifeTimeFrameKnob()->setValue(l.frame);
+        const Alpha alpha( renderFrame(roto, 0, window) );
+        for (int x = window.x1; x < window.x2; ++x) {
+            EXPECT_EQ(l.drawn ? always.at(x, 250) : 0., alpha.at(x, 250)) << "x=" << x;
+        }
+    }
+}
+
+// #2400: a project saved with a node in the Global mode loads in the Global mode, with its Bg read through the hold at
+// the frame: the knobs are loaded before the items and the connections that build the tree.
+TEST_F(RotoRenderTest, GlobalMotionBlurSurvivesAProjectRoundTrip)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        // not in _nodes: loading the project below destroys them
+        NodePtr bg = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE(bg && roto);
+        bg->setScriptName("Bg1");
+        roto->setScriptName("Roto1");
+        ASSERT_TRUE( bool( makeMovingSquare( bg->getRotoContext() ) ) );
+        BezierPtr still = makePolygon(roto->getRotoContext(), { {500., 300.}, {600., 300.}, {600., 200.}, {500., 200.} }, 0.);
+        ASSERT_TRUE( bool(still) );
+        roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        GlobalMotionBlurKnobs knobs(roto);
+        ASSERT_TRUE( knobs.valid() );
+        knobs.setGlobal(1., 2., eRotoMotionBlurShutterOffsetCentered);
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("global.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("global.ntp") ) );
+    NodePtr roto = project->getNodeByName("Roto1");
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    RotoContextPtr context = roto->getRotoContext();
+    EXPECT_EQ(eRotoMotionBlurModeGlobal, context->getMotionBlurMode());
+    ASSERT_TRUE( bool( context->getBackgroundHoldNode() ) );
+    EXPECT_EQ( context->getBackgroundHoldNode(), context->getTreeBackgroundNode() );
+    EXPECT_EQ( project->getNodeByName("Bg1"), context->getBackgroundHoldNode()->getInput(0) );
+    EXPECT_TRUE( isTheBgAtFrame(Alpha( renderFrame(roto, 0, RectI(150, 240, 650, 260), 2.) ), 2) );
     project->resetProject();
 }

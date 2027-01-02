@@ -26,7 +26,9 @@
 //   associated with an effect instance, so it gets created after the effect and destroyed before the
 //   effect", ofxInteracts.rst). The interact sizes (kOfxParamPropInteractSizeAspect, MinimumSize and
 //   PreferedSize) are 2.5, 20.5x15.25 and 200x50 on the parameter descriptor of "value", and 3, 30.5x25.75 and
-//   300x60 on the interact descriptor, where "legacy" gets them (Tests/OfxParamInteract_Test.cpp).
+//   300x60 on the interact descriptor, where "legacy" gets them (Tests/OfxParamInteract_Test.cpp). The interact wants
+//   the picked colour (kNatronOfxInteractColourPicking): the red that its last draw action got, times 10000, is in
+//   ParamInteract.pickedRed (-10000: no colour; Tests/gui/test_viewer_pick_curve_color.py).
 // - net.natron.test.SingleInstance: sets kOfxImageEffectPluginPropSingleInstance, and counts its live
 //   instances. Its kOfxImageEffectActionGetRegionOfDefinition blocks while the counter
 //   SingleInstance.blockRoD is set.
@@ -44,6 +46,9 @@
 //   - it counts its kOfxActionInstanceChanged actions per parameter ("Params.instanceChanged.<name>") and per
 //     parameter and reason ("Params.instanceChanged.<name>.<kOfxPropChangeReason>");
 //   - writing "chainSource" makes the plug-in write "chainTarget" in kOfxActionInstanceChanged;
+//   - a user edit of "blockSource" (kOfxChangeUserEdited, which includes its undos and redos) makes the plug-in
+//     write twice its value at the time of the change to "blockTarget", in an edit block
+//     (Tests/gui/test_undo_plugin_edit_block.py);
 //   - "preset" (kOfxParamPropCanUndo=0) is the "preset" example of the parameter suite documentation:
 //     choosing a preset sets "presetA", "presetB" and "presetC" in a paramEditBegin/paramEditEnd block,
 //     and sets "preset" back to 0;
@@ -65,6 +70,10 @@
 //   InvalidFrameRateIgnored, #1913), which the parameter can't give. If its "fail"
 //   parameter is true, kOfxImageEffectActionGetRegionOfDefinition and kOfxImageEffectActionRender return
 //   kOfxStatFailed, as a Read node whose file is missing does with "On missing frame: Error" (#1602).
+//   If its "failRender" parameter is true, only kOfxImageEffectActionRender does.
+//   If its "warn" parameter is true, its render sets a persistent warning. Its "message" parameter, which
+//   doesn't evaluate (kOfxParamPropEvaluateOnChange 0), sets a persistent error in kOfxActionInstanceChanged when it
+//   becomes true, and clears the message when it becomes false (Tests/gui/test_render_error_kept.py).
 //   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels"),
 //   and the renders whose kOfxImageEffectPropInteractiveRenderStatus is 1 ("Generator.interactiveRender") or absent
 //   ("Generator.interactiveRenderMissing").
@@ -96,7 +105,9 @@
 //   asks for them in getFramesNeeded), and counts its renders.
 // - net.natron.test.GPURenderFailed: supports OpenGL render, returns kOfxStatGPURenderFailed from the
 //   OpenGL render, and renders on the CPU otherwise. net.natron.test.GPUOnlyRenderFailed does the same,
-//   but sets kOfxImageEffectPropCPURenderSupported to "false".
+//   but sets kOfxImageEffectPropCPURenderSupported to "false". While the counter "<id>.statFailed" is set, the OpenGL
+//   render of these plug-ins and of the next ones returns kOfxStatFailed; if it is 2, only once the host aborts the render
+//   (10 s at most), counted in "<id>.abortSeen".
 // - net.natron.test.GLErrMemory and net.natron.test.GLOnlyErrMemory (#1945): the same, but return
 //   kOfxStatErrMemory from the OpenGL render.
 // - net.natron.test.GLTextureFailed and net.natron.test.GLOnlyTextureFailed (#1945): the same, with a region
@@ -135,6 +146,7 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -188,7 +200,7 @@ const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
 const OfxInteractSuiteV1* gInteractSuite = 0;
-const OfxMessageSuiteV1* gMessageSuite = 0;
+const OfxMessageSuiteV2* gMessageSuite = 0;
 
 // everything below is protected by gMutex: the host may call the actions from several threads
 std::mutex gMutex;
@@ -237,7 +249,7 @@ onLoad()
     gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
     gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
     gInteractSuite = (const OfxInteractSuiteV1*)gHost->fetchSuite(gHost->host, kOfxInteractSuite, 1);
-    gMessageSuite = (const OfxMessageSuiteV1*)gHost->fetchSuite(gHost->host, kOfxMessageSuite, 1);
+    gMessageSuite = (const OfxMessageSuiteV2*)gHost->fetchSuite(gHost->host, kOfxMessageSuite, 2);
     if (!gPropSuite || !gEffectSuite || !gParamSuite || !gInteractSuite || !gMessageSuite) {
         return kOfxStatErrMissingHostFeature;
     }
@@ -407,7 +419,7 @@ commonAction(const char* action,
 OfxStatus
 paramInteractMain(const char* action,
                   const void* handle,
-                  OfxPropertySetHandle /*inArgs*/,
+                  OfxPropertySetHandle inArgs,
                   OfxPropertySetHandle /*outArgs*/)
 {
     OfxInteractHandle interact = (OfxInteractHandle)handle;
@@ -423,6 +435,17 @@ paramInteractMain(const char* action,
         gPropSuite->propSetDouble(props, kOfxParamPropInteractSizeAspect, 0, 3.);
         gPropSuite->propSetDoubleN(props, kOfxParamPropInteractMinimumSize, 2, minimumSize);
         gPropSuite->propSetIntN(props, kOfxParamPropInteractPreferedSize, 2, preferredSize);
+        gPropSuite->propSetInt(props, kNatronOfxInteractColourPicking, 0, 1);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxInteractActionDraw) == 0) {
+        double red = 0.;
+        if (gPropSuite->propGetDouble(inArgs, kNatronOfxPropPickerColour, 0, &red) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        std::lock_guard<std::mutex> l(gMutex);
+        gCounters["ParamInteract.pickedRed"] = (int)std::lround(red * 10000.);
 
         return kOfxStatOK;
     }
@@ -433,6 +456,7 @@ paramInteractMain(const char* action,
         }
         void* effect = 0;
         gPropSuite->propGetPointer(props, kOfxPropEffectInstance, 0, &effect);
+        gPropSuite->propSetInt(props, kNatronOfxInteractColourPicking, 0, 1); // on the instance too (ofxNatron.h)
         std::lock_guard<std::mutex> l(gMutex);
         gInteractEffects[interact] = (OfxImageEffectHandle)effect;
         ++gCounters[gLiveEffects.count( (OfxImageEffectHandle)effect ) ? "ParamInteract.interactCreatedAfterEffect" :
@@ -750,7 +774,9 @@ paramsDescribeInContext(OfxImageEffectHandle effect)
         }
     }
     if ( (paramsDefine(paramSet, kOfxParamTypeInteger, "chainSource", &props) != kOfxStatOK) ||
-         (paramsDefine(paramSet, kOfxParamTypeInteger, "chainTarget", &props) != kOfxStatOK) ) {
+         (paramsDefine(paramSet, kOfxParamTypeInteger, "chainTarget", &props) != kOfxStatOK) ||
+         (paramsDefine(paramSet, kOfxParamTypeDouble, "blockSource", &props) != kOfxStatOK) ||
+         (paramsDefine(paramSet, kOfxParamTypeDouble, "blockTarget", &props) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
     if (paramsDefine(paramSet, kOfxParamTypeChoice, "preset", &props) != kOfxStatOK) {
@@ -961,6 +987,21 @@ paramsInstanceChanged(OfxImageEffectHandle effect,
         }
 
         return paramsSetInt(paramSet, "chainTarget", value + 1);
+    }
+    if ( (std::strcmp(name, "blockSource") == 0) && (std::strcmp(reason, kOfxChangeUserEdited) == 0) ) {
+        OfxParamHandle param;
+        double time = 0.;
+        double value = 0.;
+        if ( (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+             (gParamSuite->paramGetHandle(paramSet, name, &param, 0) != kOfxStatOK) ||
+             (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        gParamSuite->paramEditBegin(paramSet, "blockTarget");
+        const OfxStatus stat = paramsSetDouble(paramSet, "blockTarget", 2. * value);
+        gParamSuite->paramEditEnd(paramSet);
+
+        return stat;
     }
     if (std::strcmp(name, "preset") == 0) {
         OfxParamHandle param;
@@ -1175,6 +1216,16 @@ generatorPluginMain(const char* action,
         if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "fieldBoth", &props) != kOfxStatOK) {
             return kOfxStatFailed;
         }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "failRender", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "warn", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "message", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropEvaluateOnChange, 0, 0);
 
         return kOfxStatOK;
     }
@@ -1290,8 +1341,38 @@ generatorPluginMain(const char* action,
         if (param) {
             gParamSuite->paramGetValue(param, &opaque);
         }
+        int failRender = 0;
+        param = getParam(effect, "failRender");
+        if (param) {
+            gParamSuite->paramGetValue(param, &failRender);
+        }
+        if (failRender) {
+            return kOfxStatFailed;
+        }
+        int warn = 0;
+        param = getParam(effect, "warn");
+        if (param) {
+            gParamSuite->paramGetValue(param, &warn);
+        }
+        if (warn) {
+            gMessageSuite->setPersistentMessage(effect, kOfxMessageWarning, "", "%s", "the warning of a render");
+        }
 
         return fillOutput(effect, inArgs, 0.5f, opaque ? 1.f : 0.5f);
+    }
+    if ( (std::strcmp(action, kOfxActionInstanceChanged) == 0) && (changedParamName(inArgs) == "message") ) {
+        int message = 0;
+        OfxParamHandle param = getParam(effect, "message");
+        if (param) {
+            gParamSuite->paramGetValue(param, &message);
+        }
+        if (message) {
+            gMessageSuite->setPersistentMessage(effect, kOfxMessageError, "", "%s", "the message of an action");
+        } else {
+            gMessageSuite->clearPersistentMessage(effect);
+        }
+
+        return kOfxStatOK;
     }
 
     return commonAction(action, effect, inArgs, "Generator");
@@ -1779,6 +1860,19 @@ gpuRenderFailedMain(const char* action,
         if ( (gPropSuite->propGetInt(inArgs, kOfxImageEffectPropOpenGLEnabled, 0, &openGLEnabled) == kOfxStatOK) &&
              openGLEnabled ) {
             incrementCounter(id + ".glRenders");
+            const int statFailed = natronTestGetCounter(id + ".statFailed");
+            if (statFailed != 0) {
+                const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while ( (statFailed == 2) && (std::chrono::steady_clock::now() < deadline) ) {
+                    if (gEffectSuite->abort(effect) == 1) {
+                        incrementCounter(id + ".abortSeen");
+                        break;
+                    }
+                    std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+                }
+
+                return kOfxStatFailed; // an error that doesn't ask for another render
+            }
             switch (failure) {
             case eGLFailureGPURenderFailed:
                 // "the host should retry the render with OpenGL rendering disabled" (ofxGPURender.h)

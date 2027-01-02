@@ -1,7 +1,8 @@
 # Viewer inputs A and B and the wipe (#2316): the input connected last is shown as A, the A menu of the viewer
 # chooses A, W toggles the wipe between A and B (W-Under), the B menu (enabled with any compositing operator)
 # chooses B, the compositing menu sets the operator, a drag of the wipe centre moves the split, Shift+F centres the
-# wipe under the pointer, the number keys show an input as A (Shift: as B), and Switch Input A and B swaps them.
+# wipe under the pointer, the number keys show an input as A (Shift: as B) and, in the viewer, turn the wipe on when A
+# and B differ (the Preferences' "Automatically enable wipe", on by default), and Switch Input A and B swaps them.
 # Checked on the displayed pixels of a red and a blue constant on the viewer's inputs 1 and 2.
 import NatronEngine
 import NatronGuiTest
@@ -20,6 +21,7 @@ blue = app.createNode(CONSTANT)
 blue.getParam("color").set(0.0, 0.0, 1.0, 1.0)
 viewer.connectInput(0, red)
 viewer.connectInput(1, blue)
+give_viewer_room()  # room for the image and the overlays on a small screen
 fit_viewer()
 cx, cy = rod_center(red)
 rod = red.getRegionOfDefinition(1, 0)
@@ -71,7 +73,7 @@ v.redraw()
 wait_idle()
 left, right = color_at(cx - 0.25 * width, cy), color_at(cx + 0.25 * width, cy)
 print("wipe: left %r, right %r" % (left, right))
-check(sorted((left, right)) == ["blue", "red"], "the wipe shows %r and %r, not red and blue" % (left, right))
+check({left, right} == {"blue", "red"}, "the wipe shows %r and %r, not red and blue" % (left, right))
 
 # drag the wipe centre to the right: the point between the old and the new centre changes sides
 NatronGuiTest.drag("Viewer1", cx, cy, cx + 0.375 * width, cy, steps=10)
@@ -117,7 +119,9 @@ check(v.getCompositingOperator() == Operator.eViewerCompositingOperatorNone,
 NatronGuiTest.sendKey("Viewer1", "1")
 wait_idle()
 check(v.getAInput() == 0, "the 1 key: input A is %d, not 0" % v.getAInput())
-check_colors(("red", "red"), "the 1 key")
+check(v.getCompositingOperator() == Operator.eViewerCompositingOperatorWipeUnder,
+      "the 1 key (A red, B blue): the operator is %s, not the wipe" % v.getCompositingOperator())
+check_colors(("red", "blue"), "the 1 key")
 NatronGuiTest.sendKey("Viewer1", "2")
 wait_idle()
 check(v.getAInput() == 1, "the 2 key: input A is %d, not 1" % v.getAInput())

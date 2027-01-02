@@ -54,6 +54,8 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/ViewIdx.h"
 
 #include "Gui/GuiApplicationManager.h"
+#include "Gui/GuiTest.h" // mouseButtons()
+#include "Gui/QtEnumConvert.h" // isModifierKey()
 
 
 NATRON_NAMESPACE_ENTER
@@ -147,6 +149,8 @@ PasteUndoCommand::~PasteUndoCommand()
 void
 PasteUndoCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     copyFrom(_imp->originalSerialization->getKnob(), false);
     // the selected Roto items that kept their own value get it back (#2533)
     _imp->itemStates.restore();
@@ -160,6 +164,9 @@ PasteUndoCommand::undo()
 void
 PasteUndoCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+
+    _redone = true;
     // the selected Roto items that keep their own value, which the paste replaces (#2533)
     _imp->itemStates.record( _imp->knob.lock()->getKnob() );
     _imp->options.record( _imp->knob.lock()->getKnob() );
@@ -228,7 +235,7 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                     double f = (i == _imp->targetDimension && _imp->fromDimension != -1) ? isFromDouble->getValue(_imp->fromDimension) : isFromDouble->getValue(i);
                     isDouble->setValue(f, ViewIdx(0), i, eValueChangedReasonNatronInternalEdited, 0);
                 } else if ( isString && isFromString &&
-                            ( ( dynamic_cast<KnobBytes*>(isString) != NULL ) == ( dynamic_cast<KnobBytes*>(isFromString) != NULL ) ) ) {
+                            ( ( dynamic_cast<KnobBytes * >(isString) != NULL ) == ( dynamic_cast<KnobBytes * >(isFromString) != NULL ) ) ) {
                     // (raw bytes and text are not pasted into each other, see Knob<T>::isTypeCompatible())
                     std::string f = (i == _imp->targetDimension && _imp->fromDimension != -1) ? isFromString->getValue(_imp->fromDimension) : isFromString->getValue(i);
                     isString->setValue(f, ViewIdx(0), i, eValueChangedReasonNatronInternalEdited, 0);
@@ -266,10 +273,26 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
 } // redo
 
 namespace {
-// The overlay drag in progress (see MultipleKnobEditsUndoCommand::beginOverlayGesture()): its effect, or NULL, and
-// its number. The holder is only compared, never used: it may be deleted during the drag.
+// The overlay drag, or the held key, in progress (see MultipleKnobEditsUndoCommand::beginOverlayGesture()): its effect,
+// or NULL, and its number. The holder is only compared, never used: it may be deleted during the drag.
 const KnobHolder* gOverlayGestureHolder = 0;
 unsigned int gOverlayGestureSerial = 0;
+// The held key (a Qt::Key) of the gesture, 0 for a drag
+int gOverlayGestureKey = 0;
+// The effect that answers an event of the gesture outside its overlay actions, or NULL (see GestureAction_RAII)
+const KnobHolder* gGestureActionHolder = 0;
+}
+
+GestureAction_RAII::GestureAction_RAII(const KnobHolder* holder)
+    : _previous(gGestureActionHolder)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    gGestureActionHolder = holder;
+}
+
+GestureAction_RAII::~GestureAction_RAII()
+{
+    gGestureActionHolder = _previous;
 }
 
 void
@@ -277,6 +300,7 @@ MultipleKnobEditsUndoCommand::beginOverlayGesture(const KnobHolder* holder)
 {
     assert( QThread::currentThread() == qApp->thread() );
     gOverlayGestureHolder = holder;
+    gOverlayGestureKey = 0;
     ++gOverlayGestureSerial;
     if (gOverlayGestureSerial == 0) { // 0 means no drag
         gOverlayGestureSerial = 1;
@@ -290,13 +314,33 @@ MultipleKnobEditsUndoCommand::endOverlayGesture()
     gOverlayGestureHolder = 0;
 }
 
+void
+MultipleKnobEditsUndoCommand::beginKeyGesture(const KnobHolder* holder,
+                                              int key)
+{
+    if ( (key != 0) && (GuiTest::mouseButtons() == Qt::NoButton) && !QtEnumConvert::isModifierKey( (Qt::Key)key ) ) {
+        beginOverlayGesture(holder);
+        gOverlayGestureKey = key;
+    }
+}
+
+void
+MultipleKnobEditsUndoCommand::endKeyGesture(int key)
+{
+    if ( (gOverlayGestureKey != 0) && (gOverlayGestureKey == key) ) {
+        endOverlayGesture();
+    }
+}
+
 MultipleKnobEditsUndoCommand::MultipleKnobEditsUndoCommand(const KnobGuiPtr& knob,
                                                            ValueChangedReasonEnum reason,
                                                            bool createNew,
                                                            bool setKeyFrame,
                                                            const Variant & value,
                                                            int dimension,
-                                                           double time)
+                                                           double time,
+                                                           bool deleteKey,
+                                                           bool allKeys)
     : QUndoCommand()
     , knobs()
     , createNew(createNew)
@@ -316,11 +360,14 @@ MultipleKnobEditsUndoCommand::MultipleKnobEditsUndoCommand(const KnobGuiPtr& kno
     v.time = time;
     v.setKeyFrame = setKeyFrame;
     v.setValueRetCode = -1;
+    v.deleteKey = deleteKey;
+    v.allKeys = deleteKey && allKeys;
     vlist.push_back(v);
 
     KnobHolder* holder = knob->getKnob()->getHolder();
-    // an edit made by an overlay action of the effect that the user drags
-    if ( holder && (holder == gOverlayGestureHolder) && holder->isDoingInteractAction() ) {
+    // an edit made by an action of the overlay or of the parameter interact that the user drags, or by a held key
+    if ( holder && (holder == gOverlayGestureHolder) &&
+         ( holder->isDoingInteractAction() || (holder == gGestureActionHolder) ) ) {
         _overlayGesture = gOverlayGestureSerial;
     }
     EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
@@ -379,13 +426,42 @@ setChangeValue(const KnobGuiPtr& knobUI,
 
     return knobUI->setValue<T>(dimension, v, &k, true, reason);
 }
+
+// Sets back the static value of a dimension without keys, if it changed
+template <typename T>
+void
+setStaticValue(const KnobGuiPtr& knobUI,
+               const Knob<T>* knob,
+               int dimension,
+               const T& v,
+               ValueChangedReasonEnum reason)
+{
+    if (knob->getRawValue(dimension) != v) {
+        KeyFrame k;
+        ignore_result( knobUI->setValue<T>(dimension, v, &k, true, reason) );
+    }
+}
+
+// The time at which the change of a parameter of a MultipleKnobEditsUndoCommand is reported: that of its first change,
+// as the command of a single edit reports its change at the time of the edit
+template <typename Values>
+double
+changeTime(const Values& values)
+{
+    return values.empty() ? 0. : values.front().time;
+}
 }  // namespace
 
 void
 MultipleKnobEditsUndoCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     assert( !knobs.empty() );
     KnobChanges_RAII changes( knobs.begin()->first.lock()->getKnob()->getHolder() );
+    // each parameter's change is one change, reported once all the parameters are undone (KnobDimensionsChanges), so
+    // that the plug-in's kOfxActionInstanceChanged sees the whole command undone, not a parameter with one dimension
+    // undone and the other not, nor the parameters undone before the others
+    KnobDimensionsChanges valueChanges;
 
     for (ParamsMap::iterator it = knobs.begin(); it != knobs.end(); ++it) {
         KnobGuiPtr knobUI = it->first.lock();
@@ -396,6 +472,7 @@ MultipleKnobEditsUndoCommand::undo()
         if (!knob) {
             continue;
         }
+        const KnobDimensionsChanges::Writes writes(&valueChanges, knob, changeTime(it->second), ViewIdx(0), _reason);
         //qDebug() << "Undo" << knob->getName().c_str();
         const KnobChanges_RAII knobChanges( knob->getHolder() );
         KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
@@ -403,71 +480,133 @@ MultipleKnobEditsUndoCommand::undo()
         KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>( knob.get() );
         KnobStringBase* isString = dynamic_cast<KnobStringBase*>( knob.get() );
         KeyFrame k;
-        // For setValue calls, only set back the old value once per-dimension
-        std::set<int> dimensionsUndone;
-        for (std::list<ValueToSet>::iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
+        // For setValue calls, only set back the old value once per-dimension: that of the first one
+        std::map<int, const ValueToSet*> firstValueSet;
+        for (std::list<ValueToSet>::const_iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
+            if ( !it2->deleteKey && !it2->setKeyFrame &&
+                 (it2->setValueRetCode != KnobHelper::eValueChangedReturnCodeKeyframeAdded) ) {
+                firstValueSet.emplace(it2->dimension, &*it2);
+            }
+        }
+        // the changes in the reverse order: e.g. of two keys added by the merged edits, the last one is removed first,
+        // and the first one, then the only one, gives back the value before both; a key that the block set, then
+        // deleted, is set back before it is removed
+        for (std::list<ValueToSet>::reverse_iterator it2 = it->second.rbegin(); it2 != it->second.rend(); ++it2) {
+            if (it2->deleteKey) {
+                if ( it2->allKeys && !it2->deletedKeys.empty() ) {
+                    // the static value that the deletion of all the keys replaced by their value at the current time
+                    // (Knob<T>::copyValuesFromCurve()), set back while the dimension has no key: the keys set back
+                    // below hide it again
+                    CurvePtr curve = knob->getGuiCurve(ViewIdx(0), it2->dimension);
+                    if (!curve) {
+                        curve = knob->getCurve(ViewIdx(0), it2->dimension);
+                    }
+                    if ( curve ? !curve->isAnimated() : !knob->isAnimated(it2->dimension) ) {
+                        const int dim = it2->dimension;
+                        if (isInt) {
+                            setStaticValue<int>(knobUI, isInt, dim, it2->oldValue.toInt(), _reason);
+                        } else if (isBool) {
+                            setStaticValue<bool>(knobUI, isBool, dim, it2->oldValue.toBool(), _reason);
+                        } else if (isDouble) {
+                            setStaticValue<double>(knobUI, isDouble, dim, it2->oldValue.toDouble(), _reason);
+                        } else if (isString) {
+                            const std::string oldValue = KnobBytes::stringFromVariant(knob.get(), it2->oldValue);
+                            setStaticValue<std::string>(knobUI, isString, dim, oldValue, _reason);
+                        }
+                    }
+                }
+                // with the reason of the command, as its redo deletes the keys
+                // (KnobHelper::deleteValueAtTimeFromPlugin(), KnobHelper::removeAnimationFromPlugin()) and its other
+                // changes are undone and redone: one reason for the plug-in in each step
+                for (const KeyFrame& key : it2->deletedKeys) {
+                    knobUI->setKeyframe( key.getTime(), key, it2->dimension, ViewIdx(0), _reason );
+                }
+                continue;
+            }
             KnobHelper::ValueChangedReturnCodeEnum retCode = (KnobHelper::ValueChangedReturnCodeEnum)it2->setValueRetCode;
+            // the curve that the GUI shows, which also has the keys set during a render (Knob<T>::setValue() queues
+            // them), and has none once the only key is removed, while the internal curve keeps its keys until the end
+            // of the render
+            CurvePtr curve = knob->getGuiCurve(ViewIdx(0), it2->dimension);
+            if (!curve) {
+                curve = knob->getCurve(ViewIdx(0), it2->dimension);
+            }
 
             if (retCode == KnobHelper::eValueChangedReturnCodeKeyframeAdded) {
                 //qDebug() << "Undo " << knob->getName().c_str() << "[" << it2->dimension << "] remove keyFrame";
+                KeyFrame added;
+                if ( !curve || !curve->getKeyFrameWithTime(it2->time, &added) ) {
+                    // already removed (by a plug-in's paramDeleteKey() outside of an edit block, which makes no undo
+                    // command): removing it again would throw
+                    continue;
+                }
+                const bool onlyKey = curve->getKeyFramesCount() == 1;
                 knobUI->removeKeyFrame( it2->time, it2->dimension, ViewIdx(0) );
+                if (!onlyKey) {
+                    continue;
+                }
+                // the removal of the only key kept its value, the new one, as the static value
+                // (KnobGui::removeKeyFrame()): the old value is set back below, as the static value
+            }
+            // the old value is set back as a key while the curve that the GUI shows has keys, else as the static value:
+            // also during a render, after the only key was removed from the GUI curve only, by this change or by a
+            // later one of the command (a static value set before the first key, undone after it)
+            const bool atTime = curve ? curve->isAnimated() : knob->isAnimated(it2->dimension);
+            if ( it2->setKeyFrame && (retCode != KnobHelper::eValueChangedReturnCodeKeyframeAdded) ) {
+                bool refreshGui =  it2->time == knob->getHolder()->getApp()->getTimeLine()->currentFrame();
+                if (isInt) {
+                    //qDebug() << "Undo " << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toInt() << "at time" << it2->time;
+                    knobUI->setValueAtTime<int>(it2->dimension, it2->oldValue.toInt(), it2->time, ViewIdx(0), &k, refreshGui, _reason);
+                } else if (isBool) {
+                    //qDebug() << "Undo " << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toBool() << "at time" << it2->time;
+                    knobUI->setValueAtTime<bool>(it2->dimension, it2->oldValue.toBool(), it2->time, ViewIdx(0), &k, refreshGui, _reason);
+                } else if (isDouble) {
+                    //qDebug() << "Undo " << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toDouble() << "at time" << it2->time;
+                    knobUI->setValueAtTime<double>(it2->dimension, it2->oldValue.toDouble(), it2->time, ViewIdx(0), &k, refreshGui, _reason);
+                } else if (isString) {
+                    //qDebug() << "Undo " << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toString() << "at time" << it2->time;
+                    knobUI->setValueAtTime<std::string>(it2->dimension, KnobBytes::stringFromVariant(knob.get(), it2->oldValue), it2->time, ViewIdx(0), &k, refreshGui, _reason);
+                } else {
+                    assert(false);
+                }
             } else {
-                if (it2->setKeyFrame) {
-                    bool refreshGui =  it2->time == knob->getHolder()->getApp()->getTimeLine()->currentFrame();
-                    if (isInt) {
-                        //qDebug() << "Undo " << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toInt() << "at time" << it2->time;
-                        knobUI->setValueAtTime<int>(it2->dimension, it2->oldValue.toInt(), it2->time, ViewIdx(0), &k, refreshGui, _reason);
-                    } else if (isBool) {
-                        //qDebug() << "Undo " << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toBool() << "at time" << it2->time;
-                        knobUI->setValueAtTime<bool>(it2->dimension, it2->oldValue.toBool(), it2->time, ViewIdx(0), &k, refreshGui, _reason);
-                    } else if (isDouble) {
-                        //qDebug() << "Undo " << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toDouble() << "at time" << it2->time;
-                        knobUI->setValueAtTime<double>(it2->dimension, it2->oldValue.toDouble(), it2->time, ViewIdx(0), &k, refreshGui, _reason);
-                    } else if (isString) {
-                        //qDebug() << "Undo " << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toString() << "at time" << it2->time;
-                        knobUI->setValueAtTime<std::string>(it2->dimension, KnobBytes::stringFromVariant(knob.get(), it2->oldValue), it2->time, ViewIdx(0), &k, refreshGui, _reason);
-                    } else {
-                        assert(false);
+                // Only set back the first value that was set in the command (or the value before an only key)
+                if ( (retCode != KnobHelper::eValueChangedReturnCodeKeyframeAdded) &&
+                     (firstValueSet[it2->dimension] != &*it2) ) {
+                    continue;
+                }
+                if (isInt) {
+                    int oldValue = it2->oldValue.toInt();
+                    if (isInt->getValueAtTime(it2->time, it2->dimension) != oldValue) {
+                        //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toInt();
+                        setChangeValue<int>(knobUI, it2->dimension, oldValue, it2->time, atTime, _reason);
+                    }
+                } else if (isBool) {
+                    bool oldValue = it2->oldValue.toBool();
+                    if (isBool->getValueAtTime(it2->time, it2->dimension) != oldValue) {
+                        //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toBool();
+                        setChangeValue<bool>(knobUI, it2->dimension, oldValue, it2->time, atTime, _reason);
+                    }
+                } else if (isDouble) {
+                    double oldValue = it2->oldValue.toDouble();
+                    if (isDouble->getValueAtTime(it2->time, it2->dimension) != oldValue) {
+                        //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toDouble();
+                        setChangeValue<double>(knobUI, it2->dimension, oldValue, it2->time, atTime, _reason);
+                    }
+                } else if (isString) {
+                    std::string oldValue = KnobBytes::stringFromVariant(knob.get(), it2->oldValue);
+                    if (isString->getValueAtTime(it2->time, it2->dimension) != oldValue) {
+                        //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toString();
+                        setChangeValue<std::string>(knobUI, it2->dimension, oldValue, it2->time, atTime, _reason);
                     }
                 } else {
-                    // Only set back the first value that was set in the command
-                    if (dimensionsUndone.find(it2->dimension) != dimensionsUndone.end()) {
-                        continue;
-                    }
-                    dimensionsUndone.insert(it2->dimension);
-                    if (isInt) {
-                        int oldValue = it2->oldValue.toInt();
-                        if (isInt->getValueAtTime(it2->time, it2->dimension) != oldValue) {
-                            //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toInt();
-                            setChangeValue<int>(knobUI, it2->dimension, oldValue, it2->time, knob->isAnimated(it2->dimension), _reason);
-                        }
-                    } else if (isBool) {
-                        bool oldValue = it2->oldValue.toBool();
-                        if (isBool->getValueAtTime(it2->time, it2->dimension) != oldValue) {
-                            //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toBool();
-                            setChangeValue<bool>(knobUI, it2->dimension, oldValue, it2->time, knob->isAnimated(it2->dimension), _reason);
-                        }
-                    } else if (isDouble) {
-                        double oldValue = it2->oldValue.toDouble();
-                        if (isDouble->getValueAtTime(it2->time, it2->dimension) != oldValue) {
-                            //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toDouble();
-                            setChangeValue<double>(knobUI, it2->dimension, oldValue, it2->time, knob->isAnimated(it2->dimension), _reason);
-                        }
-                    } else if (isString) {
-                        std::string oldValue = KnobBytes::stringFromVariant(knob.get(), it2->oldValue);
-                        if (isString->getValueAtTime(it2->time, it2->dimension) != oldValue) {
-                            //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toString();
-                            setChangeValue<std::string>(knobUI, it2->dimension, oldValue, it2->time, knob->isAnimated(it2->dimension), _reason);
-                        }
-                    } else {
-                        assert(false);
-                    }
+                    assert(false);
                 }
             }
         }
     }
 
-
+    valueChanges.end();
     changes.end();
     // the selected Roto items that kept their own value get it back (#2533)
     _itemStates.restore();
@@ -476,6 +615,7 @@ MultipleKnobEditsUndoCommand::undo()
 void
 MultipleKnobEditsUndoCommand::redo()
 {
+    const UndoCommandRunning_RAII running(firstRedoCalled);
     assert( !knobs.empty() );
     // the selected Roto items that keep their own value, which the edit replaces (#2533)
     for (ParamsMap::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
@@ -485,6 +625,9 @@ MultipleKnobEditsUndoCommand::redo()
         }
     }
     KnobChanges_RAII changes( knobs.begin()->first.lock()->getKnob()->getHolder() );
+    // a redo after an undo: reported once all the parameters are set again (as in undo()); the first redo sets the
+    // value that the plug-in gives, inside its edit block
+    KnobDimensionsChanges valueChanges;
 
     ///this is the first redo command, set values
     for (ParamsMap::iterator it = knobs.begin(); it != knobs.end(); ++it) {
@@ -496,6 +639,8 @@ MultipleKnobEditsUndoCommand::redo()
         if (!knob) {
             continue;
         }
+        const KnobDimensionsChanges::Writes writes(firstRedoCalled ? &valueChanges : 0, knob, changeTime(it->second),
+                                                   ViewIdx(0), _reason);
         //qDebug() << "redo: knob" << knob->getName().c_str();
         const KnobChanges_RAII knobChanges( knob->getHolder() );
         KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
@@ -506,6 +651,51 @@ MultipleKnobEditsUndoCommand::redo()
         for (std::list<ValueToSet>::iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
             //qDebug() << "redo: value change" << it2->dimension << it2->time << it2->setKeyFrame << "new:" << it2->newValue << "old:" << it2->oldValue;
             KeyFrame k;
+            if (it2->deleteKey) {
+                if (!firstRedoCalled) {
+                    // the keys that the GUI shows, which may have been set during a render (Knob<T>::setValue() queues
+                    // them)
+                    CurvePtr curve = knob->getGuiCurve(ViewIdx(0), it2->dimension);
+                    if (!curve) {
+                        curve = knob->getCurve(ViewIdx(0), it2->dimension);
+                    }
+                    if (curve && it2->allKeys) {
+                        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+                        it2->deletedKeys.assign( keys.begin(), keys.end() );
+                        // the static value, which the deletion replaces (Knob<T>::copyValuesFromCurve())
+                        if (isInt) {
+                            it2->oldValue.setValue( isInt->getRawValue(it2->dimension) );
+                        } else if (isBool) {
+                            it2->oldValue.setValue( isBool->getRawValue(it2->dimension) );
+                        } else if (isDouble) {
+                            it2->oldValue.setValue( isDouble->getRawValue(it2->dimension) );
+                        } else if (isString) {
+                            const std::string value = isString->getRawValue(it2->dimension);
+                            if ( dynamic_cast<KnobBytes * >( knob.get() ) ) {
+                                KnobBytes::stringToVariant(knob.get(), value, &it2->oldValue);
+                            } else {
+                                it2->oldValue.setValue(value);
+                            }
+                        }
+                    } else if (curve) {
+                        KeyFrame key;
+                        if ( curve->getKeyFrameWithTime(it2->time, &key) ) {
+                            it2->deletedKeys.push_back(key);
+                        }
+                    }
+                }
+                if ( !it2->deletedKeys.empty() ) {
+                    // the first redo runs inside the plug-in's paramDeleteKey() or paramDeleteAllKeys(), on the main
+                    // thread, which then deletes the keys (see KnobHelper::deleteValueAtTimeFromPlugin() and
+                    // KnobHelper::removeAnimationFromPlugin()); a later one outside of any edit block
+                    if (it2->allKeys) {
+                        knob->removeAnimationFromPlugin(ViewIdx(0), it2->dimension);
+                    } else {
+                        knob->deleteValueAtTimeFromPlugin(it2->time, ViewIdx(0), it2->dimension);
+                    }
+                }
+                continue;
+            }
             if (!firstRedoCalled) {
                 // A change without its own time (an edit of an overlay or a plug-in, see Knob<T>::setValue()) is made at
                 // the current time: read the old value there, not at time 0, which is another value of an animated
@@ -522,7 +712,7 @@ MultipleKnobEditsUndoCommand::redo()
                 } else if (isDouble) {
                     it2->oldValue.setValue( isDouble->getValueAtTime(it2->time, it2->dimension) );
                 } else if (isString) {
-                    if ( dynamic_cast<KnobBytes*>( knob.get() ) ) {
+                    if ( dynamic_cast<KnobBytes * >( knob.get() ) ) {
                         // raw bytes: a QByteArray (see KnobBytes::stringToVariant())
                         KnobBytes::stringToVariant(knob.get(), isString->getValueAtTime(it2->time, it2->dimension), &it2->oldValue);
                     } else {
@@ -582,11 +772,31 @@ MultipleKnobEditsUndoCommand::redo()
         }
     }
 
+    valueChanges.end();
     changes.end();
 
     firstRedoCalled = true;
     //qDebug() << "redo: firstRedoCalled=true";
 } // redo
+
+// Whether a parameter that it changes is one of node's, or one whose GUI is gone, which no command can set any more
+bool
+MultipleKnobEditsUndoCommand::editsNode(const Node* node) const
+{
+    for (ParamsMap::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        const KnobGuiPtr knobUI = it->first.lock();
+        const KnobIPtr knob = knobUI ? knobUI->getKnob() : KnobIPtr();
+        if (!knob) {
+            return true;
+        }
+        const EffectInstance* effect = dynamic_cast<const EffectInstance*>( knob->getHolder() );
+        if ( effect && (effect->getNode().get() == node) ) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 int
 MultipleKnobEditsUndoCommand::id() const
@@ -608,24 +818,14 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
         return false;
     }
 
-    // The edits of one overlay drag make one undo command, whatever parameters each edit block changes first: e.g.
-    // the Transform overlay sets all its parameters at each pen motion, the first changed one starts a new command,
-    // which the rule below merged only if it changed no other parameter (#839). The edits of two drags, or of a drag
-    // and anything else, are never merged.
-    if (knobCommand->_overlayGesture != _overlayGesture) {
+    // The first change of an edit block starts its command (createNew), the others merge into it: each edit block is one
+    // undo step (paramEditBegin(), ofxParam.h: "part of a single undo/redo block"), also when it changes the same
+    // parameters as the previous one, e.g. at two presses of a button. The blocks of one gesture make one step, whatever
+    // parameters each changes first: e.g. the Transform overlay sets all its parameters at each pen motion, in one block
+    // per motion (#839). Only the first change is compared: the gesture may end inside a block, when the plug-in reports
+    // its progress (ProgressPanel::updateTask() processes the events), and the rest of the block stays in its step.
+    if ( knobCommand->createNew && ( (_overlayGesture == 0) || (knobCommand->_overlayGesture != _overlayGesture) ) ) {
         return false;
-    }
-
-    // A new edit block is merged into the previous command only if the parameter it changes first (the only one in
-    // its createNew command; the rest of the block merges unconditionally) was changed by the previous command,
-    // e.g. a plug-in that sets the same parameters in one block at each event of a gesture. The lookup uses the
-    // map's own ordering (std::owner_less), so that the result doesn't depend on heap addresses (#1445).
-    if ( knobCommand->createNew && (_overlayGesture == 0) ) {
-        for (ParamsMap::const_iterator otherIt = knobCommand->knobs.begin(); otherIt != knobCommand->knobs.end(); ++otherIt) {
-            if ( knobs.find(otherIt->first) == knobs.end() ) {
-                return false;
-            }
-        }
     }
     //qDebug() << "mergeWith: list of existing knob/values:";
     //for (ParamsMap::const_iterator thisIt = knobs.begin(); thisIt != knobs.end(); ++thisIt) {
@@ -636,7 +836,7 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
     //    }
     //
     //}
-    
+
     for (ParamsMap::const_iterator otherIt = knobCommand->knobs.begin(); otherIt != knobCommand->knobs.end(); ++otherIt) {
         ParamsMap::iterator foundExistinKnob =  knobs.find(otherIt->first);
         if ( foundExistinKnob == knobs.end() ) {
@@ -658,9 +858,15 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
                  vit != otherIt->second.end(); ++vit) {
                 //qDebug() << "mergeWith: adding value change" << vit->dimension << vit->time << vit->setKeyFrame << "new:" << vit->newValue << "old:" << vit->oldValue;
                 bool found = false;
-                for (std::list<ValueToSet>::iterator wit = foundExistinKnob->second.begin();
-                     !found && wit != foundExistinKnob->second.end(); ++wit) {
+                // A deletion of keys is never merged, nor a value change into one made before a deletion at its time
+                // or of all the keys of its dimension: undo() undoes the changes in the reverse order
+                for (std::list<ValueToSet>::reverse_iterator wit = foundExistinKnob->second.rbegin();
+                     !vit->deleteKey && !found && wit != foundExistinKnob->second.rend(); ++wit) {
                     //qDebug() << "mergeWith: testing compat with value change" << wit->dimension << wit->time << wit->setKeyFrame << "new:" << wit->newValue << "old:" << wit->oldValue;
+                    if ( wit->deleteKey && (vit->dimension == wit->dimension) &&
+                         ( wit->allKeys || (vit->time == wit->time) ) ) {
+                        break;
+                    }
                     if (vit->dimension == wit->dimension &&
                         vit->time == wit->time &&
                         vit->setKeyFrame == wit->setKeyFrame) {
@@ -728,6 +934,8 @@ RestoreDefaultsCommand::RestoreDefaultsCommand(bool isNodeReset,
 void
 RestoreDefaultsCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     assert( _states.size() == _knobs.size() );
 
     std::list<SequenceTime> times;
@@ -811,6 +1019,9 @@ RestoreDefaultsCommand::undo()
 void
 RestoreDefaultsCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+
+    _redone = true;
     std::list<SequenceTime> times; // the keyframes that are removed
     KnobIPtr first = _knobs.front().lock();
     AppInstancePtr app;
@@ -908,6 +1119,8 @@ SetExpressionCommand::SetExpressionCommand(const KnobIPtr & knob,
 void
 SetExpressionCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     KnobIPtr knob = _knob.lock();
 
     if (!knob) {
@@ -931,6 +1144,9 @@ SetExpressionCommand::undo()
 void
 SetExpressionCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+
+    _redone = true;
     KnobIPtr knob = _knob.lock();
 
     if (!knob) {
@@ -1007,6 +1223,8 @@ UnlinkKnobsCommand::setAlias(const KnobIPtr& alias)
 void
 UnlinkKnobsCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     KnobIPtr alias = _alias.lock();
     KnobIPtr aliasMaster = _aliasMaster.lock();
     if (alias && aliasMaster) {
@@ -1031,6 +1249,9 @@ UnlinkKnobsCommand::undo()
 void
 UnlinkKnobsCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+
+    _redone = true;
     KnobIPtr alias = _alias.lock();
     KnobIPtr aliasMaster = _aliasMaster.lock();
     if (alias && aliasMaster) {

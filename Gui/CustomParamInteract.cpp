@@ -44,6 +44,7 @@
 
 #include "Gui/GuiTest.h"
 #include "Gui/KnobGui.h"
+#include "Gui/KnobUndoCommand.h" // MultipleKnobEditsUndoCommand::beginOverlayGesture()
 #include "Gui/Gui.h"
 #include "Gui/QtEnumConvert.h"
 #include "Gui/GuiApplicationManager.h"
@@ -486,7 +487,12 @@ CustomParamInteract::mousePressEvent(QMouseEvent* e)
     viewportPos.y = pos.y;
     _imp->entryPoint->setKeyModifiers( QtEnumConvert::fromQtModifiers( e->modifiers() ) );
     OfxStatus stat;
+    // the edits of the drag, until all the buttons are released, make one undo command, as those of an overlay drag
+    if ( e->buttons() == e->button() ) {
+        MultipleKnobEditsUndoCommand::beginOverlayGesture( _imp->getHolderIfAny() );
+    }
     {
+        const GestureAction_RAII action( _imp->getHolderIfAny() );
         // the parameters that the plug-in sets are evaluated once the action has returned, as in the overlay
         // actions (OfxEffectInstance::onOverlayPenDown(), #2479)
         const KnobChanges_RAII changes( _imp->getHolderIfAny() );
@@ -515,6 +521,7 @@ CustomParamInteract::mouseMoveEvent(QMouseEvent* e)
     _imp->entryPoint->setKeyModifiers( QtEnumConvert::fromQtModifiers( e->modifiers() ) );
     OfxStatus stat;
     {
+        const GestureAction_RAII action( _imp->getHolderIfAny() );
         // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
         const KnobChanges_RAII changes( _imp->getHolderIfAny() );
         stat = _imp->entryPoint->penMotionAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, pressure);
@@ -542,9 +549,13 @@ CustomParamInteract::mouseReleaseEvent(QMouseEvent* e)
     _imp->entryPoint->setKeyModifiers( QtEnumConvert::fromQtModifiers( e->modifiers() ) );
     OfxStatus stat;
     {
+        const GestureAction_RAII action( _imp->getHolderIfAny() );
         // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
         const KnobChanges_RAII changes( _imp->getHolderIfAny() );
         stat = _imp->entryPoint->penUpAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, /*pressure=*/ 0.);
+    }
+    if (e->buttons() == Qt::NoButton) {
+        MultipleKnobEditsUndoCommand::endOverlayGesture();
     }
     if (stat == kOfxStatOK) {
         update();
@@ -605,10 +616,15 @@ CustomParamInteract::keyPressEvent(QKeyEvent* e)
     scale.x = scale.y = 1.;
     double time = _imp->knob.lock()->getKnob()->getHolder()->getApp()->getTimeLine()->currentFrame();
     QByteArray keyStr = OfxParamOverlayInteract::keyStringFromText( e->text() );
-    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key() );
+    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key(), e->modifiers() );
     _imp->entryPoint->setKeyModifiers( keyModifiersAfterKeyEvent(key, QtEnumConvert::fromQtModifiers( e->modifiers() ), true) );
     OfxStatus stat;
+    if ( !e->isAutoRepeat() ) {
+        // the edits of a held key, until its release, make one undo command
+        MultipleKnobEditsUndoCommand::beginKeyGesture( _imp->getHolderIfAny(), e->key() );
+    }
     {
+        const GestureAction_RAII action( _imp->getHolderIfAny() );
         // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
         const KnobChanges_RAII changes( _imp->getHolderIfAny() );
         if ( e->isAutoRepeat() ) {
@@ -628,19 +644,28 @@ CustomParamInteract::keyPressEvent(QKeyEvent* e)
 void
 CustomParamInteract::keyReleaseEvent(QKeyEvent* e)
 {
+    // X11 and Wayland send a held key as auto-repeat release and press pairs: the interact gets one key up, when the
+    // key is released, as the viewer overlays (ViewerTab::keyReleaseEvent())
+    if ( e->isAutoRepeat() ) {
+        e->ignore();
+
+        return;
+    }
     OfxPointD scale;
 
     scale.x = scale.y = 1.;
     double time = _imp->knob.lock()->getKnob()->getHolder()->getApp()->getTimeLine()->currentFrame();
     QByteArray keyStr = OfxParamOverlayInteract::keyStringFromText( e->text() );
-    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key() );
+    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key(), e->modifiers() );
     _imp->entryPoint->setKeyModifiers( keyModifiersAfterKeyEvent(key, QtEnumConvert::fromQtModifiers( e->modifiers() ), false) );
     OfxStatus stat;
     {
+        const GestureAction_RAII action( _imp->getHolderIfAny() );
         // what the plug-in sets is evaluated once the action has returned (see mousePressEvent())
         const KnobChanges_RAII changes( _imp->getHolderIfAny() );
         stat = _imp->entryPoint->keyUpAction( time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
     }
+    MultipleKnobEditsUndoCommand::endKeyGesture( e->key() );
     if (stat == kOfxStatOK) {
         update();
     } else {

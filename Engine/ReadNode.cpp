@@ -1524,7 +1524,11 @@ ReadNode::knobChanged(KnobI* k,
             if ( ReadNode::isVideoReader( p->getPluginID() ) ) {
                 QString ffprobePath = ReadNodePrivate::getFFProbeBinaryPath();
                 if( !QFile::exists(ffprobePath) ) {
-                    throw std::runtime_error( tr("Error: ffprobe binary not available").toStdString() );
+                    // Not an exception: nothing catches it when a script presses the button (which is hidden without
+                    // ffprobe), and it ends NatronRenderer.
+                    Dialogs::errorDialog( getNode()->getLabel(), tr("Cannot show the file information: %1 does not exist.").arg(ffprobePath).toStdString() );
+
+                    return true;
                 }
                 QProcess proc;
                 QStringList ffprobeArgs;

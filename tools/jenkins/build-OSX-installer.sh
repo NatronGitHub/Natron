@@ -1377,13 +1377,32 @@ oiiotool -i "${DMG_BACK}" --powc 0.3 -o "${DMG_BACK_TMP}"
 
 # window size follows the background image; icon layout unchanged
 # (104px icons, app at (120,180), Applications alias at (400,180))
-# (sips is part of macOS)
-dmg_width=$(sips -g pixelWidth "${DMG_BACK}" | awk '/pixelWidth:/ {print $2}')
-dmg_height=$(sips -g pixelHeight "${DMG_BACK}" | awk '/pixelHeight:/ {print $2}')
+# (sips is part of macOS). Finder draws the background at its size in points
+# (pixels at 72 dpi), from the top left of the window's content, and the
+# WindowBounds of the .DS_Store are the whole window, title bar included: the
+# window is taller than the background by the title bar, or the bottom of the
+# background is hidden. The title bar is 32 points on macOS 27 (measured); on
+# other versions it may differ, leaving a small band of the window's colour
+# below the background or hiding a few points of it. A user who shows
+# Finder's status bar in every window (View > Show Status Bar) still loses its
+# height: ShowStatusBar of the .DS_Store doesn't hide it.
+DMG_TITLE_BAR=32
+# the image that dmgbuild uses, oiiotool's output
+dmg_width=$(sips -g pixelWidth "${DMG_BACK_TMP}" | awk '/pixelWidth:/ {print $2}')
+dmg_height=$(sips -g pixelHeight "${DMG_BACK_TMP}" | awk '/pixelHeight:/ {print $2}')
+dmg_dpi_x=$(sips -g dpiWidth "${DMG_BACK_TMP}" | awk '/dpiWidth:/ {printf "%d", $2 + 0.5}')
+dmg_dpi_y=$(sips -g dpiHeight "${DMG_BACK_TMP}" | awk '/dpiHeight:/ {printf "%d", $2 + 0.5}')
 if [ -z "${dmg_width}" ] || [ -z "${dmg_height}" ]; then
-    echo "Error: cannot read the size of the DMG background ${DMG_BACK}" >&2
+    echo "Error: cannot read the size of the DMG background ${DMG_BACK_TMP}" >&2
     exit 1
 fi
+# compared as strings, so that a missing or unreadable resolution fails too
+if [ "${dmg_dpi_x}" != 72 ] || [ "${dmg_dpi_y}" != 72 ]; then
+    # the window would not match the background: Finder sizes it in points
+    echo "Error: the DMG background ${DMG_BACK_TMP} is ${dmg_dpi_x:-?}x${dmg_dpi_y:-?} dpi; it must be 72 dpi (one pixel per point)" >&2
+    exit 1
+fi
+dmg_window_height=$(( dmg_height + DMG_TITLE_BAR ))
 
 cat > dmgbuild_settings.py <<EOT
 import os.path
@@ -1394,7 +1413,7 @@ volume_name = "${APP_NAME}"
 files = [app]
 symlinks = {"Applications": "/Applications"}
 background = os.path.abspath("${DMG_BACK_TMP}")
-window_rect = ((200, 200), (${dmg_width}, ${dmg_height}))
+window_rect = ((200, 200), (${dmg_width}, ${dmg_window_height}))
 default_view = "icon-view"
 show_icon_preview = False
 icon_size = 104

@@ -26,6 +26,7 @@
 #include "ProjectPrivate.h"
 
 #include <algorithm>
+#include <iostream>
 #include <iterator> // std::size
 #include <list>
 #include <map>
@@ -45,6 +46,7 @@
 #include <QStringList>
 
 #include "Global/PythonUtils.h"
+#include "Global/StrUtils.h"
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -97,7 +99,7 @@ appendNodeNames(const std::set<KnobHolder*>& holders,
                 const AppInstance* app,
                 std::vector<std::string>* names)
 {
-    for (std::set<KnobHolder*>::const_iterator h = holders.begin(); h != holders.end(); ++h) {
+    for (std::set<KnobHolder * >::const_iterator h = holders.begin(); h != holders.end(); ++h) {
         EffectInstance* effect = dynamic_cast<EffectInstance*>(*h);
         appendNodeName(effect ? effect->getNode() : NodePtr(), app, names);
     }
@@ -126,9 +128,15 @@ joinNames(const std::vector<std::string>& names)
     return QString::fromUtf8( joined.c_str() );
 }
 
+// the time of SOURCE_DATE_EPOCH, if set (Project::getSourceDateEpoch())
 qint64
 currentMSecsSinceEpoch()
 {
+    qint64 secs;
+    if ( Project::getSourceDateEpoch(&secs) ) {
+        return secs * 1000;
+    }
+
     return QDateTime::currentMSecsSinceEpoch();
 }
 
@@ -150,10 +158,39 @@ ProjectPrivate::newCreationTime()
 quint32
 ProjectPrivate::processCacheIDTag()
 {
+    // (also while SOURCE_DATE_EPOCH is set: a save gives the file a tag made from the project, ProjectSerialization)
     // Not the PID: processes in containers that share a disk cache folder may have the same PID
     static const quint32 tag = QRandomGenerator::system()->generate();
 
     return tag;
+}
+
+bool
+Project::getSourceDateEpoch(qint64* secsSinceEpoch)
+{
+    // read at each use: a test or a script may set it
+    const QByteArray value = qgetenv("SOURCE_DATE_EPOCH").trimmed();
+    if ( value.isEmpty() ) {
+        return false;
+    }
+    bool ok = false;
+    const qint64 secs = value.toLongLong(&ok);
+    // a number of seconds, a time that QDateTime can hold (the spec: an integer, no sign)
+    if ( !ok || (secs < 0) || (secs > Q_INT64_C(253402300799)) ) { // 9999-12-31T23:59:59Z
+        // The spec says that a malformed value SHOULD make the tool fail: a warning, once per process, as a save
+        // doesn't fail for it
+        static std::once_flag warned;
+        std::call_once(warned, [&value]() {
+            std::cerr << "Warning: SOURCE_DATE_EPOCH=" << value.constData()
+                      << " is not a number of seconds since 1970-01-01 00:00:00 UTC: it is ignored, and project files are not reproducible."
+                      << std::endl;
+        });
+
+        return false;
+    }
+    *secsSinceEpoch = secs;
+
+    return true;
 }
 
 Project::CreationClock
@@ -301,7 +338,7 @@ ProjectPrivate::reportNatron25OcioRoleChanges(const QString& projectName)
     QStringList changes, missing;
     for (const Natron25OcioRoleChange& change : natron25OcioRoleChanges) {
         const QString line = tr("%1: %2 -> %3").arg( QString::fromUtf8( change.param.c_str() ), QString::fromUtf8( change.role.c_str() ),
-                                                    QString::fromUtf8( change.colorspace.c_str() ) );
+                                                     QString::fromUtf8( change.colorspace.c_str() ) );
         changes << line;
         if (!change.inConfig) {
             missing << line;
@@ -464,7 +501,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         // A project saved by Natron 2.5 or earlier has no "Natron 2.5 Alpha to Color": it converts alpha-only images as
         // they did. A project saved by 2.6 without it has the default; one with it got its value above.
         if ( std::none_of( projectSerializedValues.begin(), projectSerializedValues.end(),
-                           [this](const KnobSerializationPtr& k) { return k->getName() == natron25AlphaToColor->getName(); } ) ) {
+        [this](const KnobSerializationPtr & k) { return k->getName() == natron25AlphaToColor->getName(); } ) ) {
             natron25AlphaToColor->setValue( _publicInterface->isLoadingProjectOlderThan26() );
             // set while the project loads, the value doesn't update whether it differs from the default, which
             // tells whether the project saves it
@@ -484,7 +521,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                                                        _publicInterface->shared_from_this(), true);
         // the PyPlugs whose installed version is used, not the saved one: projects saved by a Natron older than 2.6
         pyPlugsUpdated = std::any_of( status.pyPlugVersions.begin(), status.pyPlugVersions.end(),
-                                      [](const PyPlugVersionNode& node) { return !node.loadedFromProject; } );
+        [](const PyPlugVersionNode & node) { return !node.loadedFromProject; } );
         if ( !status.pyPlugVersions.empty() && _publicInterface->getApp()->isBackground() ) {
             // a message, as for the other changes of the load (see below), not an entry of the error log; the GUI
             // lists them in the report of the load (AppInstance::showPluginVersionsReport()), in the Script Editor too
@@ -592,7 +629,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         const auto handle = [&app, &changedDuringLoad, &animatedNotSet](const KnobHolder::ValueChanges & changes) {
             appendNodeNames(changes.persistent, app.get(), &changedDuringLoad);
             appendNodeNames(changes.animatedNotSet, app.get(), &animatedNotSet);
-            for (std::set<KnobHolder*>::const_iterator h = changes.significant.begin(); h != changes.significant.end(); ++h) {
+            for (std::set<KnobHolder * >::const_iterator h = changes.significant.begin(); h != changes.significant.end(); ++h) {
                 EffectInstance* effect = dynamic_cast<EffectInstance*>(*h);
                 NodePtr changed = effect ? effect->getNode() : NodePtr();
                 if ( changed && (changed->getApp() == app) ) {
@@ -749,11 +786,9 @@ ProjectPrivate::findFormat(int index,
 void
 ProjectPrivate::autoSetProjectDirectory(const QString& path)
 {
-    std::string pathCpy = path.toStdString();
-
-    if ( !pathCpy.empty() && (pathCpy[pathCpy.size() - 1] == '/') ) {
-        pathCpy.erase(pathCpy.size() - 1, 1);
-    }
+    // a root keeps its separator: without it, "/" would leave [Project] empty, as in an unsaved project, and "D:/"
+    // would be the current folder of drive D
+    const std::string pathCpy = StrUtils::withoutTrailingSeparators( path.toStdString() );
     std::string env;
     try {
         env = envVars->getValue();
@@ -786,6 +821,8 @@ ProjectPrivate::autoSetProjectDirectory(const QString& path)
         if ( appPTR->getCurrentSettings()->isAutoFixRelativeFilePathEnabled() ) {
             _publicInterface->fixRelativeFilePaths(NATRON_PROJECT_ENV_VAR_NAME, pathCpy, false);
         }
+        // the folder of the project file, which the save or the load that sets it knows: not a change of the project
+        const KnobHolder::UnchangedValuesScope unchanged( envVars.get() );
         envVars->setValue(newEnv);
     }
 }
@@ -996,7 +1033,7 @@ isOcioNameSetByProject(const Node& node,
         return true;
     }
     const KnobIPtr userSet = node.getKnobByName( str->getName() + "Set" );
-    if ( KnobBool* const isUserSet = dynamic_cast<KnobBool*>( userSet.get() ) ) {
+    if ( KnobBool * const isUserSet = dynamic_cast<KnobBool * >( userSet.get() ) ) {
         return isUserSet->getValue();
     }
 
@@ -1027,7 +1064,7 @@ ProjectPrivate::hasOcioNodes() const
                                     (name == kOcioParamDisplay) || (name == kOcioParamView) ||
                                     (name == kOcioParamLookCombination);
             if ( lookMenu ? (*k)->hasModifications() :
-                 ( colorParam && dynamic_cast<KnobStringBase*>( k->get() ) && isOcioNameSetByProject(**it, *k) ) ) {
+                 ( colorParam && dynamic_cast<KnobStringBase * >( k->get() ) && isOcioNameSetByProject(**it, *k) ) ) {
                 return true;
             }
         }
@@ -1065,7 +1102,7 @@ ProjectPrivate::ocioConfigNoteOfLoadedProject() const
 {
     const SettingsPtr settings = appPTR->getCurrentSettings();
     const QString app = QString::fromUtf8(NATRON_APPLICATION_NAME);
-    const QString used = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    const QString used = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
     const QString usedName = used.isEmpty() ? tr("no configuration") : QString::fromUtf8( settings->ocioConfigName(used).c_str() );
     const QString overrideEnv = settings->getOcioEnvAtStartup();
     const std::string config = ocioConfig->getValue();
@@ -1114,7 +1151,7 @@ ProjectPrivate::ocioConfigNoteOfLoadedProject() const
         // variable is the one of the first process
         const QString remedy = inherited ?
                                tr("Start the first %1 process (the one that started this one) without the variable to use "
-                                  "the configuration of the project.").arg(app) :
+           "the configuration of the project.").arg(app) :
                                tr("Start %1 without the variable to use the configuration of the project.").arg(app);
         note = tr("This project was saved with the OpenColorIO configuration %1, but the OCIO environment variable, set "
                   "when %2 started, overrides it: its nodes use %3, where its colorspaces, displays, views or looks may "
@@ -1200,6 +1237,7 @@ bool
 ProjectPrivate::markModified()
 {
     QMutexLocker l(&projectLock);
+    ++changesCount;
     if (ageSinceLastSave != lastAutoSave) {
         return false;
     }

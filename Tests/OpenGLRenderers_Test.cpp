@@ -30,6 +30,7 @@
 
 #include "Global/Macros.h"
 
+#include <cfenv>
 #include <chrono>
 #include <cstdlib>
 #include <future>
@@ -176,7 +177,8 @@ TEST(OpenGLRenderers, OnlyAUsedLlvmpipeIsReported)
 
 // Once llvmpipe turned the trapping off (OpenGLRenderers::untrapForRenderer()), a trapping scope that ends restores no
 // trapping, nor does one that starts trap: else the scope of the thread that saw the renderer (initGl()'s
-// no_exception_trapping) turned it on again. Another renderer changes nothing. (The trapping itself is Linux's.)
+// no_exception_trapping) turned it on again. Another renderer changes nothing. (The trapping itself is Linux's,
+// where the machine has it: most aarch64 processors can't trap, and valgrind doesn't emulate it.)
 TEST(OpenGLRenderers, LlvmpipeLeavesTheTrappingOff)
 {
     using boost_adaptbx::floating_point::exception_trapping;
@@ -184,10 +186,18 @@ TEST(OpenGLRenderers, LlvmpipeLeavesTheTrappingOff)
     using boost_adaptbx::floating_point::trapping_disabled;
     const bool disabledBefore = trapping_disabled();
     trapping_disabled() = false;
+#ifdef __linux
+    // whether this machine can trap, asked from the C library
+    const int trappedBefore = fegetexcept();
+    feenableexcept(FE_DIVBYZERO);
+    const bool canTrap = (fegetexcept() & FE_DIVBYZERO) != 0;
+    fedisableexcept(FE_ALL_EXCEPT);
+    feenableexcept(trappedBefore);
+#endif
     {
         exception_trapping trap(exception_trapping::division_by_zero);
 #ifdef __linux
-        EXPECT_TRUE( is_division_by_zero_trapped() );
+        EXPECT_EQ( canTrap, is_division_by_zero_trapped() );
 #endif
         OpenGLRenderers::untrapForRenderer("NVIDIA GeForce RTX 3080/PCIe/SSE2");
         EXPECT_FALSE( trapping_disabled() );
@@ -703,6 +713,8 @@ TEST(OpenGLRenderers, SoftwareOpenGLAdviceMatchesThePackage)
         }
         touch( dir.filePath( QLatin1String("bin/mesa/README.txt") ) );
         advice = AppManagerPrivate::softwareOpenGLAdvice( tmp.path() );
+        // the variable that Natron.exe reads as it starts (OpenGLStartup::choose())
+        EXPECT_TRUE( advice.contains( QLatin1String("NATRON_OPENGL to \"software\"") ) ) << advice.toStdString();
         if (installed) {
             EXPECT_TRUE( advice.contains( QLatin1String("Setup.exe again and select the ") + componentName ) ) << advice.toStdString();
         } else {

@@ -63,6 +63,8 @@
 // "VersionWriter.started", waits up to 5 s for "VersionWriter.go", then 500 ms more, and only then reads kParamDependent,
 // as a writer reads its parameters in its render: it adds 1 to "VersionWriter.read", or to "VersionWriter.readFailed"
 // if it can't.
+// For Tests/gui/test_unlicensed_write_warning.py, while "VersionWriter.fail" is set, the writer's render fails
+// (kOfxStatFailed, with no message of its own).
 
 #include <chrono>
 #include <cstring>
@@ -477,6 +479,10 @@ versionPluginMain(bool isReader,
         double time = 0.;
         if ( !isReader && (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) == kOfxStatOK) ) {
             natronTestIncrementCounter( "VersionWriter.frame" + std::to_string( static_cast<int>(time) ) );
+        }
+
+        if ( !isReader && natronTestGetCounter("VersionWriter.fail") ) {
+            return kOfxStatFailed;
         }
 
         // nothing is read or written, but the host reads the output image (#2571)

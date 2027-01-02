@@ -1064,72 +1064,61 @@ getCacheFilePath()
 }
 
 
+// The viewer shortcuts that a plug-in declares (kNatronOfxImageEffectPropInViewerContextDefaultShortcuts, ofxNatron.h).
+// Each modifier property has one item per shortcut, or none: the Support library of openfx before
+// NatronGitHub/openfx#647 writes no kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, and bit masks
+// (2 for Control) instead of 0 or 1. A missing property means no such modifier, any non-zero value the modifier.
+// They are read at load time from the base descriptor (kOfxActionDescribe), before any context is described: the
+// shortcuts that a plug-in declares only in kOfxImageEffectActionDescribeInContext are not read. The parameters are
+// usually defined there, so the base descriptor has none of them: a shortcut takes its parameter's label if the base
+// descriptor has the parameter, else the parameter's name.
 static void
 getPluginShortcuts(const OFX::Host::ImageEffect::Descriptor& desc, std::list<PluginActionShortcut>* shortcuts)
 {
-    int nDims = desc.getProps().getDimension(kNatronOfxImageEffectPropInViewerContextDefaultShortcuts);
+    const OFX::Host::Property::Set& props = desc.getProps();
+    const int nDims = props.getDimension(kNatronOfxImageEffectPropInViewerContextDefaultShortcuts);
+
     if (nDims == 0) {
         return;
     }
+    struct Modifier
     {
-        // Check that all props have the same dimension
+        const char* property;
+        KeyboardModifierEnum modifier;
+    };
+    const Modifier modifiers[] = {
+        { kNatronOfxImageEffectPropInViewerContextShortcutHasControlModifier, eKeyboardModifierControl },
+        { kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier, eKeyboardModifierShift },
+        { kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, eKeyboardModifierAlt },
+        { kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier, eKeyboardModifierMeta },
+        { kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, eKeyboardModifierKeypad },
+    };
+    bool valid = props.getDimension(kNatronOfxImageEffectPropInViewerContextShortcutSymbol) == nDims;
+    for (const Modifier& m : modifiers) {
+        const int d = props.getDimension(m.property);
+        valid = valid && (d == nDims || d == 0);
+    }
+    if (!valid) {
+        std::cerr << desc.getPlugin()->getIdentifier() << ": Invalid dimension setup of the NatronOfxImageEffectPropInViewerContextDefaultShortcuts property." << std::endl;
 
-        int nSymDims = desc.getProps().getDimension(kNatronOfxImageEffectPropInViewerContextShortcutSymbol);
-        int nCtrlDims = desc.getProps().getDimension(kNatronOfxImageEffectPropInViewerContextShortcutHasControlModifier);
-        int nShiftDims = desc.getProps().getDimension(kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier);
-        int nAltDims = desc.getProps().getDimension(kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier);
-        int nMetaDims = desc.getProps().getDimension(kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier);
-        int nKeypadDims = desc.getProps().getDimension(kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier);
-
-        if (nSymDims != nDims ||
-            nCtrlDims != nDims ||
-            nShiftDims != nDims ||
-            nAltDims != nDims ||
-            nMetaDims != nDims ||
-            nKeypadDims != nDims) {
-            std::cerr << desc.getPlugin()->getIdentifier() << ": Invalid dimension setup of the NatronOfxImageEffectPropInViewerContextDefaultShortcuts property." << std::endl;
-            return;
-        }
+        return;
     }
 
     const std::map<std::string, OFX::Host::Param::Descriptor*> & paramDescriptors = desc.getParams();
 
     for (int i = 0; i < nDims; ++i) {
-        const std::string& paramName = desc.getProps().getStringProperty(kNatronOfxImageEffectPropInViewerContextDefaultShortcuts, i);
-        int symbol = desc.getProps().getIntProperty(kNatronOfxImageEffectPropInViewerContextShortcutSymbol, i);
-        int hasCtrl = desc.getProps().getIntProperty(kNatronOfxImageEffectPropInViewerContextShortcutHasControlModifier, i);
-        int hasShift = desc.getProps().getIntProperty(kNatronOfxImageEffectPropInViewerContextShortcutHasShiftModifier, i);
-        int hasAlt = desc.getProps().getIntProperty(kNatronOfxImageEffectPropInViewerContextShortcutHasAltModifier, i);
-        int hasMeta = desc.getProps().getIntProperty(kNatronOfxImageEffectPropInViewerContextShortcutHasMetaModifier, i);
-        int hasKeypad = desc.getProps().getIntProperty(kNatronOfxImageEffectPropInViewerContextShortcutHasKeypadModifier, i);
-
+        const std::string& paramName = props.getStringProperty(kNatronOfxImageEffectPropInViewerContextDefaultShortcuts, i);
+        const int symbol = props.getIntProperty(kNatronOfxImageEffectPropInViewerContextShortcutSymbol, i);
         std::map<std::string, OFX::Host::Param::Descriptor*>::const_iterator foundParamDesc = paramDescriptors.find(paramName);
-        if (foundParamDesc == paramDescriptors.end()) {
-            // Hmm the plug-in probably wrongly set the kNatronOfxImageEffectPropInViewerContextDefaultShortcuts property
-            std::cerr << desc.getPlugin()->getIdentifier() << ": " << paramName << " was set to the NatronOfxImageEffectPropInViewerContextDefaultShortcuts property but does not appear to exist in the parameters described." << std::endl;
-            continue;
-        }
-
-
-        // The Key enum is a mapping 1:1 of the symbols defined in ofxKeySymbols.h
-        Key eSymbol = (Key)symbol;
+        const std::string label = (foundParamDesc != paramDescriptors.end()) ? foundParamDesc->second->getLabel() : paramName;
         KeyboardModifiers eMods;
-        if (hasCtrl) {
-            eMods |= eKeyboardModifierControl;
+        for (const Modifier& m : modifiers) {
+            if ( (props.getDimension(m.property) > 0) && (props.getIntProperty(m.property, i) != 0) ) {
+                eMods |= m.modifier;
+            }
         }
-        if (hasShift) {
-            eMods |= eKeyboardModifierShift;
-        }
-        if (hasAlt) {
-            eMods |= eKeyboardModifierAlt;
-        }
-        if (hasMeta) {
-            eMods |= eKeyboardModifierMeta;
-        }
-        if (hasKeypad) {
-            eMods |= eKeyboardModifierKeypad;
-        }
-        shortcuts->push_back(PluginActionShortcut(paramName, foundParamDesc->second->getLabel(), eSymbol, eMods));
+        // the Key enum is a mapping 1:1 of the symbols defined in ofxKeySyms.h
+        shortcuts->push_back( PluginActionShortcut(paramName, label, (Key)symbol, eMods) );
     }
 }
 

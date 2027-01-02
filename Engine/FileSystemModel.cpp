@@ -167,7 +167,7 @@ FileSystemModel::getSplitPath(const QString& path)
 
     // Remove trailing slash.
     if ( (pathCpy.size() > 0) && ( pathCpy[pathCpy.size() - 1] == QChar::fromLatin1('/') ) ) {
-         pathCpy = pathCpy.mid(0, pathCpy.size() - 1);
+        pathCpy = pathCpy.mid(0, pathCpy.size() - 1);
     }
 
     QStringList splitPath = pathCpy.split( QChar::fromLatin1('/') );
@@ -345,13 +345,13 @@ struct FileSystemItem::MakeSharedEnabler: public FileSystemItem
 
 FileSystemItemPtr
 FileSystemItem::create( const FileSystemModelPtr& model,
-                                         bool isDir,
-                                         const QString& filename,
-                                         const QString& userFriendlySequenceName,
-                                         const SequenceParsing::SequenceFromFilesPtr& sequence,
-                                         const QDateTime& dateModified,
-                                         quint64 size,
-                                         const FileSystemItemPtr& parent)
+                        bool isDir,
+                        const QString& filename,
+                        const QString& userFriendlySequenceName,
+                        const SequenceParsing::SequenceFromFilesPtr& sequence,
+                        const QDateTime& dateModified,
+                        quint64 size,
+                        const FileSystemItemPtr& parent)
 {
     return std::make_shared<FileSystemItem::MakeSharedEnabler>(model, isDir, filename, userFriendlySequenceName, sequence, dateModified, size, parent);
 }
@@ -514,13 +514,13 @@ FileSystemItem::addChild(const SequenceParsing::SequenceFromFilesPtr& sequence,
 
     ///Create the child
     FileSystemItemPtr child = std::make_shared<FileSystemItem::MakeSharedEnabler>( model,
-                                                                                                    isDir,
-                                                                                                    filename,
-                                                                                                    userFriendlyFilename,
-                                                                                                    sequence,
-                                                                                                    info.lastModified(),
-                                                                                                    size,
-                                                                                                    shared_from_this() );
+                                                                                   isDir,
+                                                                                   filename,
+                                                                                   userFriendlyFilename,
+                                                                                   sequence,
+                                                                                   info.lastModified(),
+                                                                                   size,
+                                                                                   shared_from_this() );
     model->_imp->registerItem(child);
     _imp->children.push_back(child);
 } // FileSystemItem::addChild
@@ -600,7 +600,7 @@ FileSystemModel::initDriveLettersToNetworkShareNamesMapping()
 {
     QFileInfoList drives = QDir::drives();
 
-    Q_FOREACH(const QFileInfo &drive, drives) {
+    Q_FOREACH (const QFileInfo &drive, drives) {
         // for drives, there is no filename
         QString driveName  = drive.canonicalPath();
         QString uncPath = mapPathWithDriveLetterToPathWithNetworkShareName(driveName);
@@ -650,6 +650,12 @@ FileSystemModel::mapPathWithDriveLetterToPathWithNetworkShareName(const QString&
 #endif // ifdef __NATRON_WIN32__
 
 FileSystemModel::~FileSystemModel()
+{
+    quitGatherer();
+}
+
+void
+FileSystemModel::quitGatherer()
 {
     if (_imp->gatherer) {
         _imp->gatherer->quitGatherer();
@@ -1156,7 +1162,7 @@ FileSystemModel::generateRegexpFilterFromFileExtensions(const QStringList& exten
 
     QString ret;
 
-    Q_FOREACH(const QString &ext, extensions) {
+    Q_FOREACH (const QString &ext, extensions) {
         if ( ext != QString::fromUtf8("*") ) {
             ret.append( QString::fromUtf8("*.") );
         }
@@ -1233,7 +1239,7 @@ FileSystemModel::resetCompletly(bool rebuild)
         QFileInfoList drives = QDir::drives();
 
         ///Fetch all drives by default
-        Q_FOREACH(const QFileInfo &drive, drives) {
+        Q_FOREACH (const QFileInfo &drive, drives) {
             QString driveName;
 
 #ifdef __NATRON_WIN32__
@@ -1244,12 +1250,12 @@ FileSystemModel::resetCompletly(bool rebuild)
 #endif
 
             FileSystemItemPtr child = FileSystemItem::create(model, true, //isDir
-                                                                        driveName, //drives have canonical path
-                                                                        driveName,
-                                                                        SequenceParsing::SequenceFromFilesPtr(),
-                                                                        drive.lastModified(),
-                                                                        drive.size(),
-                                                                        _imp->rootItem);
+                                                             driveName, //drives have canonical path
+                                                             driveName,
+                                                             SequenceParsing::SequenceFromFilesPtr(),
+                                                             drive.lastModified(),
+                                                             drive.size(),
+                                                             _imp->rootItem);
             _imp->registerItem(child);
             _imp->rootItem->addChild(child);
         }
@@ -1284,12 +1290,12 @@ FileSystemModel::mkPathInternal(const FileSystemItemPtr& item,
         QFileInfo info( generateChildAbsoluteName(item.get(), path[index]) );
         ///The child doesn't exist already, create it without populating it
         child = FileSystemItem::create(shared_from_this(), true, //isDir
-                                        path[index], //name
-                                        path[index], //name
-                                        SequenceParsing::SequenceFromFilesPtr(),
-                                        info.lastModified(),
-                                        0, //0 for directories
-                                        item);
+                                       path[index], //name
+                                       path[index], //name
+                                       SequenceParsing::SequenceFromFilesPtr(),
+                                       info.lastModified(),
+                                       0, //0 for directories
+                                       item);
         _imp->registerItem(child);
         item->addChild(child);
     }
@@ -1549,8 +1555,9 @@ struct FileGathererThreadPrivate
     bool mustQuit;
     mutable QMutex mustQuitMutex;
     QWaitCondition mustQuitCond;
+    // working and abortRequests are under the same mutex: an abort asked while the thread works is answered by the
+    // thread, at the latest when it stops working (WorkingSetter), and one asked once it stopped doesn't wait
     bool working;
-    mutable QMutex workingMutex;
     int abortRequests;
     mutable QMutex abortRequestsMutex;
     QWaitCondition abortRequestsCond;
@@ -1566,7 +1573,6 @@ struct FileGathererThreadPrivate
         , mustQuitMutex()
         , mustQuitCond()
         , working(false)
-        , workingMutex()
         , abortRequests(0)
         , abortRequestsMutex()
         , abortRequestsCond()
@@ -1624,22 +1630,19 @@ FileGathererThread::~FileGathererThread()
     quitGatherer();
 }
 
-bool
-FileGathererThread::isWorking() const
-{
-    QMutexLocker k(&_imp->workingMutex);
-
-    return _imp->working;
-}
-
 void
 FileGathererThread::abortGathering()
 {
-    if ( !isRunning() || !isWorking() ) {
+    if ( !isRunning() ) {
         return;
     }
 
+    // working is read under the lock that the thread takes to stop working: a thread that stopped working between
+    // a check and the request would never answer it, and this would wait forever
     QMutexLocker k(&_imp->abortRequestsMutex);
+    if (!_imp->working) {
+        return;
+    }
     ++_imp->abortRequests;
     while (_imp->abortRequests > 0) {
         _imp->abortRequestsCond.wait(k.mutex());
@@ -1649,6 +1652,9 @@ FileGathererThread::abortGathering()
 void
 FileGathererThread::quitGatherer()
 {
+    // the thread can't wait for itself: the model was let go of while the thread held it (see
+    // FileSystemModel::quitGatherer())
+    assert(QThread::currentThread() != this);
     if ( !isRunning() ) {
         return;
     }
@@ -1682,16 +1688,21 @@ struct WorkingSetter
     WorkingSetter(FileGathererThreadPrivate* imp)
         : _imp(imp)
     {
-        QMutexLocker k(&imp->workingMutex);
+        QMutexLocker k(&imp->abortRequestsMutex);
 
         imp->working = true;
     }
 
+    // answers an abort asked while the thread worked that the gathering didn't see
     ~WorkingSetter()
     {
-        QMutexLocker k(&_imp->workingMutex);
+        QMutexLocker k(&_imp->abortRequestsMutex);
 
         _imp->working = false;
+        if (_imp->abortRequests > 0) {
+            _imp->abortRequests = 0;
+            _imp->abortRequestsCond.wakeOne();
+        }
     }
 };
 
@@ -1720,9 +1731,7 @@ FileGathererThread::run()
             ///Doesn't need to be protected under requestedDirMutex since it is written to only by this thread
             gatheringKernel(_imp->itemBeingFetched);
             _imp->itemBeingFetched.reset();
-        } //WorkingSetter
-
-        _imp->checkForAbort();
+        } //WorkingSetter: answers an abort request
 
         {
             QMutexLocker l(&_imp->startCountMutex);
@@ -1912,7 +1921,7 @@ FileSystemModel::filesListFromPattern(const std::string& pattern, SequenceParsin
     QStringList files = dir.entryList(QDir::Files | QDir::NoDotAndDotDot);
 
     SequenceParsing::StringList filesList;
-    for (QStringList::iterator it = files.begin(); it!=files.end(); ++it) {
+    for (QStringList::iterator it = files.begin(); it != files.end(); ++it) {
         filesList.push_back(it->toStdString());
     }
     return SequenceParsing::filesListFromPattern_fast(pattern, filesList, sequence);

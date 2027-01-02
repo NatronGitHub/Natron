@@ -167,8 +167,7 @@ TEST(PyEffect, DestroyedNode)
 TEST(PyEffect, DestroyedNodeRaises)
 {
     // RotoPaint needs openfx-misc's Roto and Merge; the Tracker creates internal Transform and CornerPin nodes
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN },
-                                     "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }) ) {
         return;
     }
     AppInstancePtr app = appPTR->getTopLevelInstance();

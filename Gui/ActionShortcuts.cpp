@@ -163,6 +163,9 @@ ActionWithShortcut::ActionWithShortcut(const std::string & group,
     (void)QT_TR_NOOP(kShortcutDescActionGraphFindNode);
     (void)QT_TR_NOOP(kShortcutDescActionGraphRenameNode);
     (void)QT_TR_NOOP(kShortcutDescActionGraphExtractNode);
+    (void)QT_TR_NOOP(kShortcutDescActionGraphUpgradeNodes);
+    (void)QT_TR_NOOP(kShortcutDescActionGraphReplaceNode);
+    (void)QT_TR_NOOP(kShortcutDescActionGraphReadWrittenFiles);
     (void)QT_TR_NOOP(kShortcutDescActionGraphMakeGroup);
     (void)QT_TR_NOOP(kShortcutDescActionGraphExpandGroup);
     (void)QT_TR_NOOP(kShortcutDescActionCurveEditorRemoveKeys);
@@ -203,6 +206,8 @@ ActionWithShortcut::ActionWithShortcut(const std::string & group,
     }
     appPTR->addShortcutAction(_group, actionIDStr, this);
     setShortcutContext(Qt::WindowShortcut);
+    // by default, Qt hides the keys in the context menus on macOS
+    setShortcutVisibleInContextMenu(true);
     setText( tr( actionDescription.c_str() ) );
 }
 
@@ -235,6 +240,8 @@ ActionWithShortcut::ActionWithShortcut(const std::string & group,
     }
 
     setShortcutContext(Qt::WindowShortcut);
+    // by default, Qt hides the keys in the context menus on macOS
+    setShortcutVisibleInContextMenu(true);
     setText( tr( actionDescription.c_str() ) );
 }
 

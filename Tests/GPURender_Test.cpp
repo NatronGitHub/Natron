@@ -22,8 +22,8 @@
 // device that is gone, the fallbacks, the software devices, and the keys of identical devices; the support of the
 // buffer APIs read from a plug-in's properties (a stray "needed" is "true" for OpenCL, Metal and CUDA); a queue that can't be
 // created, which disables its device only when the device is lost or after several failures in a row; the names
-// and values of the OpenGL settings and node parameters, which the shared settings keep; and the node checkbox of an
-// API that this build doesn't have, which a project keeps; the device table of the buffer APIs and its queue leases, with
+// and values of the OpenGL settings and node parameters, which the shared settings keep; and the node's GPU
+// API order with an API that this build doesn't have, which a project keeps; the device table of the buffer APIs and its queue leases, with
 // dummy types (one creation per device, also for concurrent frames; failed creations and queues; Clear all caches); and
 // the queues of a frame, whose other threads don't wait while one of them takes a new one, and whose concurrent failures
 // count once.
@@ -36,6 +36,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -74,7 +75,7 @@ allowed(GPUSupport support = GPUSupport::Yes)
 {
     GPUApiLevels l;
     l.plugin = support;
-    l.preferences = l.pluginSetting = l.project = l.node = l.device = true;
+    l.preferences = l.project = l.node = l.device = true;
 
     return l;
 }
@@ -110,7 +111,7 @@ device(const std::string& key,
 }
 } // anon namespace
 
-// The order of the 2026-12-10 decision: Metal, CUDA, OpenCL, OpenGL
+// The default order: Metal, CUDA, OpenCL, OpenGL
 TEST(GPURender, ApiOrder)
 {
     const std::array<GPUApi, kGPUApiCount>& apis = gpuApis();
@@ -125,24 +126,23 @@ TEST(GPURender, ApiOrder)
 TEST(GPURender, ChooseTheFirstAllowedApi)
 {
     std::array<GPUApiLevels, kGPUApiCount> levels = allAllowed();
-    GPUApiChoice c = chooseGPUApi(levels, 0, true);
+    GPUApiChoice c = chooseGPUApi(GPUApiOrder(), levels, 0, true);
     ASSERT_TRUE(c.api);
     EXPECT_EQ(GPUApi::Metal, *c.api);
     EXPECT_FALSE(c.cpu);
 
     // each level, on its own, refuses Metal: CUDA
-    for (int level = 0; level < 6; ++level) {
+    for (int level = 0; level < 5; ++level) {
         levels = allAllowed();
         GPUApiLevels& m = at(levels, GPUApi::Metal);
         switch (level) {
         case 0: m.plugin = GPUSupport::None; break;
         case 1: m.preferences = false; break;
-        case 2: m.pluginSetting = false; break;
-        case 3: m.project = false; break;
-        case 4: m.node = false; break;
+        case 2: m.project = false; break;
+        case 3: m.node = false; break;
         default: m.device = false; break;
         }
-        c = chooseGPUApi(levels, 0, true);
+        c = chooseGPUApi(GPUApiOrder(), levels, 0, true);
         ASSERT_TRUE(c.api) << "level " << level;
         EXPECT_EQ(GPUApi::CUDA, *c.api) << "level " << level;
     }
@@ -151,13 +151,157 @@ TEST(GPURender, ChooseTheFirstAllowedApi)
     levels = allAllowed();
     at(levels, GPUApi::Metal).plugin = GPUSupport::None;
     at(levels, GPUApi::CUDA).plugin = GPUSupport::None;
-    c = chooseGPUApi(levels, 0, true);
+    c = chooseGPUApi(GPUApiOrder(), levels, 0, true);
     ASSERT_TRUE(c.api);
     EXPECT_EQ(GPUApi::OpenCL, *c.api);
     at(levels, GPUApi::OpenCL).node = false;
-    c = chooseGPUApi(levels, 0, true);
+    c = chooseGPUApi(GPUApiOrder(), levels, 0, true);
     ASSERT_TRUE(c.api);
     EXPECT_EQ(GPUApi::OpenGL, *c.api);
+}
+
+// The APIs are tried in the given order, and never below the CPU, except if the plug-in can't render on the CPU: then those
+// below it come after the others. An API that the list doesn't name is never tried
+TEST(GPURender, ChooseInTheGivenOrder)
+{
+    std::array<GPUApiLevels, kGPUApiCount> levels = allAllowed();
+    const GPUApiOrder order = GPUApiList::order("OpenCL,OpenGL,CPU,CUDA,Metal", true);
+    GPUApiChoice c = chooseGPUApi(order, levels, 0, true);
+    ASSERT_TRUE(c.api);
+    EXPECT_EQ(GPUApi::OpenCL, *c.api);
+    c = chooseGPUApi(order, levels, gpuApiBit(GPUApi::OpenCL), true);
+    ASSERT_TRUE(c.api);
+    EXPECT_EQ(GPUApi::OpenGL, *c.api);
+    c = chooseGPUApi(order, levels, gpuApiBit(GPUApi::OpenCL) | gpuApiBit(GPUApi::OpenGL), true);
+    EXPECT_FALSE(c.api) << "CUDA and Metal are below the CPU";
+    EXPECT_TRUE(c.cpu);
+
+    // OpenGL before OpenCL
+    c = chooseGPUApi(GPUApiList::order("OpenGL,OpenCL,CPU", true), levels, 0, true);
+    ASSERT_TRUE(c.api);
+    EXPECT_EQ(GPUApi::OpenGL, *c.api);
+
+    // the plug-in can't render on the CPU: OpenCL, OpenGL, CUDA, Metal
+    const GPUApiOrder noCPU = GPUApiList::order("OpenCL,OpenGL,CPU,CUDA,Metal", false);
+    GPUApiSet failed = 0;
+    for (GPUApi api : { GPUApi::OpenCL, GPUApi::OpenGL, GPUApi::CUDA, GPUApi::Metal }) {
+        c = chooseGPUApi(noCPU, levels, failed, false);
+        ASSERT_TRUE(c.api) << gpuApiName(api);
+        EXPECT_EQ(api, *c.api) << gpuApiName(api);
+        failed |= gpuApiBit(api);
+    }
+    c = chooseGPUApi(noCPU, levels, failed, false);
+    EXPECT_FALSE(c.api || c.cpu);
+
+    // the list doesn't name the APIs of the plug-in
+    at(levels, GPUApi::OpenCL).plugin = GPUSupport::None;
+    at(levels, GPUApi::OpenGL).plugin = GPUSupport::None;
+    c = chooseGPUApi(GPUApiList::order("OpenCL,CPU,OpenGL", false), levels, 0, false);
+    EXPECT_FALSE(c.api);
+    EXPECT_FALSE(c.cpu);
+    ASSERT_TRUE(c.refused);
+    EXPECT_EQ(GPUApi::Metal, *c.refused);
+}
+
+// The stored list: spaces and case don't matter, an entry that isn't known keeps its place and isn't used, the first of
+// two equal entries counts, a missing CPU is after the last entry, and a missing API below the CPU;
+// for a plug-in that can't render on the CPU, the APIs that the list names
+TEST(GPURender, OrderFromTheList)
+{
+    EXPECT_EQ( "Metal,CUDA,OpenCL,OpenGL,CPU", GPUApiList::defaultList() );
+    const struct
+    {
+        const char* list;
+        const char* completed;
+        int used;
+        int usedWithoutCPU;
+    } lists[] = {
+        { "", "Metal,CUDA,OpenCL,OpenGL,CPU", 4, 4 },
+        { "  ", "Metal,CUDA,OpenCL,OpenGL,CPU", 4, 4 },
+        { "OpenCL,OpenGL,CPU,CUDA,Metal", "OpenCL,OpenGL,CPU,CUDA,Metal", 2, 4 },
+        { " opengl , cpu,cuda,METAL,opencl", "OpenGL,CPU,CUDA,Metal,OpenCL", 1, 4 },
+        { "CPU", "CPU,Metal,CUDA,OpenCL,OpenGL", 0, 0 },
+        { "CPU,OpenGL", "CPU,OpenGL,Metal,CUDA,OpenCL", 0, 1 },
+        { "OpenGL", "OpenGL,CPU,Metal,CUDA,OpenCL", 1, 1 },
+        { "Vulkan,OpenCL,CPU", "Vulkan,OpenCL,CPU,Metal,CUDA,OpenGL", 1, 1 },
+        { "OpenCL,CPU,OpenCL,CUDA,CPU", "OpenCL,CPU,CUDA,Metal,OpenGL", 1, 2 },
+        { ",OpenCL,,CPU,", "OpenCL,CPU,Metal,CUDA,OpenGL", 1, 1 },
+        { ",", "Metal,CUDA,OpenCL,OpenGL,CPU", 4, 4 },
+    };
+    for (const auto& l : lists) {
+        SCOPED_TRACE(l.list);
+        const std::string completed = GPUApiList::join( GPUApiList::entries(l.list) );
+        EXPECT_EQ(l.completed, completed);
+        EXPECT_EQ( completed, GPUApiList::join( GPUApiList::entries(completed) ) ) << "complete: unchanged";
+        const GPUApiOrder order = GPUApiList::order(l.list, true);
+        EXPECT_EQ(l.used, order.used);
+        const GPUApiOrder withoutCPU = GPUApiList::order(l.list, false);
+        EXPECT_EQ(l.usedWithoutCPU, withoutCPU.used);
+        EXPECT_EQ(order.apis, withoutCPU.apis);
+        for (GPUApi api : gpuApis()) {
+            EXPECT_EQ( 1, std::count(order.apis.begin(), order.apis.end(), api) ) << gpuApiName(api);
+            EXPECT_EQ( completed.find( gpuApiName(api) ) < completed.find("CPU"), order.allows(api) ) << gpuApiName(api);
+        }
+    }
+
+    // what a script can't set
+    for (const char* valid : { "", "CPU", "OpenCL,CPU", "Metal, CUDA, OpenCL, OpenGL, CPU" }) {
+        EXPECT_EQ( "", GPUApiList::error(valid) ) << valid;
+    }
+    for (const char* invalid : { "OpenCL", " ", "Vulkan,CPU", "OpenCL,CPU,OpenCL", "OpenCL,,CPU" }) {
+        EXPECT_NE( "", GPUApiList::error(invalid) ) << invalid;
+    }
+}
+
+// The lists of the plug-ins, one per line
+TEST(GPURender, ListsOfThePlugins)
+{
+    std::string lines = GPUApiList::withPlugin(std::string(), "net.b", "OpenGL,CPU");
+    lines = GPUApiList::withPlugin(lines, "net.a", "CPU");
+    EXPECT_EQ("net.a=CPU\nnet.b=OpenGL,CPU\n", lines);
+    EXPECT_EQ( "OpenGL,CPU", GPUApiList::ofPlugin(lines, "net.b") );
+    EXPECT_EQ( "", GPUApiList::ofPlugin(lines, "net") );
+    EXPECT_EQ( "", GPUApiList::pluginsError(lines) );
+    EXPECT_NE( "", GPUApiList::pluginsError("net.a") );
+    EXPECT_NE( "", GPUApiList::pluginsError("net.a=CPU\nnet.b=Vulkan,CPU") );
+    lines = GPUApiList::withPlugin( lines, "net.a", std::string() );
+    EXPECT_EQ("net.b=OpenGL,CPU\n", lines);
+}
+
+// The order of a node: its own, else that of its plug-in, else that of the Preferences
+TEST(GPURender, NodeThenPluginThenPreferences)
+{
+    const char* const id = "net.natron.test.GPUApis";
+    if ( !NatronTestPlugin::requireTestPlugins({ id }) ) {
+        return;
+    }
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    KnobStringPtr global = std::dynamic_pointer_cast<KnobString>( settings->getKnobByName(kGPUApiOrderKnobName) );
+    ASSERT_TRUE(global);
+    EXPECT_EQ( GPUApiList::defaultList(), global->getValue() );
+    NodePtr node = NatronTest::createNode(id);
+    ASSERT_TRUE(node);
+    KnobStringPtr own = std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+    ASSERT_TRUE(own);
+    EXPECT_EQ( "", own->getValue() ) << "same as above";
+
+    GPUApiOrderLevel level = GPUApiOrderLevel::Node;
+    EXPECT_EQ( global->getValue(), node->getGPUApiOrderList(&level) );
+    EXPECT_EQ(GPUApiOrderLevel::Preferences, level);
+    settings->setPluginGPUApiOrder(id, "OpenGL,CPU");
+    EXPECT_EQ( "OpenGL,CPU", node->getGPUApiOrderList(&level) );
+    EXPECT_EQ(GPUApiOrderLevel::Plugin, level);
+    own->setValue("OpenCL,CPU");
+    EXPECT_EQ( "OpenCL,CPU", node->getGPUApiOrderList(&level) );
+    EXPECT_EQ(GPUApiOrderLevel::Node, level);
+    EXPECT_TRUE( node->getGPUApiOrder().allows(GPUApi::OpenCL) );
+    EXPECT_FALSE( node->getGPUApiOrder().allows(GPUApi::OpenGL) ) << "its list replaces the one of the plug-in";
+    EXPECT_EQ( "OpenGL,CPU", node->getGPUApiOrderList(&level, true /*inherited*/) );
+    own->setValue("");
+    EXPECT_EQ( "OpenGL,CPU", node->getGPUApiOrderList() );
+    settings->setPluginGPUApiOrder( id, std::string() );
+    EXPECT_EQ( global->getValue(), node->getGPUApiOrderList() );
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
 
 // The CPU retry excludes the API whose render failed: the next one, then the CPU; without a CPU render, the render
@@ -168,17 +312,17 @@ TEST(GPURender, CPURetryExcludesTheFailedApi)
     at(levels, GPUApi::Metal).plugin = GPUSupport::None;
     at(levels, GPUApi::CUDA).plugin = GPUSupport::None;
 
-    GPUApiChoice c = chooseGPUApi(levels, gpuApiBit(GPUApi::OpenCL), true);
+    GPUApiChoice c = chooseGPUApi(GPUApiOrder(), levels, gpuApiBit(GPUApi::OpenCL), true);
     ASSERT_TRUE(c.api);
     EXPECT_EQ(GPUApi::OpenGL, *c.api);
 
-    c = chooseGPUApi(levels, gpuApiBit(GPUApi::OpenCL) | gpuApiBit(GPUApi::OpenGL), true);
+    c = chooseGPUApi(GPUApiOrder(), levels, gpuApiBit(GPUApi::OpenCL) | gpuApiBit(GPUApi::OpenGL), true);
     EXPECT_FALSE(c.api);
     EXPECT_TRUE(c.cpu);
     EXPECT_FALSE(c.refused);
 
     // kOfxImageEffectPropCPURenderSupported "false": no CPU, the first supported API is the refused one
-    c = chooseGPUApi(levels, gpuApiBit(GPUApi::OpenCL) | gpuApiBit(GPUApi::OpenGL), false);
+    c = chooseGPUApi(GPUApiOrder(), levels, gpuApiBit(GPUApi::OpenCL) | gpuApiBit(GPUApi::OpenGL), false);
     EXPECT_FALSE(c.api);
     EXPECT_FALSE(c.cpu);
     ASSERT_TRUE(c.refused);
@@ -188,7 +332,7 @@ TEST(GPURender, CPURetryExcludesTheFailedApi)
     at(levels, GPUApi::OpenCL).plugin = GPUSupport::None;
     at(levels, GPUApi::OpenGL) = allowed(GPUSupport::Needed);
     at(levels, GPUApi::OpenGL).preferences = false;
-    c = chooseGPUApi(levels, 0, false);
+    c = chooseGPUApi(GPUApiOrder(), levels, 0, false);
     EXPECT_FALSE(c.api);
     EXPECT_FALSE(c.cpu);
     ASSERT_TRUE(c.refused);
@@ -196,7 +340,7 @@ TEST(GPURender, CPURetryExcludesTheFailedApi)
 
     // a plug-in that supports no API renders on the CPU
     std::array<GPUApiLevels, kGPUApiCount> none;
-    c = chooseGPUApi(none, 0, true);
+    c = chooseGPUApi(GPUApiOrder(), none, 0, true);
     EXPECT_FALSE(c.api);
     EXPECT_TRUE(c.cpu);
 }
@@ -274,28 +418,27 @@ TEST(GPURender, IdenticalDevicesAndFallbacks)
     }
 }
 
-// The Preferences of every API, with the names that Natron 2.6 had for OpenGL (scripts and saved settings use them),
-// and the option ids of the enable choices
+// The GPU Preferences, with the names that Natron 2.5 had for OpenGL (scripts use them), and the option ids of the
+// choices
 TEST(GPURender, SettingsNamesAndValues)
 {
     const SettingsPtr settings = appPTR->getCurrentSettings();
-    for (const char* name : { "enableOpenGLRendering", "openGLDevices", "activeOpenGLRenderer", "maxOpenGLContexts",
+    for (const char* name : { "openGLDevices", "activeOpenGLRenderer", "maxOpenGLContexts",
                               "chooseOpenGLRenderer",
-                              "enableOpenCLRendering", "openCLDevices", "activeOpenCLDevice",
-                              "enableMetalRendering", "metalDevices", "activeMetalDevice",
-                              "enableCUDARendering", "cudaDevices", "activeCUDADevice" }) {
+                              "enableGPURendering", "gpuAPIOrder", "pluginGPUAPIOrder",
+                              "openCLDevices", "activeOpenCLDevice",
+                              "metalDevices", "activeMetalDevice",
+                              "cudaDevices", "activeCUDADevice" }) {
         EXPECT_TRUE( bool( settings->getKnobByName(name) ) ) << name;
     }
-    for (const char* name : { "enableOpenGLRendering", "enableOpenCLRendering", "enableMetalRendering", "enableCUDARendering" }) {
-        KnobChoicePtr enable = std::dynamic_pointer_cast<KnobChoice>( settings->getKnobByName(name) );
-        ASSERT_TRUE(enable) << name;
-        const std::vector<ChoiceOption> options = enable->getEntries_mt_safe();
-        ASSERT_EQ(3u, options.size()) << name;
-        // the values of Settings::EnableOpenGLEnum, saved in the settings
-        EXPECT_EQ( "enabled", options[Settings::eEnableOpenGLEnabled].id ) << name;
-        EXPECT_EQ( "disabled", options[Settings::eEnableOpenGLDisabled].id ) << name;
-        EXPECT_EQ( "foreground", options[Settings::eEnableOpenGLDisabledIfBackground].id ) << name;
-    }
+    KnobChoicePtr enable = std::dynamic_pointer_cast<KnobChoice>( settings->getKnobByName("enableGPURendering") );
+    ASSERT_TRUE(enable);
+    const std::vector<ChoiceOption> options = enable->getEntries_mt_safe();
+    ASSERT_EQ( 3u, options.size() );
+    // the values of Settings::EnableOpenGLEnum, saved in the settings
+    EXPECT_EQ( "enabled", options[Settings::eEnableOpenGLEnabled].id );
+    EXPECT_EQ( "disabled", options[Settings::eEnableOpenGLDisabled].id );
+    EXPECT_EQ( "foreground", options[Settings::eEnableOpenGLDisabledIfBackground].id );
 }
 
 // "true" or the other mode (OpenCL Images, Metal textures) is Yes for the three buffer APIs, and so is "needed", a value
@@ -343,7 +486,7 @@ TEST(GPURender, BufferApiSupportFromProperties)
     std::array<GPUApiLevels, kGPUApiCount> levels;
     at(levels, GPUApi::Metal).plugin = GPUSupport::Yes;
     at(levels, GPUApi::OpenGL).plugin = GPUSupport::Needed;
-    const GPUApiChoice choice = chooseGPUApi(levels, 0, false);
+    const GPUApiChoice choice = chooseGPUApi(GPUApiOrder(), levels, 0, false);
     EXPECT_FALSE(choice.api);
     EXPECT_FALSE(choice.cpu);
     ASSERT_TRUE(choice.refused);
@@ -798,58 +941,43 @@ TEST(GPURender, ConcurrentQueueFailuresOfAFrameCountOnce)
     EXPECT_TRUE( backend.isDisabled(0) ) << GPUApiBackend::kMaxQueueFailures << " frames failed in a row";
 }
 
-// A node with a GPU API has the checkbox of each API that this build doesn't have too (CUDA on macOS, Metal on the
-// others), hidden and saved, so that a project made on another OS keeps the node's setting (the Preferences keep the
-// settings of every API on every OS too): whether this OS's plug-in declares that API (net.natron.test.GPUApis) or not
-// (net.natron.test.GPUApisNoCPUNoGL, as plug-ins built per OS often do). GPUApisNoCPUNoGL can't render on the CPU: the
-// plug-in scan offers it only if the host had one of its APIs at startup (OpenCL, and Metal or CUDA), else that part
-// is skipped (TestsCUDAFake runs it on the fake CUDA driver)
-TEST(GPURender, NodeKeepsTheCheckboxOfAnApiNotBuilt)
+// The GPU API order of a node is the same on every OS: an API that this build doesn't have (CUDA on macOS, Metal on the
+// others) keeps its place in the list, in the saved project too, and so does an API that this version doesn't know.
+// The visibility of GPU Rendering is the one of this build, not the saved one
+TEST(GPURender, ProjectKeepsTheOrderOfANode)
 {
-    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis" }) ) {
+    const char* const id = "net.natron.test.GPUApis";
+    if ( !NatronTestPlugin::requireTestPlugins({ id }) ) {
         return;
     }
-#ifdef __APPLE__
-    const GPUApi notBuilt = GPUApi::CUDA;
-#else
-    const GPUApi notBuilt = GPUApi::Metal;
-#endif
-    std::vector<const char*> ids = { "net.natron.test.GPUApis" };
-    if ( NatronTestPlugin::requireGPUOnlyTestPluginPart( "net.natron.test.GPUApisNoCPUNoGL",
-                                                         NatronTestPlugin::hostSupportsAnyGPUApi({ kNatronTestGPUApisBufferProps }) ) ) {
-        ids.push_back("net.natron.test.GPUApisNoCPUNoGL");
-    } else if ( HasFailure() ) {
-        return;
-    }
-    ASSERT_FALSE( appPTR->getGPUBackend(notBuilt) );
-    const std::string name = std::string("enable") + gpuApiName(notBuilt) + "Rendering";
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString file = QString::fromUtf8("order.ntp");
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
-    for (const char * id : ids) {
-        SCOPED_TRACE(id);
-        const bool declares = std::string(id) == "net.natron.test.GPUApis";
+    for (const char* list : { "", "OpenCL,CPU,Metal,OpenGL,CUDA", "Vulkan,OpenGL,CPU" }) {
+        SCOPED_TRACE(list);
         project->resetProject();
         NodePtr node = NatronTest::createNode(id);
         ASSERT_TRUE(node);
-        EXPECT_EQ( declares, node->getPlugin()->declaresGPUApi(notBuilt) );
-        EXPECT_EQ( GPUSupport::None, node->getPlugin()->getGPUSupport(notBuilt) ) << "not rendered with";
-        KnobBoolPtr checkbox = std::dynamic_pointer_cast<KnobBool>( node->getKnobByName(name) );
-        ASSERT_TRUE(checkbox) << name;
-        EXPECT_TRUE( checkbox->getIsSecret() );
-        EXPECT_TRUE( checkbox->getValue() );
-        checkbox->setValue(false);
+        KnobStringPtr own = std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+        ASSERT_TRUE(own);
+        EXPECT_FALSE( own->getIsSecret() ) << "also when this computer can use no GPU API";
+        own->setValue(list);
+        // as on a computer whose Natron has none of the APIs of the plug-in
+        node->getKnobByName("enableGPURendering")->setSecret(true);
         const std::string script = node->getScriptName_mt_safe();
-        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("other-os.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+        ASSERT_TRUE( project->saveProject_imp(dir, file, false, false, 0, 0, eProjectFileFormatText) );
 
         project->resetProject();
-        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("other-os.ntp") ) );
+        ASSERT_TRUE( project->loadProject(dir, file) );
         NodePtr loaded = project->getNodeByName(script);
         ASSERT_TRUE(loaded);
-        checkbox = std::dynamic_pointer_cast<KnobBool>( loaded->getKnobByName(name) );
-        ASSERT_TRUE(checkbox) << name;
-        EXPECT_FALSE( checkbox->getValue() ) << "the setting of the other OS is kept";
+        own = std::dynamic_pointer_cast<KnobString>( loaded->getKnobByName(kGPUApiOrderKnobName) );
+        ASSERT_TRUE(own);
+        EXPECT_EQ( list, own->getValue() );
+        EXPECT_FALSE( own->getIsSecret() );
+        EXPECT_FALSE( loaded->getKnobByName("enableGPURendering")->getIsSecret() ) << "this build has an API of the plug-in";
     }
     project->resetProject();
 }

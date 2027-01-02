@@ -41,6 +41,7 @@
 
 #include <QAction>
 #include <QApplication> // qApp
+#include <QPointer>
 #include <QThread>
 
 
@@ -114,12 +115,15 @@ Gui::showAbout()
     // window stayed usable and a second Help > About ran exec() recursively; nor did the GUI tests see a modal window
     // (GuiTest.cpp's ModalDialogWatcher, on its Show event)
     _imp->_aboutWindow->setWindowModality(Qt::ApplicationModal);
+    // the window that opens it, before show() and activateWindow() make the About window the active one
+    QPointer<QWidget> previous = QApplication::activeWindow();
     _imp->_aboutWindow->show();
     if ( !GuiApplicationManager::isGuiTestNoFocus() ) {
         _imp->_aboutWindow->raise();
         _imp->_aboutWindow->activateWindow();
     }
     ignore_result( _imp->_aboutWindow->exec() );
+    GuiApplicationManager::activateWindowAfterModalDialog(previous);
 }
 
 void
@@ -338,22 +342,6 @@ Gui::getViewersList_mt_safe() const
 }
 
 void
-Gui::setMasterSyncViewer(ViewerTab* master)
-{
-    QMutexLocker l(&_imp->_viewerTabsMutex);
-
-    _imp->_masterSyncViewer = master;
-}
-
-ViewerTab*
-Gui::getMasterSyncViewer() const
-{
-    QMutexLocker l(&_imp->_viewerTabsMutex);
-
-    return _imp->_masterSyncViewer;
-}
-
-void
 Gui::activateViewerTab(ViewerInstance* viewer)
 {
     OpenGLViewerI* viewport = viewer->getUiContext();
@@ -384,10 +372,6 @@ Gui::deactivateViewerTab(ViewerInstance* viewer)
                 v = *it;
                 break;
             }
-        }
-
-        if ( v && (v == _imp->_masterSyncViewer) ) {
-            _imp->_masterSyncViewer = 0;
         }
     }
 

@@ -20,8 +20,8 @@ The GPU renders of the bundled plug-ins (openfx-misc), and the host changes
 they call for, such as keeping images on the GPU between consecutive GPU
 nodes, have a chapter of their own, which also covers HIP and oneAPI, a later
 option that would need an OFX extension:
-:ref:`maint-gpu-plugins` gives the plan, its estimated gains, what is decided
-and the questions still open.
+:ref:`maint-gpu-plugins` says which plug-ins render on the GPU, what is left,
+the gains, and the questions still open.
 
 .. _maint-planned-cache-eviction:
 

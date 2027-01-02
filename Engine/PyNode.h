@@ -247,12 +247,15 @@ public:
     QString getReason() const;
     /// the parameters of the old version that the new one lacks or declares otherwise, with why
     std::list<QString> getParamsNotCarriedOver() const;
+    /// the parameters that the new version declares with another type, whose values were converted, with both types
+    std::list<QString> getParamsConverted() const;
     /// the parameters of the new version that the old one lacks, at their defaults
     std::list<QString> getNewParams() const;
     /// the parameters at their defaults whose defaults changed between the two versions, with both defaults
     std::list<QString> getDefaultsChanged() const;
     /// the links and expressions, of other nodes or of the node itself, that the upgrade could not restore
     std::list<QString> getLinksNotRestored() const;
+    /// the inputs of the old node that the new one lacks, and those of other nodes that refuse the new one for its size
     std::list<QString> getInputsNotReconnected() const;
     /// the node now (the new node if it was upgraded), None if it was deleted since; the caller owns it
     Effect* getNode() const;

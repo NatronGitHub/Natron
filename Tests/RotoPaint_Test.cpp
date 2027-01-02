@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <set>
@@ -469,6 +470,24 @@ TEST_F(RotoPaintOverlayTest, UncheckingMultiStrokeStartsNewStroke)
     multiStroke->setValue(false);
     paintStroke(500., 100., 550., 100.);
     EXPECT_EQ( 2u, getStrokes().size() );
+}
+
+// The pen-up finishes the stroke it ends, whose nodes then render as for a finished stroke (and its neat render
+// renders it so). With Multi-Stroke off, the pen-up prepares the next stroke first, and finished that one instead:
+// the painted stroke stayed a stroke being painted.
+TEST_F(RotoPaintOverlayTest, PenUpFinishesThePaintedStroke)
+{
+    selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamDrawBrushToolButtonAction);
+    KnobBoolPtr multiStroke = std::dynamic_pointer_cast<KnobBool>( _node->getKnobByName(kRotoUIParamMultiStrokeEnabled) );
+    ASSERT_TRUE( bool(multiStroke) );
+    for (int multi = 1; multi >= 0; --multi) {
+        multiStroke->setValue( bool(multi) );
+        paintStroke(100., 100. + 100. * multi, 150., 100. + 100. * multi);
+        ASSERT_FALSE( getStrokes().empty() );
+        RotoStrokeItemPtr stroke = getStrokes().back();
+        ASSERT_TRUE( bool( stroke->getMergeNode() ) ) << "Multi-Stroke " << multi;
+        EXPECT_FALSE( stroke->getMergeNode()->isDuringPaintStrokeCreation() ) << "Multi-Stroke " << multi;
+    }
 }
 
 // A closed bezier is not rendered before it is finished (see RotoContextPrivate::renderBezier()): adding a point
@@ -1177,6 +1196,67 @@ TEST_F(RotoPaintOverlayTest, RemovingAShapeFromPythonDeselectsItsPoints)
     penUp( center.x(), center.y() );
 }
 
+// A feather point dragged back to its control point keeps the rounding of the drags, about 1e-13. Its feather bar
+// (Bezier::expandToFeatherDistance()) used to follow this rounding, and could turn into the shape, away from the
+// pointer: it goes out of the shape, as when the feather was never moved.
+TEST_F(RotoPaintOverlayTest, FeatherBarIgnoresTheRoundingOfTheFeatherPoint)
+{
+    BezierPtr square = makeSquare(100., 100., 300., 300.);
+    ASSERT_TRUE(square);
+    const std::list<BezierCPPtr>& cps = square->getControlPoints();
+    const std::list<BezierCPPtr>& fps = square->getFeatherPoints();
+    ASSERT_EQ( 4u, fps.size() );
+    const std::list<BezierCPPtr>::const_iterator cur = fps.begin();
+    const std::list<BezierCPPtr>::const_iterator next = std::next(cur);
+    const std::list<BezierCPPtr>::const_iterator prev = std::prev( fps.end() );
+    const auto barEnd = [&]() {
+        Point cp, fp;
+        cps.front()->getPositionAtTime(true, kTime, ViewIdx(0), &cp.x, &cp.y);
+        (*cur)->getPositionAtTime(true, kTime, ViewIdx(0), &fp.x, &fp.y);
+        Bezier::expandToFeatherDistance(true, cp, &fp, 20., kTime, square->isFeatherPolygonClockwiseOriented(true, kTime),
+                                        Transform::Matrix3x3(1., 0., 0., 0., 1., 0., 0., 0., 1.), prev, cur, next);
+
+        return fp;
+    };
+    const double diagonal = 20. / std::sqrt(2.);
+    Point end = barEnd();
+    EXPECT_NEAR(100. - diagonal, end.x, 1e-6);
+    EXPECT_NEAR(100. - diagonal, end.y, 1e-6);
+
+    // into the shape by a rounding error
+    square->moveFeatherByIndex(0, kTime, 2e-13, 2e-13);
+    double x, y;
+    (*cur)->getPositionAtTime(true, kTime, ViewIdx(0), &x, &y);
+    ASSERT_TRUE(x > 100. && y > 100.) << "the feather point didn't move";
+    end = barEnd();
+    EXPECT_NEAR(100. - diagonal, end.x, 1e-6);
+    EXPECT_NEAR(100. - diagonal, end.y, 1e-6);
+
+    // into the shape by a small distance: the bar follows the feather point
+    square->moveFeatherByIndex(0, kTime, 0.01, 0.01);
+    end = barEnd();
+    EXPECT_GT(end.x, 100.);
+    EXPECT_GT(end.y, 100.);
+}
+
+// The same with the pen: a drag of the feather bar from outside the shape, where the bar is, moves the feather point.
+TEST_F(RotoPaintOverlayTest, FeatherBarIsDraggedFromOutsideAfterARoundTrip)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare(100., 100., 300., 300.);
+    ASSERT_TRUE(square);
+    square->moveFeatherByIndex(0, kTime, 2e-13, 2e-13);
+    selectPoints({ QPointF(100., 100.) }); // the bars are those of the selected shapes
+    // near the end of the bar (20 pixels): a bar into the shape is out of reach there (10 pixels)
+    const double along = 18. / std::sqrt(2.);
+    drag(100. - along, 100. - along, 90. - along, 90. - along);
+    double x, y;
+    square->getFeatherPoints().front()->getPositionAtTime(true, kTime, ViewIdx(0), &x, &y);
+    EXPECT_NEAR(90., x, 1e-6);
+    EXPECT_NEAR(90., y, 1e-6);
+    expectShownAt(square, 0, 100., 100.); // its control point stays
+}
+
 // RotoContext::isNearbyBezier() gives the control point index, the parameter and whether the point is on the
 // feather of the curve it returns. It used to give the feather flag of the last curve it tested, and to leave the flag
 // unset when no curve was near, which onOverlayPenMotion() then read (uninitialised memory under valgrind):
@@ -1265,6 +1345,166 @@ TEST_F(RotoPaintOverlayTest, AddKeyframeKeysAPartlyKeyedShape)
     ASSERT_TRUE( bool(addKeyframe) );
     _effect->onKnobValueChanged_public(addKeyframe.get(), eValueChangedReasonUserEdited, kTime, ViewSpec(0), true);
     EXPECT_TRUE( square->hasKeyframeOnEveryPoint(kTime) );
+}
+
+// A locked shape can still be selected in the settings panel, but the Viewer doesn't edit it: the commands of the menu of
+// a shape, which also have shortcuts, leave it alone. Once it is unlocked, each of them edits it.
+TEST_F(RotoPaintOverlayTest, ShapeActionsLeaveLockedShapesAlone)
+{
+    const char* const names[] = { kRotoUIParamRightClickMenuActionSmoothItems, kRotoUIParamRightClickMenuActionCuspItems,
+                                  kRotoUIParamRightClickMenuActionReverseItemsFeather, kRotoUIParamRightClickMenuActionNudgeLeft,
+                                  kRotoUIParamRightClickMenuActionRemoveItemsFeather };
+
+    for (const char* name : names) {
+        SCOPED_TRACE(name);
+        const BezierPtr square = makeSquare();
+        const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(name) );
+        ASSERT_TRUE(square && action);
+        square->moveFeatherByIndex(0, kTime, -10., -10.);
+        for (const bool locked : { true, false }) {
+            square->setLocked(locked, false, RotoItem::eSelectionReasonSettingsPanel);
+            _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+            _context->select(RotoItemPtr(square), RotoItem::eSelectionReasonSettingsPanel);
+            const U64 age = _context->getAge();
+            activate(action);
+            EXPECT_EQ( locked, age == _context->getAge() ) << (locked ? "locked" : "unlocked");
+        }
+    }
+}
+
+// Reverse Feather and Remove Feather change nothing, and don't render the node again (nor add an undo step), when all the
+// feather points of the selected shapes are on the shape, within the rounding of the drags, and Feather is 0. With an open shape and a
+// square selected, only the square changes.
+TEST_F(RotoPaintOverlayTest, FeatherActionsWithoutFeatherPoints)
+{
+    const BezierPtr square = makeSquare();
+    const BezierPtr open = _context->makeBezier(100., 400., kRotoBezierBaseName, kTime, true /*isOpenBezier*/);
+    ASSERT_TRUE(square && open);
+    open->addControlPoint(300., 400., kTime);
+    square->getFeatherKnob()->setValue(0.);
+    square->moveFeatherByIndex(0, kTime, 2e-13, 2e-13);
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    _context->select(std::list<RotoItemPtr>({ square, open }), RotoItem::eSelectionReasonSettingsPanel);
+    const auto featherX = [&square]() {
+        double x, y;
+        square->getFeatherPoints().front()->getPositionAtTime(true, kTime, ViewIdx(0), &x, &y);
+
+        return x;
+    };
+    const char* const names[] = { kRotoUIParamRightClickMenuActionReverseItemsFeather, kRotoUIParamRightClickMenuActionRemoveItemsFeather };
+    const double expected[] = { 110., 100. }; // the feather point, 10 pixels out of the corner at 100, after each action
+    for (int i = 0; i < 2; ++i) {
+        SCOPED_TRACE(names[i]);
+        const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(names[i]) );
+        ASSERT_TRUE( bool(action) );
+        U64 age = _context->getAge();
+        activate(action);
+        EXPECT_EQ( age, _context->getAge() ) << "no feather point";
+
+        square->moveFeatherByIndex(0, kTime, -10., -10.);
+        age = _context->getAge();
+        activate(action);
+        EXPECT_NE( age, _context->getAge() ) << "a feather point 10 pixels out";
+        EXPECT_NEAR(expected[i], featherX(), 1e-9);
+        square->removeFeatherAtIndex(0);
+    }
+}
+
+// The feather of a new shape comes from the default value of its Feather parameter only: Reverse Feather negates it, in the
+// shape and in the properties panel, which shows the selected shape. An expression keeps its value: with one, the command
+// changes nothing on this shape, and doesn't render the node again.
+TEST_F(RotoPaintOverlayTest, ReverseFeatherOfANewShape)
+{
+    const BezierPtr square = makeSquare();
+    const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionReverseItemsFeather) );
+    ASSERT_TRUE(square && action);
+    const KnobDoublePtr feather = square->getFeatherKnob();
+    const KnobDoublePtr shown = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName( feather->getName() ) );
+    ASSERT_TRUE(feather && shown);
+    const double value = feather->getValue();
+    ASSERT_GT(value, 0.);
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    _context->select(RotoItemPtr(square), RotoItem::eSelectionReasonSettingsPanel);
+    U64 age = _context->getAge();
+    activate(action);
+    EXPECT_NE( age, _context->getAge() );
+    EXPECT_EQ( -value, feather->getValue() );
+    EXPECT_EQ( -value, shown->getValue() );
+    EXPECT_FALSE( square->hasFeatherPointsOffShape() );
+    activate(action);
+    EXPECT_EQ( value, feather->getValue() ) << "reversed twice";
+    EXPECT_EQ( value, shown->getValue() ) << "reversed twice";
+
+    feather->setExpression(0, "7", false, true);
+    ASSERT_EQ( 7., feather->getValue() );
+    age = _context->getAge();
+    activate(action);
+    EXPECT_EQ( age, _context->getAge() ) << "expression";
+    EXPECT_EQ( 7., feather->getValue() ) << "expression";
+}
+
+// Two new shapes selected together: the Feather parameter of both follows the one of the node, and each of them is negated
+// once. The undo gives both values back.
+TEST_F(RotoPaintOverlayTest, ReverseFeatherOfTwoSelectedShapes)
+{
+    const BezierPtr squares[] = { makeSquare(), makeSquare() };
+    ASSERT_TRUE(squares[0] && squares[1]);
+    const KnobDoublePtr shown = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName( squares[0]->getFeatherKnob()->getName() ) );
+    ASSERT_TRUE( bool(shown) );
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    _context->select(std::list<RotoItemPtr>({ squares[0], squares[1] }), RotoItem::eSelectionReasonSettingsPanel);
+    const double value = shown->getValue();
+    ASSERT_GT(value, 0.);
+    for (const BezierPtr& square : squares) {
+        ASSERT_EQ( shown, square->getFeatherKnob()->getMaster(0).second );
+    }
+    const auto expectFeather = [&](double expected, const char* what) {
+        EXPECT_EQ( expected, squares[0]->getFeatherKnob()->getValue() ) << what;
+        EXPECT_EQ( expected, squares[1]->getFeatherKnob()->getValue() ) << what;
+        EXPECT_EQ( expected, shown->getValue() ) << what << ", the properties panel";
+    };
+    const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionReverseItemsFeather) );
+    ASSERT_TRUE( bool(action) );
+    activate(action);
+    expectFeather(-value, "reversed");
+    activate(action);
+    expectFeather(value, "reversed twice");
+
+    // without the GUI, the node keeps no undo stack: the command itself, on the shapes selected again
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    _context->select(std::list<RotoItemPtr>({ squares[0], squares[1] }), RotoItem::eSelectionReasonSettingsPanel);
+    ReverseFeatherUndoCommand command({ squares[0], squares[1] });
+    command.redo();
+    expectFeather(-value, "the command");
+    command.undo();
+    expectFeather(value, "undone");
+    command.redo();
+    expectFeather(-value, "redone");
+}
+
+// A selected shape whose Feather parameter has keyframes: each is negated, in the shape and in the properties panel
+TEST_F(RotoPaintOverlayTest, ReverseFeatherOfASelectedShapeWithAnimatedFeather)
+{
+    const BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    const KnobDoublePtr feather = square->getFeatherKnob();
+    const KnobDoublePtr shown = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName( feather->getName() ) );
+    const KnobButtonPtr action = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamRightClickMenuActionReverseItemsFeather) );
+    ASSERT_TRUE(shown && action);
+    _context->clearSelection(RotoItem::eSelectionReasonSettingsPanel);
+    feather->setValueAtTime(1., 10., ViewSpec::all(), 0);
+    feather->setValueAtTime(11., 30., ViewSpec::all(), 0);
+    _context->select(RotoItemPtr(square), RotoItem::eSelectionReasonSettingsPanel);
+    ASSERT_EQ( 2, shown->getKeyFramesCount(ViewIdx(0), 0) );
+    for (const double sign : { -1., 1. }) {
+        activate(action);
+        for (const KnobDoublePtr& knob : { feather, shown }) {
+            EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+            EXPECT_NEAR(sign * 10., knob->getValueAtTime(1.), 1e-9);
+            EXPECT_NEAR(sign * 20., knob->getValueAtTime(6.), 1e-9);
+            EXPECT_NEAR(sign * 30., knob->getValueAtTime(11.), 1e-9);
+        }
+    }
 }
 
 // #2330: the Viewer's Widen Ribbon and Narrow Ribbon at Selected Point(s) (RotoPaintInteract::

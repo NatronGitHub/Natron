@@ -168,11 +168,11 @@
 #       write the same files: collect each bundle with its own -a ARCH-LABEL). It downloads every
 #       upstream file that the mirror doesn't have yet (from its own URLs, else the mirror),
 #       checks its sha256 (a URL that serves other bytes than the pinned file is skipped for the
-#       next one, e.g. an archive that its server builds on the fly), archives the git sources and
-#       the commit with its submodules (GIT: a clone of Natron, or of the plug-in repository of an
-#       -i ID, that has the commit), checks that every file is below SourceForge's 10 GB limit, and
-#       prints the rsync commands that upload STAGEDIR (with rsync 3, not openrsync: see
-#       upload_rsync). It uploads nothing.
+#       next one, e.g. an archive that its server builds on the fly), archives the git sources (or
+#       takes SourceForge's archive of one that can't be cloned) and the commit with its submodules
+#       (GIT: a clone of Natron, or of the plug-in repository of an -i ID, that has the commit),
+#       checks that every file is below SourceForge's 10 GB limit, and prints the rsync commands
+#       that upload STAGEDIR (with rsync 3, not openrsync: see upload_rsync). It uploads nothing.
 #       LISTING: the mirror's listing, "<size> <path>" lines (else read, read-only, with sftp as
 #       SF_USER: mirror_listing). A file of the mirror is the file of its name, unless the
 #       manifest gives its size (MacPorts) and the mirror's copy has another: a distfile replaced
@@ -1352,14 +1352,26 @@ macports_url() {
     esac
 }
 
-# git_archive NAME URL COMMIT OUT: OUT.tar.xz with the tree of COMMIT and its submodules. A
+# git_archive NAME URL COMMIT OUT [DEST]: OUT.tar.xz with the tree of COMMIT and its submodules. A
 # COMMIT that the clone lacks (no branch or tag of URL has it any more: a rebased or deleted
 # branch) is fetched by its sha, which GitHub serves until it garbage-collects it; git submodule
-# update does the same for the commits of the submodules.
+# update does the same for the commits of the submodules. A URL that can't be cloned
+# (invent.kde.org refuses GitHub's runners with an HTTP 403): the archive DEST of SourceForge, if
+# DEST is given and SourceForge has it.
 git_archive() {
-    local name="$1" url="$2" commit="$3" out="$4" work
+    local name="$1" url="$2" commit="$3" out="$4" dest="${5:-}" work
     work=$(mktemp -d)
-    git clone -q "$url" "$work/$name" || { rm -rf "$work"; die "cannot clone $url"; }
+    if ! git clone -q "$url" "$work/$name"; then
+        rm -rf "$work"
+        [ -n "$dest" ] || die "cannot clone $url"
+        # (a web page or a cut download is no archive)
+        if fetch "$out" - "$SF_DOWNLOAD/$dest" && tar -tJf "$out" > /dev/null; then
+            echo "$url can't be cloned: took $dest from SourceForge" >&2
+            return
+        fi
+        rm -f "$out"
+        die "cannot clone $url, and cannot download $dest from SourceForge"
+    fi
     if ! git -C "$work/$name" cat-file -e "$commit^{commit}" 2> /dev/null; then
         echo "$commit is on no branch or tag of $url: fetching it by its sha" >&2
         if ! git -C "$work/$name" fetch -q --depth 1 origin "$commit"; then
@@ -1539,7 +1551,10 @@ no_sources_release() {
 # job's in progress) is read again after each wait of GH_WAIT, and deleted and sent again once it
 # is older than GH_STALE seconds, or at once when it is this job's own (an upload that failed
 # part-way, then refused when tried again: GH_RETRIED); this job's own upload that the server
-# completed anyway (its digest is this file's) returns 0
+# completed anyway (its digest is this file's) returns 0. An upload refused with an HTTP 404 whose
+# name isn't listed (another job's upload in progress, which GitHub doesn't list yet) is sent
+# again after each wait of GH_WAIT, and fails only after the last; another refusal of a name that
+# isn't listed fails at once
 gh_put() {
     local tag="$1" f="$2" a="$3" work st date dg n w stale own
     [ "$(filesize "$f")" -lt "$GH_MAX_BYTES" ] ||
@@ -1548,8 +1563,13 @@ gh_put() {
     ln "$f" "$work/$a" 2> /dev/null || cp "$f" "$work/$a"
     sleep "$GH_PACE"
     for w in $GH_WAIT -; do
-        if gh_retry release upload "$tag" "$work/$a" > /dev/null; then rm -rf "$work"; return 0; fi
+        # (its errors kept to tell an HTTP 404 from other refusals; the name has a space, which no
+        # asset name has)
+        if gh_retry release upload "$tag" "$work/$a" > /dev/null 2> "$work/upload errors"; then
+            cat "$work/upload errors" >&2; rm -rf "$work"; return 0
+        fi
         own=$GH_RETRIED
+        cat "$work/upload errors" >&2
         gh_retry release view "$tag" --json assets --jq '.assets[] | "\(.state) \(.updatedAt) \(.digest // "-") \(.name)"' > "$work/assets" ||
             { rm -rf "$work"; die "cannot upload $a to the release $tag"; }
         read -r st date dg < <(awk -v a="$a" '$4 == a { print $1, $2, $3; exit }' "$work/assets") || true
@@ -1565,7 +1585,10 @@ gh_put() {
                 echo "$a: already on $tag (uploaded meanwhile)"; return 3 ;;
             "")
                 if [ "$n" -ge "$GH_RELEASE_LIMIT" ]; then rm -rf "$work"; return 2; fi
-                rm -rf "$work"; die "cannot upload $a to the release $tag" ;;
+                if [ "$w" = - ] || ! grep -q 'HTTP 404' "$work/upload errors"; then rm -rf "$work"; die "cannot upload $a to the release $tag"; fi
+                echo "$a: not on $tag, maybe another job's upload in progress: again in $w s"
+                sleep "$w"
+                continue ;;
         esac
         stale=$(iso_date $(( ${SOURCE_ARCHIVE_NOW:-$(date +%s)} - GH_STALE )))
         if [ "$own" = 1 ] || [[ "$date" < "$stale" ]] || [ "$w" = - ]; then
@@ -1855,7 +1878,7 @@ cmd_stage() {
                     name=$dest url=$sha commit=$urls
                     dest="git/$name-$commit.tar.xz"
                     if ! on_mirror "$stage/.listing" "$dest"; then
-                        [ -s "$top/$dest" ] || git_archive "$name" "$url" "$commit" "$top/$dest"
+                        [ -s "$top/$dest" ] || git_archive "$name" "$url" "$commit" "$top/$dest" "$dest"
                         echo "$dest" >> "$stage/upload-upstream.txt"
                     fi
                     tab git "$name" "$url" "$commit" "$dest" >> "$top/$id/SOURCES-MANIFEST-$platform.txt"

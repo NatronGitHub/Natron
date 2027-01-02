@@ -50,6 +50,9 @@ public:
 
     // On Wayland, Qt::Key_Super_L/R become Key_Meta_L/R (see superKeysAreMeta()).
     static Key fromQtKey(Qt::Key k);
+    // The key symbol of a key event, for the interacts: the keypad keys (Qt::KeypadModifier) are Key_KP_*, except the
+    // arrows on macOS (see the .cpp).
+    static Key fromQtKey(Qt::Key k, Qt::KeyboardModifiers modifiers);
     // Whether the Super keys are reported as Key_Meta_L/R: true on Wayland (NatronGitHub/Natron#1278).
     static bool superKeysAreMeta();
     // Whether k is a modifier key (Control, Shift, Alt, Meta, and on Wayland the Super keys, which are Meta),
@@ -62,6 +65,8 @@ public:
     // input event triggers: draw, gain and lose focus (kOfxInteractPropKeyModifiers, proposed OFX 1.6).
     static KeyboardModifiers currentKeyboardModifiers();
     static Qt::Key toQtKey(Key k);
+    // The same, with the keypad symbols (Key_KP_*) too: their Qt key, and Qt::KeypadModifier added to modifiers.
+    static Qt::Key toQtKey(Key k, Qt::KeyboardModifiers& modifiers);
     static Qt::KeyboardModifiers fromOfxtoQtModifiers(const std::list<int>& modifiers);
     static bool fromOfxtoQtModifier(int modifier, Qt::KeyboardModifier* mod);
     static Qt::KeyboardModifier  toQtModifier(KeyboardModifierEnum m);

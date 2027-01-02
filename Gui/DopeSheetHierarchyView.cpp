@@ -25,14 +25,18 @@
 
 #include "DopeSheetHierarchyView.h"
 
+#include <set>
 #include <stdexcept>
+#include <vector>
 
 #include <QDebug> //REMOVEME
 #include <QSize>
 #include <QHeaderView>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QSignalBlocker>
 #include <QStyleOption>
+#include <QTimer>
 
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -47,6 +51,7 @@
 #include "Gui/KnobGui.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeSettingsPanel.h"
+#include "Gui/ThemeColors.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -263,15 +268,14 @@ HierarchyViewItemDelegate::paint(QPainter *painter,
 {
     painter->save();
 
-    double r, g, b;
-
+    // the text colour that HierarchyView::drawRow() chose for the colour of the row, which stays the background of a
+    // selected row too: the selection is shown in bold (a near-white name was unreadable on the light node colours)
+    painter->setPen( option.palette.color(QPalette::Text) );
     if (option.state & QStyle::State_Selected) {
-        r = g = b = 0.941f;
-    } else {
-        r = g = b = 0.11f;
+        QFont font = painter->font();
+        font.setBold(true);
+        painter->setFont(font);
     }
-
-    painter->setPen( QColor::fromRgbF(r, g, b) );
     painter->drawText( option.rect, Qt::AlignVCenter, index.data().toString() );
 
     painter->restore();
@@ -287,7 +291,8 @@ public:
 
     /* functions */
     void checkKnobsVisibleState(DSNode *dsNode);
-    void checkNodeVisibleState(DSNode *dsNode);
+    // hasAnimation: the node is known to have animation (a parameter of it is animated), else nodeHasAnimation() tells
+    void checkNodeVisibleState(DSNode *dsNode, bool hasAnimation = false);
     void checkKnobVisibleState(DSKnob *dsKnob);
 
     // item related
@@ -314,13 +319,18 @@ public:
     DopeSheet *dopeSheetModel;
     Gui *gui;
     bool _canResizeOtherWidget;
+    // the nodes whose row onKeyframeSetOrRemoved() checks later, once (see there), and whether the check is posted
+    std::vector<DSNodeWPtr> nodesToCheck;
+    bool nodesCheckPosted;
 };
 
 HierarchyViewPrivate::HierarchyViewPrivate(HierarchyView *qq)
     : q_ptr(qq),
-    dopeSheetModel(0),
-    gui(0),
-    _canResizeOtherWidget(true)
+      dopeSheetModel(0),
+      gui(0),
+      _canResizeOtherWidget(false), // until the editor is shown (DopeSheetEditor::showEvent())
+      nodesToCheck(),
+      nodesCheckPosted(false)
 {}
 
 HierarchyViewPrivate::~HierarchyViewPrivate()
@@ -333,19 +343,31 @@ void
 HierarchyViewPrivate::checkKnobsVisibleState(DSNode *dsNode)
 {
     const DSTreeItemKnobMap& knobRows = dsNode->getItemKnobMap();
+    // The Dope Sheet view recomputes the rows of the nodes below an item that is expanded, which lays out the whole
+    // tree: once per param made adding a node with thousands of them to the Dope Sheet (opening its settings panel)
+    // quadratic. The items are expanded with the signals of the view blocked, and the view is told once.
+    QTreeWidgetItem* lastExpanded = 0;
+    {
+        QSignalBlocker blocker(q_ptr);
 
-    for (DSTreeItemKnobMap::const_iterator it = knobRows.begin(); it != knobRows.end(); ++it) {
-        DSKnobPtr knobContext = (*it).second;
-        QTreeWidgetItem *knobItem = (*it).first;
+        for (DSTreeItemKnobMap::const_iterator it = knobRows.begin(); it != knobRows.end(); ++it) {
+            DSKnobPtr knobContext = (*it).second;
+            QTreeWidgetItem *knobItem = (*it).first;
 
-        // Expand if it's a multidim root item
-        if (knobItem->childCount() > 0) {
-            knobItem->setExpanded(true);
+            // Expand if it's a multidim root item
+            if ( (knobItem->childCount() > 0) && !knobItem->isExpanded() ) {
+                knobItem->setExpanded(true);
+                lastExpanded = knobItem;
+            }
+
+            if (knobContext->getDimension() <= 0) {
+                checkKnobVisibleState( knobContext.get() );
+            }
         }
-
-        if (knobContext->getDimension() <= 0) {
-            checkKnobVisibleState( knobContext.get() );
-        }
+    }
+    if (lastExpanded) {
+        // all the knob items are in the rows of dsNode: what the view does for each of them, it does for one
+        Q_EMIT q_ptr->itemExpanded(lastExpanded);
     }
 }
 
@@ -353,7 +375,8 @@ HierarchyViewPrivate::checkKnobsVisibleState(DSNode *dsNode)
  * @see HierarchyView::onKeyframeSetOrRemoved()
  */
 void
-HierarchyViewPrivate::checkNodeVisibleState(DSNode *dsNode)
+HierarchyViewPrivate::checkNodeVisibleState(DSNode *dsNode,
+                                            bool hasAnimation)
 {
     NodeGuiPtr nodeGui = dsNode->getNodeGui();
     DopeSheetItemType nodeType = dsNode->getItemType();
@@ -361,7 +384,7 @@ HierarchyViewPrivate::checkNodeVisibleState(DSNode *dsNode)
     bool showNode;
 
     if (nodeType == eDopeSheetItemTypeCommon) {
-        showNode = nodeHasAnimation(nodeGui);
+        showNode = hasAnimation || nodeHasAnimation(nodeGui);
     } else {
         showNode = true;
     }
@@ -486,8 +509,10 @@ HierarchyViewPrivate::drawPluginIconArea(QPainter *p,
         QPixmap pix;
 
         if ( pix.load( QString::fromUtf8( iconFilePath.c_str() ) ) ) {
-            if (std::max( pix.width(), pix.height() ) != NATRON_MEDIUM_BUTTON_ICON_SIZE) {
-                pix = pix.scaled(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE,
+            // scaled to the screen, as the rows' text (#770)
+            const int iconSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+            if (std::max( pix.width(), pix.height() ) != iconSize) {
+                pix = pix.scaled(iconSize, iconSize,
                                  Qt::KeepAspectRatio, Qt::SmoothTransformation);
             }
 
@@ -654,7 +679,7 @@ HierarchyView::HierarchyView(DopeSheet *dopeSheetModel,
                              Gui *gui,
                              QWidget *parent)
     : QTreeWidget(parent),
-    _imp( new HierarchyViewPrivate(this) )
+      _imp( new HierarchyViewPrivate(this) )
 {
     _imp->dopeSheetModel = dopeSheetModel;
     _imp->gui = gui;
@@ -692,7 +717,7 @@ void
 HierarchyView::getSelectedDSKnobs(std::list<DSKnobPtr>* knobs) const
 {
     QList<QTreeWidgetItem*> items = selectedItems();
-    for (QList<QTreeWidgetItem*>::iterator it = items.begin(); it != items.end(); ++it) {
+    for (QList<QTreeWidgetItem * >::iterator it = items.begin(); it != items.end(); ++it) {
         DSKnobPtr k = _imp->dopeSheetModel->mapNameItemToDSKnob(*it);
         if (k) {
             knobs->push_back(k);
@@ -705,7 +730,8 @@ HierarchyView::resizeEvent(QResizeEvent* e)
 {
     QTreeWidget::resizeEvent(e);
 
-    if ( _imp->_canResizeOtherWidget && _imp->gui->isTripleSyncEnabled() ) {
+    // only a tree shown: that of an editor in a hidden tab resizes with the window (see also showEvent())
+    if ( _imp->_canResizeOtherWidget && isVisible() && _imp->gui->isTripleSyncEnabled() ) {
         _imp->gui->setCurveEditorTreeWidth( e->size().width() );
     }
 }
@@ -806,6 +832,20 @@ HierarchyView::drawRow(QPainter *painter,
 #endif
 
         newOpt.rect = itemRect;
+        {
+            // the text is drawn on the row's colour (the node's colour, dulled, over the view, whose Base is the
+            // background of the stylesheet): black, or white where black has less contrast (on the dulled node colours
+            // of the Dark theme)
+            const QColor under = palette().color( QPalette::Base );
+            const double a = fillColor.alphaF();
+            QColor shown;
+            shown.setRgbF( fillColor.redF() * a + under.redF() * (1. - a),
+                           fillColor.greenF() * a + under.greenF() * (1. - a),
+                           fillColor.blueF() * a + under.blueF() * (1. - a) );
+            const QColor text = ThemeColors::blackOrWhiteOn(shown);
+            newOpt.palette.setColor(QPalette::Text, text);
+            newOpt.palette.setColor(QPalette::WindowText, text);
+        }
 
         if ( selectionModel()->isSelected(index) ) {
             newOpt.state |= QStyle::State_Selected;
@@ -999,7 +1039,38 @@ HierarchyView::onKeyframeSetOrRemoved(DSKnob *dsKnob)
 
     // Check the node item
     DSNodePtr parentNode = _imp->dopeSheetModel->findParentDSNode( dsKnob->getTreeItem() );
-    _imp->checkNodeVisibleState( parentNode.get() );
+    if (!parentNode) {
+        return;
+    }
+    const KnobGuiPtr knobGui = dsKnob->getKnobGui();
+    if ( knobGui && knobGui->getKnob()->hasAnimation() ) {
+        // the node has animation: no need to read all its parameters
+        _imp->checkNodeVisibleState(parentNode.get(), true);
+
+        return;
+    }
+    // A removed key: whether the node still has animation reads all its parameters (nodeHasAnimation()), once after
+    // all the keys that an edit removes, e.g. the undo of a key set on each point of a warp grid, not once per key
+    _imp->nodesToCheck.push_back(parentNode);
+    if (!_imp->nodesCheckPosted) {
+        _imp->nodesCheckPosted = true;
+        QTimer::singleShot(0, this, &HierarchyView::onCheckNodesVisibleState);
+    }
+}
+
+void
+HierarchyView::onCheckNodesVisibleState()
+{
+    _imp->nodesCheckPosted = false;
+    std::vector<DSNodeWPtr> nodes;
+    nodes.swap(_imp->nodesToCheck);
+    std::set<DSNode*> checked;
+    for (const DSNodeWPtr& n : nodes) {
+        const DSNodePtr node = n.lock();
+        if ( node && checked.insert( node.get() ).second ) {
+            _imp->checkNodeVisibleState( node.get() );
+        }
+    }
 }
 
 void

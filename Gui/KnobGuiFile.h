@@ -73,7 +73,9 @@ public:
 
 public Q_SLOTS:
 
-    void onTextEdited();
+    // commits the path typed in the line edit; false if there is no line edit or no knob, or if the path was
+    // refused (it uses an unset [Project])
+    bool onTextEdited();
 
     void onButtonClicked();
 
@@ -151,7 +153,9 @@ public:
 
 public Q_SLOTS:
 
-    void onTextEdited();
+    // commits the path typed in the line edit; false if there is no line edit or no knob, or if the path was
+    // refused (it uses an unset [Project])
+    bool onTextEdited();
 
     void onButtonClicked();
 
@@ -220,7 +224,8 @@ public Q_SLOTS:
 
     void onOpenFileButtonClicked();
 
-    void onTextEdited();
+    // commits the path typed in the line edit; false if there is no line edit or no knob
+    bool onTextEdited();
 
     void onMakeAbsoluteTriggered();
 

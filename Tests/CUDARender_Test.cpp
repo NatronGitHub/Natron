@@ -38,10 +38,13 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <list>
+#include <new>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -290,9 +293,9 @@ public:
 private:
     struct Prefs
     {
-        NatronTest::ScopedGPURendering cuda{ Settings::eEnableOpenGLEnabled, "enableCUDARendering" };
-        NatronTest::ScopedGPURendering openCL{ Settings::eEnableOpenGLDisabled, "enableOpenCLRendering" };
-        NatronTest::ScopedGPURendering openGL{ Settings::eEnableOpenGLDisabled, "enableOpenGLRendering" };
+        NatronTest::ScopedGPURendering cuda{ Settings::eEnableOpenGLEnabled, GPUApi::CUDA };
+        NatronTest::ScopedGPURendering openCL{ Settings::eEnableOpenGLDisabled, GPUApi::OpenCL };
+        NatronTest::ScopedGPURendering openGL{ Settings::eEnableOpenGLDisabled, GPUApi::OpenGL };
     };
 
     std::unique_ptr<Prefs> _prefs;
@@ -300,6 +303,96 @@ private:
     bool _fake = false;
     bool _stickyError = false;
 };
+
+// The fake driver with a copy that throws std::bad_alloc, as HostSupport's session does when it has no host memory for
+// a staging buffer or a new image: the first call of the entry point that a scope names (cuMemsetD8Async: the clear of
+// the output; cuMemcpy2DAsync_v2: the upload of an input, the first copy of a render with no other). The calls of both
+// are counted, those that don't throw included (the copies: the uploads and the read-backs), so that a test checks that
+// the throw came from the copy it meant, and that no output was read back. Declared after the CUDAScope (destroyed
+// first), on the fake driver only.
+class ThrowingCopyScope
+{
+public:
+    enum class At
+    {
+        clear, ///< cuMemsetD8Async
+        copy   ///< cuMemcpy2DAsync_v2
+    };
+
+    explicit ThrowingCopyScope(At at)
+    {
+        tClears = 0;
+        tCopies = 0;
+        tThrowAt = static_cast<int>(at);
+        setCUDAProcAddressForTests(&procAddress);
+        appPTR->reprobeGPUApi(GPUApi::CUDA);
+        cudaBackend()->setEnabledDevices({ 0 });
+    }
+
+    ~ThrowingCopyScope()
+    {
+        tThrowAt = -1;
+        setCUDAProcAddressForTests(fake().getProcAddress);
+        appPTR->reprobeGPUApi(GPUApi::CUDA);
+    }
+
+    ThrowingCopyScope(const ThrowingCopyScope&) = delete;
+    ThrowingCopyScope& operator=(const ThrowingCopyScope&) = delete;
+
+    /// the calls of cuMemsetD8Async and of cuMemcpy2DAsync_v2, the one that threw included
+    static int clears() { return tClears; }
+    static int copies() { return tCopies; }
+
+private:
+    using Memcpy2DAsync = int (*)(const void*, void*);
+    using MemsetD8Async = int (*)(unsigned long long, unsigned char, size_t, void*);
+
+    static void count(std::atomic<int>& calls,
+                      At at)
+    {
+        if ( (++calls == 1) && ( tThrowAt == static_cast<int>(at) ) ) {
+            throw std::bad_alloc();
+        }
+    }
+
+    static int memcpy2DAsync(const void* copy,
+                             void* stream)
+    {
+        count(tCopies, At::copy);
+
+        return reinterpret_cast<Memcpy2DAsync>( fake().getProcAddress("cuMemcpy2DAsync_v2") )(copy, stream);
+    }
+
+    static int memsetD8Async(unsigned long long dst,
+                             unsigned char value,
+                             size_t n,
+                             void* stream)
+    {
+        count(tClears, At::clear);
+
+        return reinterpret_cast<MemsetD8Async>( fake().getProcAddress("cuMemsetD8Async") )(dst, value, n, stream);
+    }
+
+    static void* procAddress(const char* name)
+    {
+        if (std::strcmp(name, "cuMemcpy2DAsync_v2") == 0) {
+            return reinterpret_cast<void*>(&memcpy2DAsync);
+        }
+        if (std::strcmp(name, "cuMemsetD8Async") == 0) {
+            return reinterpret_cast<void*>(&memsetD8Async);
+        }
+
+        return fake().getProcAddress(name);
+    }
+
+    static std::atomic<int> tClears;
+    static std::atomic<int> tCopies;
+    static std::atomic<int> tThrowAt;
+};
+
+std::atomic<int> ThrowingCopyScope::tClears{0};
+std::atomic<int> ThrowingCopyScope::tCopies{0};
+std::atomic<int> ThrowingCopyScope::tThrowAt{-1};
 } // anon namespace
 
 // the tests of the suite check that no OfxImage of their renders is left (NoImageLeftTest)
@@ -320,7 +413,7 @@ TEST_F(CUDARender, LevelsAllowCUDA)
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kGPUApis);
     ASSERT_TRUE(node);
-    ASSERT_TRUE( node->getKnobByName("enableCUDARendering") ) << "the node's CUDA checkbox";
+    ASSERT_TRUE( node->getKnobByName(kGPUApiOrderKnobName) );
 
     const int renders = counter("GPUApis.CUDA");
     const int streams = counter("GPUApisCUDA.streamRenders");
@@ -336,11 +429,12 @@ TEST_F(CUDARender, LevelsAllowCUDA)
         EXPECT_GE(s.syncs, 1) << "the host waited for the stream before reading the output back";
     }
 
-    // the node's checkbox
-    ASSERT_TRUE( setBool(node, "enableCUDARendering", false) );
+    // the node's GPU API order, without CUDA
+    ASSERT_TRUE( NatronTest::allowGPUApi(node, GPUApi::CUDA, false) );
     image = NatronTestPlugin::renderFrame(node, 2.);
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
-    ASSERT_TRUE( setBool(node, "enableCUDARendering", true) );
+    // (its own list would replace the two others)
+    std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) )->setValue("");
 
     // the node's GPU Rendering: Disabled
     KnobChoicePtr nodeGPU = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("enableGPURendering") );
@@ -350,13 +444,11 @@ TEST_F(CUDARender, LevelsAllowCUDA)
     nodeGPU->setValue(0);
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
 
-    // the plug-in's switch (Preferences > Plug-ins)
-    Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kGPUApis), -1, -1, false);
-    ASSERT_TRUE(plugin);
-    ASSERT_TRUE( plugin->isGPUApiEnabled(GPUApi::CUDA) );
-    plugin->setGPUApiEnabled(GPUApi::CUDA, false);
-    image = NatronTestPlugin::renderFrame(node, 4.);
-    plugin->setGPUApiEnabled(GPUApi::CUDA, true);
+    // the plug-in's (Preferences > Plug-ins)
+    {
+        NatronTest::ScopedPluginGPUApi off(kGPUApis, GPUApi::CUDA, false);
+        image = NatronTestPlugin::renderFrame(node, 4.);
+    }
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
 
     // the project (Project Settings > GPU Rendering: Disabled)
@@ -369,7 +461,7 @@ TEST_F(CUDARender, LevelsAllowCUDA)
 
     // the Preferences
     {
-        NatronTest::ScopedGPURendering off(Settings::eEnableOpenGLDisabled, "enableCUDARendering");
+        NatronTest::ScopedGPURendering off(Settings::eEnableOpenGLDisabled, GPUApi::CUDA);
         image = NatronTestPlugin::renderFrame(node, 6.);
     }
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
@@ -387,14 +479,14 @@ TEST_F(CUDARender, CUDABeforeOpenCLAndOpenGL)
     if ( !cuda.ok() ) {
         return;
     }
-    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, "enableOpenCLRendering");
-    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, "enableOpenGLRendering");
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kGPUApis);
     ASSERT_TRUE(node);
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 0), kTolerance );
-    ASSERT_TRUE( setBool(node, "enableCUDARendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(node, GPUApi::CUDA, false) );
     image = NatronTestPlugin::renderFrame(node, 2.);
     const GPUApiBackend* cl = appPTR->getGPUBackend(GPUApi::OpenCL);
     const float next = (cl && cl->hasUsableDevice()) ? kNatronTestGPUApisOpenCL
@@ -402,8 +494,41 @@ TEST_F(CUDARender, CUDABeforeOpenCLAndOpenGL)
     EXPECT_NEAR( next, value(image, 10, 10, 0), kTolerance ) << "the next API after CUDA";
 }
 
+// At startup, a line says which CUDA devices were found, as for the other APIs, or that CUDA isn't available, and why:
+// it used to say nothing, whether CUDA was found or not.
+TEST_F(CUDARender, StartupSaysWhetherCUDAIsFound)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() ) {
+        return;
+    }
+    const auto probeAtStartup = [] {
+        testing::internal::CaptureStderr();
+        setGPUStartupLogging(true);
+        appPTR->reprobeGPUApi(GPUApi::CUDA);
+        setGPUStartupLogging(false);
+
+        return testing::internal::GetCapturedStderr();
+    };
+    const std::string found = probeAtStartup();
+    EXPECT_NE( std::string::npos, found.find("CUDA: ") ) << found;
+    EXPECT_NE( std::string::npos, found.find(": found (CUDA driver ") ) << found;
+    EXPECT_EQ( std::string::npos, found.find("not available") ) << found;
+    if ( cuda.isFake() ) {
+        fake().setDeviceCount(0);
+        const std::string none = probeAtStartup();
+        EXPECT_NE( std::string::npos, none.find("CUDA: not available: no CUDA device\n") ) << none;
+        EXPECT_EQ( std::string::npos, none.find("found (") ) << none;
+        setCUDAProcAddressForTests([](const char*) -> void* { return nullptr; });
+        const std::string noDriver = probeAtStartup();
+        EXPECT_NE( std::string::npos, noDriver.find("CUDA: not available: cuInit not found\n") ) << noDriver;
+        setCUDAProcAddressForTests(fake().getProcAddress); // (CUDAScope's end probes again)
+    }
+}
+
 // kOfxStatGPURenderFailed from the CUDA render: the node renders again without CUDA (the CPU); a plug-in that can't
-// render on the CPU fails, with a message that says so
+// render on the CPU fails, with a message that says so. With NATRON_GPU_RENDER_LOG=1, a line names the node, the API and
+// what renders next.
 TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
 {
     CUDAScope cuda;
@@ -416,7 +541,12 @@ TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
     ASSERT_TRUE( setBool(node, "failCUDA", true) );
     const int failed = counter("GPUApis.failed.CUDA");
     const int cpu = counter("GPUApis.CPU");
+    const NatronTest::ScopedGPURenderLog log;
+    testing::internal::CaptureStderr();
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
+    std::string err = testing::internal::GetCapturedStderr();
+    EXPECT_NE( std::string::npos, err.find("CUDA render failed: " + node->getScriptName_mt_safe() + " frame 1, next: CPU\n") ) << err;
+    EXPECT_EQ( std::string::npos, err.find("CUDA render: ") ) << err;
     EXPECT_EQ( 1, counter("GPUApis.failed.CUDA") - failed );
     EXPECT_EQ( 1, counter("GPUApis.CPU") - cpu );
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance ) << "rendered again on the CPU";
@@ -430,7 +560,11 @@ TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
     const int noCPUFailed = counter("GPUApisNoCPU.failed.CUDA");
     // (in the background, the persistent message is printed: Node::setPersistentMessage())
     testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
     image = NatronTestPlugin::renderFrame(noCPU, 1.);
+    err = testing::internal::GetCapturedStderr();
+    EXPECT_NE( std::string::npos, err.find("CUDA render failed: " + noCPU->getScriptName_mt_safe() +
+                                           " frame 1, next: none (this plug-in cannot render on the CPU)\n") ) << err;
     const std::string out = testing::internal::GetCapturedStdout();
     EXPECT_EQ( 1, counter("GPUApisNoCPU.failed.CUDA") - noCPUFailed );
     // its CPU "false" with OpenGL makes it need OpenGL, which is off: the message says that CUDA failed first
@@ -683,16 +817,16 @@ TEST_F(CUDARender, MixedTreeWithOpenGLAndCPU)
     if ( !cuda.ok() || !NatronTest::requireOpenGLRendering() ) {
         return;
     }
-    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, "enableOpenGLRendering");
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
     NatronTest::NodeScope nodes;
     NodePtr cudaNode = nodes.create(kGPUApis);
     NodePtr glNode = nodes.create(kGPUApis);
     NodePtr cpuNode = nodes.create(kGPUApis);
     ASSERT_TRUE( connect(cudaNode, glNode) );
     ASSERT_TRUE( connect(glNode, cpuNode) );
-    ASSERT_TRUE( setBool(glNode, "enableCUDARendering", false) );
-    ASSERT_TRUE( setBool(cpuNode, "enableCUDARendering", false) );
-    ASSERT_TRUE( setBool(cpuNode, "enableOpenGLRendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(glNode, GPUApi::CUDA, false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(cpuNode, GPUApi::CUDA, false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(cpuNode, GPUApi::OpenGL, false) );
     ImagePtr gl = NatronTestPlugin::renderFrame(glNode, 1.);
     EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(gl, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(gl, 10, 10, 3), kTolerance ) << "from the CUDA node";
@@ -935,6 +1069,122 @@ TEST_F(CUDARender, ReprobeChangesThePluginsOffered)
     image = NatronTestPlugin::renderFrame(node, 3.);
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 0), kTolerance ) << "the node that stayed renders with CUDA again";
     EXPECT_EQ( glNeededOffered, NatronTest::isPluginAvailable("net.natron.test.GLDrawNeeded") );
+}
+
+namespace {
+/// A render of GPUApis on the Ramp, with ThrowingCopyScope(at): rendered again on the CPU (its value, and the Ramp's red
+/// in alpha), and no OfxImage of the render left (NoImageLeftTest checks it at the end of the test too). With
+/// threadedFetch, the plug-in fetches the Ramp on a thread of the multi-thread suite (skipped if that runs on the calling
+/// thread).
+void
+expectRenderedAgainOnTheCPU(ThrowingCopyScope::At at,
+                            bool ignoreFetchFailure,
+                            bool threadedFetch = false)
+{
+    const int liveImages = OfxImageCommon::liveCount();
+    {
+        ThrowingCopyScope throwing(at);
+        NatronTest::NodeScope nodes;
+        NodePtr ramp = nodes.create(kNatronTestPluginRamp);
+        NodePtr node = nodes.create(kGPUApis);
+        ASSERT_TRUE( connect(ramp, node) );
+        ASSERT_TRUE( setBool(node, "ignoreFetchFailure", ignoreFetchFailure) );
+        ASSERT_TRUE( setBool(node, "threadedFetch", threadedFetch) );
+        const int cpu = counter("GPUApis.CPU");
+        const int cuda = counter("GPUApis.CUDA");
+        NatronTestPlugin::setCounter("GPUApis.fetchOnSpawnedThread", -1);
+        ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
+        if ( threadedFetch && (counter("GPUApis.fetchOnSpawnedThread") == 0) ) {
+            NatronTest::skip("the multi-thread suite ran the thread function on the calling thread (one CPU or one thread)");
+
+            return;
+        }
+        if (at == ThrowingCopyScope::At::clear) {
+            EXPECT_EQ( 1, ThrowingCopyScope::clears() ) << "the output's clear threw";
+            EXPECT_EQ( 0, counter("GPUApis.CUDA") - cuda ) << "no CUDA render action without an output";
+        } else {
+            EXPECT_EQ( 1, ThrowingCopyScope::copies() ) << "the input's upload threw";
+            EXPECT_LE( 1, ThrowingCopyScope::clears() ) << "the output's clear, before the upload, succeeded";
+            EXPECT_EQ( 1, counter("GPUApis.CUDA") - cuda ) << "the CUDA render action, which fetched the input";
+        }
+        ASSERT_TRUE(image) << "the render failed";
+        EXPECT_EQ( 1, counter("GPUApis.CPU") - cpu );
+        EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance ) << "rendered again on the CPU";
+        EXPECT_NEAR( 10.5 / 512., value(image, 10, 10, 3), kTolerance ) << "alpha, the input's red";
+    }
+    EXPECT_EQ( liveImages, OfxImageCommon::liveCount() ) << "an OfxImage of the render is left";
+}
+} // anon namespace
+
+// The clear of the output on the device throws std::bad_alloc (no host memory for a staging buffer or a new image):
+// the render renders again on the CPU, and the session keeps the reference to the host's output image, which
+// HostSupport's session refers to, until it ends (GPURenderSession::setOutputKept()); it was neither kept nor released,
+// and its OfxImage pinned the image for good (#2676)
+TEST_F(CUDARender, ThrownOutputClearLeavesNoImage)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginRamp }) ) {
+        return;
+    }
+    if ( !cuda.isFake() ) {
+        NatronTest::skip("needs the fake CUDA driver (its copies throw)");
+
+        return;
+    }
+    expectRenderedAgainOnTheCPU(ThrowingCopyScope::At::clear, false);
+}
+
+// The upload of an input to the device throws std::bad_alloc: the plug-in's fetch fails (kOfxStatErrMemory), the render
+// renders again on the CPU, and the host's reference to the input image is released (OfxClipInstance); it was not, and
+// its OfxImage pinned the image for good (#2676)
+TEST_F(CUDARender, ThrownInputUploadLeavesNoImage)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginRamp }) ) {
+        return;
+    }
+    if ( !cuda.isFake() ) {
+        NatronTest::skip("needs the fake CUDA driver (its copies throw)");
+
+        return;
+    }
+    expectRenderedAgainOnTheCPU(ThrowingCopyScope::At::copy, false);
+}
+
+// The same, with a plug-in that ignores the failed fetch and renders without the input (kOfxStatOK): the session failed
+// (GPURenderSession::setInputFailed()), so that render is not accepted and the CPU renders again with the input, as
+// OpenGL does after a failed texture (inputFailed())
+TEST_F(CUDARender, ThrownInputUploadFailsTheRender)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginRamp }) ) {
+        return;
+    }
+    if ( !cuda.isFake() ) {
+        NatronTest::skip("needs the fake CUDA driver (its copies throw)");
+
+        return;
+    }
+    expectRenderedAgainOnTheCPU(ThrowingCopyScope::At::copy, true);
+}
+
+// The same, with the input fetched on a thread of the multi-thread suite (threadedFetch): the session's flag, which that
+// thread sets, fails the render (the thread's render args are a copy of the action thread's, which the action never
+// reads). A std::bad_alloc from the render of the input upstream is handled the same way
+// (OfxClipInstance::getImagePlaneInternal()), but no test can make one there: a failed upstream render returns no image,
+// and the one hook that throws, the refused wait of #1998, is for OpenGL renders only.
+TEST_F(CUDARender, ThrownInputUploadOnASpawnedThreadFailsTheRender)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginRamp }) ) {
+        return;
+    }
+    if ( !cuda.isFake() ) {
+        NatronTest::skip("needs the fake CUDA driver (its copies throw)");
+
+        return;
+    }
+    expectRenderedAgainOnTheCPU(ThrowingCopyScope::At::copy, true, true);
 }
 
 #endif // NATRON_HAVE_CUDA

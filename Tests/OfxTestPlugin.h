@@ -98,6 +98,8 @@
 #define kNatronTestPluginEdgeCopy "net.natron.test.EdgeCopy"
 #define kNatronTestPluginThreadedFetch "net.natron.test.ThreadedFetch"
 #define kNatronTestPluginChoiceRestore "net.natron.test.ChoiceRestore"
+// Tests/OfxTestPlugin/NatronTestPluginGLDraw.cpp: two inputs, Source and Other, which must have the same size
+#define kNatronTestPluginPairFetcherNoMultiResolution "net.natron.test.PairFetcherNoMultiResolution"
 // Tests/OfxTestPlugin/NatronTestPluginOverlayDrag.cpp: its overlay sets its parameters x and y; its render takes
 // "delay" milliseconds
 #define kNatronTestPluginOverlayDrag "net.natron.test.OverlayDrag"
@@ -397,6 +399,22 @@ protected:
     }
 };
 
+// The status of the region-of-definition action of the output of node for the hash, at time, view and the scale
+// 1/2^mipmapLevel; the region in rod
+inline NATRON_NAMESPACE::StatusEnum
+regionOfDefinition(const NATRON_NAMESPACE::NodePtr& node,
+                   U64 hash,
+                   double time,
+                   int view,
+                   NATRON_NAMESPACE::RectD* rod,
+                   unsigned int mipmapLevel = 0)
+{
+    NATRON_NAMESPACE_USING
+
+    return node->getEffectInstance()->getRegionOfDefinition_public(hash, time, RenderScale::fromMipmapLevel(mipmapLevel),
+                                                                   ViewIdx(view), rod, nullptr);
+}
+
 // The region of definition of the output of node at time, view 0 and the scale 1/2^mipmapLevel, or an empty rectangle if
 // its action failed
 inline NATRON_NAMESPACE::RectD
@@ -406,10 +424,7 @@ regionOfDefinition(const NATRON_NAMESPACE::NodePtr& node,
 {
     NATRON_NAMESPACE_USING
     RectD rod;
-    bool isProjectFormat = false;
-    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), time,
-                                                                                    RenderScale::fromMipmapLevel(mipmapLevel),
-                                                                                    ViewIdx(0), &rod, &isProjectFormat);
+    const StatusEnum stat = regionOfDefinition(node, node->getHashValue(), time, 0, &rod, mipmapLevel);
 
     return (stat == eStatusFailed) ? RectD() : rod;
 }
@@ -422,7 +437,8 @@ regionOfDefinition(const NATRON_NAMESPACE::NodePtr& node,
 // (like the tracker's, TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders.
 // isFrameRender true renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a
 // context. mipmapLevel, if not 0, renders at the scale 1/2^mipmapLevel instead (window is then in the pixels of that
-// scale). Returns the rendered image, or a null image if the render failed.
+// scale). byPassCache true renders anew, instead of taking the image from the cache. Returns the rendered image, or a
+// null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             double time,
@@ -432,7 +448,8 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             int viewIndex = 0,
             bool requestPass = true,
             bool isFrameRender = false,
-            unsigned int mipmapLevel = 0)
+            unsigned int mipmapLevel = 0,
+            bool byPassCache = false)
 {
     NATRON_NAMESPACE_USING
     EffectInstancePtr effect = node->getEffectInstance();
@@ -481,7 +498,7 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
         planes.push_back(plane);
     }
     std::unique_ptr<EffectInstance::RenderRoIArgs> renderArgs( new EffectInstance::RenderRoIArgs( time, scale, mipmapLevel, view,
-                                                                                                  false, // byPassCache
+                                                                                                  byPassCache,
                                                                                                   renderWindow, rod, planes,
                                                                                                   effect->getBitDepth(-1),
                                                                                                   false, // calledFromGetImage

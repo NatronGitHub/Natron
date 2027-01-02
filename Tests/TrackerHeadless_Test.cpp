@@ -112,7 +112,7 @@ protected:
         // the default project: the CheckerBoards of these tests take the project format, which a test run before may
         // have left small (a Read node of a 1x1 file sets it), and the tracks are at (256, 256)
         appPTR->getTopLevelInstance()->getProject()->resetProject();
-        if ( !NatronTest::isPluginAvailable(PLUGINID_OFX_TRANSFORM) || !NatronTest::isPluginAvailable(PLUGINID_OFX_CORNERPIN) ) {
+        if ( !NatronTest::areTrackerPluginsAvailable() ) {
             return;
         }
         _tracker = createNode(PLUGINID_NATRON_TRACKER);
@@ -144,7 +144,7 @@ protected:
     // true if the test must return: the plug-ins are missing (skipped), or the tracker was not created (failed)
     bool skipped()
     {
-        if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+        if ( !NatronTest::requireTrackerPlugins() ) {
             return true;
         }
         EXPECT_TRUE( bool(_track) ) << "the Tracker node or its track was not created";
@@ -265,7 +265,7 @@ private:
 // are deactivated, as openfx-misc's obsolete majors are and as the Preferences can deactivate a plug-in
 TEST(TrackerInternalNodes, CreatedWithDeactivatedPlugins)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     // deactivates the plug-ins, and restores them at the end, as the other tests expect them
@@ -886,7 +886,9 @@ TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
 
 // Tracker.isTracking() in Python is True from startTracking(), also before the tracking thread starts (when
 // TrackerContext::isCurrentlyTracking() is still false), until the tracking ends: a script can wait for the end of a
-// tracking (#1256)
+// tracking (#1256). A gate holds the thread before its first frame, so that the tracking can't end before the check
+// that follows startTracking(): its two frames were tracked before that check on a loaded macOS CI runner, and the
+// test failed.
 TEST_F(TrackerHeadlessTest, PythonIsTrackingUntilTheEnd)
 {
     if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
@@ -902,21 +904,38 @@ TEST_F(TrackerHeadlessTest, PythonIsTrackingUntilTheEnd)
     center->setValueAtTime(1, 256., ViewSpec::all(), 0);
     center->setValueAtTime(1, 256., ViewSpec::all(), 1);
 
-    const std::string script =
-        "import time\n"
-        "tracker = " + _tracker->getApp()->getAppIDString() + ".getNode('" + _tracker->getFullyQualifiedName() + "').getTrackerContext()\n"
-        "tracker.startTracking(tracker.getAllTracks(), 1, 4, True)\n"
-        "started = tracker.isTracking()\n"
-        "deadline = time.time() + 60\n"
-        "while tracker.isTracking() and time.time() < deadline:\n"
-        "    time.sleep(0.01)\n"
-        "ended = not tracker.isTracking()\n"
-        "del tracker\n"
-        "assert started, 'isTracking() is False right after startTracking()'\n"
-        "assert ended, 'the tracking did not end'\n"
-        "del started, ended, deadline\n";
+    const std::string getTracker =
+        "tracker = " + _tracker->getApp()->getAppIDString() + ".getNode('" + _tracker->getFullyQualifiedName() + "').getTrackerContext()\n";
     std::string error, output;
-    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    {
+        TrackingGate gate;
+        // the thread may not have taken the task yet
+        const std::string startAndCheck = getTracker +
+                                          "tracker.startTracking(tracker.getAllTracks(), 1, 4, True)\n"
+                                          "started = tracker.isTracking()\n"
+                                          "del tracker\n"
+                                          "assert started, 'isTracking() is False right after startTracking()'\n"
+                                          "del started\n";
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(startAndCheck, &error, &output) ) << error << output;
+        // the thread has taken the task, and waits before its first frame
+        ASSERT_TRUE( gate.waitForHolds(1) ) << "the tracking did not start";
+        const std::string checkHeld = getTracker +
+                                      "held = tracker.isTracking()\n"
+                                      "del tracker\n"
+                                      "assert held, 'isTracking() is False while the tracking thread runs'\n"
+                                      "del held\n";
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(checkHeld, &error, &output) ) << error << output;
+    }
+    const std::string waitForTheEnd = getTracker +
+                                      "import time\n"
+                                      "deadline = time.time() + 60\n"
+                                      "while tracker.isTracking() and time.time() < deadline:\n"
+                                      "    time.sleep(0.01)\n"
+                                      "ended = not tracker.isTracking()\n"
+                                      "del tracker, deadline\n"
+                                      "assert ended, 'the tracking did not end'\n"
+                                      "del ended\n";
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(waitForTheEnd, &error, &output) ) << error << output;
     // frames 2 and 3 tracked (the end frame is not), plus the keyframe at frame 1
     EXPECT_EQ( 3, center->getKeyFramesCount(ViewSpec::all(), 0) ) << "isTracking() was False before the end of the tracking";
     EXPECT_FALSE( _context->isTrackingQueuedOrActive() );

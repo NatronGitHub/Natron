@@ -33,7 +33,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -97,6 +99,59 @@ protected:
 private:
     std::atomic<bool> _canSet;
 };
+
+// A knob holder with two 2D knobs, which records the order of their changes, and whose handler of x's change can
+// run a function (e.g. set y, as a plug-in's kOfxActionInstanceChanged may set another parameter)
+class TwoKnobsTestHolder
+    : public KnobHolder
+{
+public:
+    TwoKnobsTestHolder()
+        : KnobHolder( appPTR->getTopLevelInstance() )
+    {
+    }
+
+    virtual void initializeKnobs() OVERRIDE FINAL {}
+
+    KnobDoublePtr x, y;
+    std::vector<std::string> changes; // "x" or "y", in the order of the handler calls
+    std::function<void()> onXChanged;
+
+protected:
+    virtual bool onKnobValueChanged(KnobI* k,
+                                    ValueChangedReasonEnum /*reason*/,
+                                    double /*time*/,
+                                    ViewSpec /*view*/,
+                                    bool /*originatedFromMainThread*/) OVERRIDE FINAL
+    {
+        if ( x && (k == x.get()) ) {
+            changes.push_back("x");
+            if (onXChanged) {
+                onXChanged();
+            }
+        } else if ( y && (k == y.get()) ) {
+            changes.push_back("y");
+        }
+
+        return true;
+    }
+};
+
+// Whether another thread (e.g. a render) reads the dimensions of knob as one at once, without waiting for a write of
+// this thread: false if a write of the knob is marked (KnobHelper::readDimensionsAsOne()). The writer waits here, so
+// the result doesn't depend on the timing of the threads.
+bool
+readsAtOnceOnAnotherThread(const KnobDoublePtr& knob)
+{
+    bool atOnce = false;
+    std::thread reader([&knob, &atOnce]() {
+        atOnce = knob->readDimensionsAsOne([]() {}, std::chrono::milliseconds(20));
+    });
+
+    reader.join();
+
+    return atOnce;
+}
 } // anonymous namespace
 
 // A knobChanged handler that throws while the change of a write of several dimensions is reported: the exception
@@ -234,4 +289,60 @@ TEST(KnobDimensionsChange, ValuesAndKeysAreOneChange)
     EXPECT_EQ( 5., holder.changes[0].first );
     EXPECT_EQ( 6., holder.changes[0].second );
     holder.knob.reset();
+}
+
+// The changes of several knobs that one writer sets one after the other, as the undo of a plug-in's edit of many
+// parameters does (KnobDimensionsChanges): each knob's writes are marked only while its own values are set, not from
+// the start of the writer (a reader of a knob not reached yet waited for the knobs before it), nor until the reports
+// at its end (a reader waited for the whole writer, up to its patience, then logged that it read a knob being set).
+// The changes are reported once all are set, one per knob, in the reverse order. A write that a handler makes while
+// they are reported, of a knob whose collector has ended its writes but not reported its change yet, is still marked
+// (KnobDimensionsChange_RAII inside it, as Knob<T>::setValues() makes): before, the inner collector left the marks to
+// the outer one, which had ended them, and a reader could read the new x with the old y.
+TEST(KnobDimensionsChange, ManyKnobsMarkOnlyTheirOwnWrites)
+{
+    TwoKnobsTestHolder holder;
+    holder.initializeKnobsPublic();
+    holder.x = AppManager::createKnob<KnobDouble>(&holder, std::string("x"), 2);
+    holder.x->setName("x");
+    holder.y = AppManager::createKnob<KnobDouble>(&holder, std::string("y"), 2);
+    holder.y->setName("y");
+    // y's handler-time write: x's change is reported first (reverse order), while y's change is still collected
+    bool yMarkedInHandler = false;
+    holder.onXChanged = [&holder, &yMarkedInHandler]() {
+        KnobDimensionsChange_RAII write(holder.y); // as setValues() does
+        yMarkedInHandler = !readsAtOnceOnAnotherThread(holder.y);
+        holder.y->setValue(5., ViewSpec::all(), 0);
+        holder.y->setValue(6., ViewSpec::all(), 1);
+    };
+    {
+        KnobDimensionsChanges changes;
+        {
+            const KnobDimensionsChanges::Writes writes(&changes, holder.y, 0., ViewIdx(0),
+                                                       eValueChangedReasonUserEdited);
+            EXPECT_FALSE( readsAtOnceOnAnotherThread(holder.y) ); // y is being written
+            EXPECT_TRUE( readsAtOnceOnAnotherThread(holder.x) ); // x is not reached yet
+            holder.y->setValues(1., 2., ViewSpec::all(), eValueChangedReasonUserEdited);
+        }
+        EXPECT_TRUE( readsAtOnceOnAnotherThread(holder.y) ); // y is set, its change not reported yet
+        {
+            const KnobDimensionsChanges::Writes writes(&changes, holder.x, 0., ViewIdx(0),
+                                                       eValueChangedReasonUserEdited);
+            EXPECT_FALSE( readsAtOnceOnAnotherThread(holder.x) );
+            holder.x->setValues(3., 4., ViewSpec::all(), eValueChangedReasonUserEdited);
+        }
+        EXPECT_TRUE( readsAtOnceOnAnotherThread(holder.x) );
+        EXPECT_TRUE( holder.changes.empty() ); // reported at the end
+        changes.end();
+    }
+    EXPECT_TRUE(yMarkedInHandler);
+    ASSERT_EQ( 2u, holder.changes.size() );
+    EXPECT_EQ( "x", holder.changes[0] );
+    EXPECT_EQ( "y", holder.changes[1] ); // once, with the handler's write
+    EXPECT_EQ( 5., holder.y->getValue(0) );
+    EXPECT_EQ( 6., holder.y->getValue(1) );
+    EXPECT_TRUE( readsAtOnceOnAnotherThread(holder.y) );
+    holder.onXChanged = nullptr;
+    holder.x.reset();
+    holder.y.reset();
 }

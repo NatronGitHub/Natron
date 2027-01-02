@@ -47,6 +47,7 @@
 #include "Gui/CurveWidget.h"
 #include "Gui/CurveWidgetPrivate.h"
 #include "Gui/KnobGui.h"
+#include "Gui/ThemeColors.h"
 
 #include <QOpenGLContext>
 
@@ -311,7 +312,14 @@ CurveGui::drawCurve(int curveIndex,
 
     QPointF btmLeft = _curveWidget->toZoomCoordinates(0, _curveWidget->height() - 1);
     QPointF topRight = _curveWidget->toZoomCoordinates(_curveWidget->width() - 1, 0);
-    const QColor & curveColor = _selected ?  _curveWidget->getSelectedCurveColor() : _color;
+    // in a light theme, a curve colour too light for its background (the white of a parametric curve without a UI
+    // colour, the light yellow of a selected curve) is darkened to a contrast of 3:1 with it
+    const bool light = appPTR->getCurrentSettings()->isLightAppearance();
+    const QColor background = ThemeColors::settingsColor(&Settings::getCurveEditorBGColor);
+    const QColor color = light ? ThemeColors::readableOn(_color, background, 3.) : _color;
+    const QColor& selectedColor = _curveWidget->getSelectedCurveColor();
+    const QColor curveColor = !_selected ? color
+                              : ( light ? ThemeColors::readableOn(selectedColor, background, 3.) : selectedColor );
 
     {
         GLProtectAttrib a(GL_HINT_BIT | GL_ENABLE_BIT | GL_LINE_BIT | GL_COLOR_BUFFER_BIT | GL_POINT_BIT | GL_CURRENT_BIT);
@@ -380,14 +388,13 @@ CurveGui::drawCurve(int curveIndex,
         }
 
         if ( ( textX >= btmLeft.x() ) && ( textX <= topRight.x() ) && ( textY >= btmLeft.y() ) && ( textY <= topRight.y() ) ) {
-            _curveWidget->renderText( textX, textY, _name, _color, _curveWidget->getFont() );
+            _curveWidget->renderText( textX, textY, _name, color, _curveWidget->getFont() );
         }
         glColor4f( curveColor.redF(), curveColor.greenF(), curveColor.blueF(), curveColor.alphaF() );
 
         //draw keyframes
         glEnable(GL_POINT_SMOOTH);
         // the selected keyframes and their values: white (light grey for the text), black in a light theme
-        const bool light = appPTR->getCurrentSettings()->isLightAppearance();
         const float selectedKey = light ? 0.f : 1.f;
         const QColor keyText = light ? QColor(15, 15, 15) : QColor(240, 240, 240);
 
@@ -410,7 +417,7 @@ CurveGui::drawCurve(int curveIndex,
                 continue;
             }
 
-            glColor4f( _color.redF(), _color.greenF(), _color.blueF(), _color.alphaF() );
+            glColor4f( color.redF(), color.greenF(), color.blueF(), color.alphaF() );
 
             //if the key is selected change its color to white (black on the light background of a light theme)
             KeyPtr isSelected;
@@ -434,7 +441,10 @@ CurveGui::drawCurve(int curveIndex,
             glCheckErrorIgnoreOSXBug();
 
             if ( !isBezier && isSelected && (key.getInterpolation() != eKeyframeTypeConstant) ) {
-                QFontMetrics m( _curveWidget->getFont() );
+                // the height of the texts in widget pixels, the unit of the coordinates they are placed in (the font
+                // of getFont() is scaled by the screen pixel ratio); the hit tests of the texts
+                // (CurveWidgetPrivate::isNearbyKeyFrameText()) use the same box
+                const int textHeight = _curveWidget->getWidgetFontHeight();
 
 
                 //draw the derivatives lines
@@ -460,12 +470,11 @@ CurveGui::drawCurve(int curveIndex,
                     QString leftDerivStr = QString::fromUtf8("l: %1").arg(std::floor( (key.getLeftDerivative() * rounding) + 0.5 ) / rounding);
                     QString rightDerivStr = QString::fromUtf8("r: %1").arg(std::floor( (key.getRightDerivative() * rounding) + 0.5 ) / rounding);
                     double yLeftWidgetCoord = _curveWidget->toWidgetCoordinates(0, isSelected->leftTan.second).y();
-                    yLeftWidgetCoord += (m.height() + 4);
+                    yLeftWidgetCoord += (textHeight + 4);
 
                     double yRightWidgetCoord = _curveWidget->toWidgetCoordinates(0, isSelected->rightTan.second).y();
-                    yRightWidgetCoord += (m.height() + 4);
+                    yRightWidgetCoord += (textHeight + 4);
 
-                    glColor4f(1., 1., 1., 1.);
                     glCheckFramebufferError();
                     _curveWidget->renderText( isSelected->leftTan.first, _curveWidget->toZoomCoordinates(0, yLeftWidgetCoord).y(),
                                               leftDerivStr, keyText, _curveWidget->getFont() );
@@ -478,11 +487,17 @@ CurveGui::drawCurve(int curveIndex,
                     QString coordStr = QString::fromUtf8("x: %1, y: %2");
                     coordStr = coordStr.arg(x).arg(y);
                     double yWidgetCoord = _curveWidget->toWidgetCoordinates( 0, key.getValue() ).y();
-                    yWidgetCoord += (m.height() + 4);
-                    glColor4f(1., 1., 1., 1.);
+                    yWidgetCoord += (textHeight + 4);
                     glCheckFramebufferError();
                     _curveWidget->renderText( x, _curveWidget->toZoomCoordinates(0, yWidgetCoord).y(),
                                               coordStr, keyText, _curveWidget->getFont() );
+                }
+                // the derivative handles: the colour of the selected key for a single key (white, black in a light theme),
+                // that of the derivative lines for several
+                if (singleKey) {
+                    glColor4f(selectedKey, selectedKey, selectedKey, 1.f);
+                } else {
+                    glColor4f(1., 0.35, 0.35, 1.);
                 }
                 glPointSize(7.f * screenPixelRatio);
                 glBegin(GL_POINTS);

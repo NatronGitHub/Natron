@@ -57,6 +57,7 @@ What can be undone
 In the Node Graph:
   creating, deleting, moving, renaming, enabling and disabling nodes;
   connecting and disconnecting them, inserting and extracting a node;
+  replacing a node;
   pasting nodes; creating a group from a selection and expanding a group;
   de-cloning nodes; auto-arranging nodes; resizing a backdrop.
 
@@ -73,9 +74,11 @@ In the Viewer:
   :ref:`Crop <net.sf.openfx.CropPlugin>`; editing :ref:`Roto <fr.inria.built-in.Roto>` and
   :ref:`RotoPaint <fr.inria.built-in.RotoPaint>` shapes and strokes (drawing
   a shape or a stroke, adding, moving and removing points, moving tangents and
-  feathers, transforming a selection, opening or closing a curve), and adding
-  or removing :ref:`Tracker <fr.inria.built-in.Tracker>` tracks. These
-  changes are recorded in the history of the node's properties panel.
+  feathers, transforming a selection, opening or closing a curve), and adding,
+  removing and editing :ref:`Tracker <fr.inria.built-in.Tracker>` tracks (each
+  drag, each press of an arrow key, even held down, and each button is one
+  step). These changes are recorded in the history of the node's properties
+  panel.
 
 In the Curve Editor and the Dope Sheet:
   moving, adding, deleting and pasting keyframes, scaling them, changing
@@ -95,11 +98,23 @@ Limits
   :doc:`getstarted-environment-color`), and changes to the Preferences
   (:menuselection:`Edit --> Preferences...`, in the :menuselection:`Natron`
   menu on macOS).
+- Tracking is not recorded. If you undo or redo a change of a track that you
+  made before tracking, the frames tracked since stay as they are, also those
+  that the change had set or cleared. The frame where the tracking started and
+  the keyframes of the pattern keep the position that you gave: a change made
+  there is undone. To remove the tracked frames, use **Clear Animation** in the
+  Viewer toolbar. If you undo **Clear Animation**, track again with the same
+  result, then redo it, it clears the tracked frames too; undo brings them
+  back. Changing a track while it is being tracked, or undoing or redoing a
+  change of it, stops the tracking.
 - Changes made by Python scripts are only recorded when the script makes them
   inside an undo group (``with app.undoGroup("..."):``, see
   :meth:`App.undoGroup() <NatronEngine.App.undoGroup>`): they then become a
-  single step of the history. Changes made outside an undo group cannot be
-  undone.
+  single step of the history, except the keyframes of the pattern of a track,
+  which the undo of a group leaves as they are. Changes made outside an undo
+  group cannot be undone, except the edits of tracks made by the buttons of the
+  Tracker (``trigger()``), which are steps of the history of its properties
+  panel.
 - The history is not saved with the project. When you open a project, its
   history is empty.
 - When a Python script deletes a node or one of its parameters, when a node

@@ -585,14 +585,12 @@ class ParametricChanges_RAII
     std::vector<KnobParametricPtr> _knobs;
 
 public:
-    explicit ParametricChanges_RAII(const KnobsVec& knobs)
+    // knobs: the parametric knobs of the effect (KnobHolder::getParametricKnobs())
+    explicit ParametricChanges_RAII(const std::vector<KnobParametricPtr>& knobs)
     {
-        for (const KnobIPtr& knob : knobs) {
-            KnobParametricPtr parametric = std::dynamic_pointer_cast<KnobParametric>(knob);
-            if (parametric) {
-                parametric->beginCurvesChanges();
-                _knobs.push_back(parametric);
-            }
+        for (const KnobParametricPtr& parametric : knobs) {
+            parametric->beginCurvesChanges();
+            _knobs.push_back(parametric);
         }
     }
 
@@ -1313,6 +1311,11 @@ OfxEffectInstance::tryInitializeOverlayInteracts()
         interactDesc.describe(/*bitdepthPerComponent=*/ 8, /*hasAlpha=*/ false);
         OfxParamOverlayInteractPtr overlayInteract( new OfxParamOverlayInteract( knob.get(), interactDesc, effectInstance(), *it ) );
         knob->setCustomInteract(overlayInteract);
+        if ( knob->getHolder() != this ) {
+            // the knob of an embedded decoder or encoder, which its Read or Write node holds (setCustomInteract() told
+            // the node): this effect lists it too
+            onKnobCustomInteractChanged();
+        }
         overlayInteract->createInstanceAction();
     }
 } // OfxEffectInstance::tryInitializeOverlayInteracts
@@ -2618,14 +2621,72 @@ OfxEffectInstance::isIdentity(double time,
 } // isIdentity
 
 // OFX after 1.5.1 (openfx main, ofxCore.h): "kOfxStatUnlicensed: OfxStatus returned indicating that the plug-in is
-// unlicensed". Natron does not set kOfxImageEffectPropBehaviourWhenUnlicensed, so a plug-in should then render a
-// watermarked image and return kOfxStatOK ("If kOfxImageEffectPropBehaviourWhenUnlicensed is not set [...] plug-in
-// should render an image (typically watermarked or a placeholder) and return kOfxStatOK", ofxImageEffect.h). An action
-// that returns kOfxStatUnlicensed anyway failed: say why, instead of a generic error (#1142).
+// unlicensed". kOfxActionCreateInstance that returns it failed, and so did a render action with kOfxUnlicensedFail
+// (acceptUnlicensedRender()): say why, instead of a generic error (#1142).
 QString
 OfxEffectInstance::unlicensedMessage() const
 {
     return tr("The plug-in %1 is not licensed.").arg( QString::fromUtf8( getPluginLabel().c_str() ) );
+}
+
+namespace {
+// The value of kOfxImageEffectPropBehaviourWhenUnlicensed of the render action that runs on this thread (1:
+// kOfxUnlicensedContinue, 0: kOfxUnlicensedFail), -1 outside: set by UnlicensedBehaviourScope. A render action may
+// render other nodes on its thread (the images it fetches), whose actions have their own scopes.
+thread_local int tUnlicensedRenderContinued = -1;
+
+// Sets tUnlicensedRenderContinued for the duration of a render action, and restores the outer value
+class UnlicensedBehaviourScope
+{
+public:
+    explicit UnlicensedBehaviourScope(bool continued)
+        : _outer(tUnlicensedRenderContinued)
+    {
+        tUnlicensedRenderContinued = continued ? 1 : 0;
+    }
+
+    ~UnlicensedBehaviourScope()
+    {
+        tUnlicensedRenderContinued = _outer;
+    }
+
+    UnlicensedBehaviourScope(const UnlicensedBehaviourScope&) = delete;
+    UnlicensedBehaviourScope& operator=(const UnlicensedBehaviourScope&) = delete;
+
+private:
+    const int _outer;
+};
+} // anonymous namespace
+
+bool
+OfxEffectInstance::isUnlicensedRenderContinuedInAction() const
+{
+    return (tUnlicensedRenderContinued >= 0) ? (tUnlicensedRenderContinued == 1) : isUnlicensedRenderContinuedOfRender();
+}
+
+// Natron sets kOfxImageEffectPropBehaviourWhenUnlicensed in the inArgs of kOfxImageEffectActionBeginSequenceRender
+// and kOfxImageEffectActionRender (OfxImageEffectInstance::getBehaviourWhenUnlicensed()) to continued, the value that
+// the action read once before it ran (isUnlicensedRenderContinuedInAction(): the preference when the render of the
+// frame started, or for the BeginSequenceRender of a sequential render, when it is called), so that a change of the
+// preference during the action doesn't change how its status is read. With
+// kOfxUnlicensedContinue (the default), "plug-in should render an image (typically watermarked or a placeholder) and
+// return kOfxStatUnlicensed, which allows the host to (for example) warn the user, or fail an offline render"
+// (ofxImageEffect.h, OFX after 1.5.1): the action rendered, kOfxStatUnlicensed becomes kOfxStatOK, and the node
+// remembers it, so that a render to disk downstream warns (Node::setRenderedUnlicensed(),
+// DefaultScheduler::onRenderStopped()) (#1142). With kOfxUnlicensedFail, the plug-in "should return
+// kOfxStatUnlicensed and may do this without any rendering, because it knows the host will fail the render": it is
+// returned unchanged, a failure (unlicensedMessage()). Other statuses are returned unchanged.
+static OfxStatus
+acceptUnlicensedRender(OfxStatus stat,
+                       Node& node,
+                       bool continued)
+{
+    if ( (stat != kOfxStatUnlicensed) || !continued ) {
+        return stat;
+    }
+    node.setRenderedUnlicensed();
+
+    return kOfxStatOK;
 }
 
 StatusEnum
@@ -2645,6 +2706,8 @@ OfxEffectInstance::beginSequenceRender(double first,
 
     OfxStatus stat;
     unsigned int mipmapLevel = scale.toMipmapLevel();
+    // read once: told to the plug-in, and used to read its status (acceptUnlicensedRender())
+    const bool continued = isUnlicensedRenderContinuedOfRender();
     {
         ClipsThreadStorageSetter clipSetter(effectInstance(),
                                             view,
@@ -2656,12 +2719,14 @@ OfxEffectInstance::beginSequenceRender(double first,
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
         const ActionPreferencesLocker preferencesLocker(&_imp->preferencesLock);
+        const UnlicensedBehaviourScope unlicensedScope(continued);
         stat = effectInstance()->beginRenderAction(first, last, step,
                                                    interactive, scale.toOfxPointD(),
                                                    isSequentialRender, isRenderResponseToUserInteraction,
                                                    isOpenGLRender, oglData, draftMode, view);
     }
 
+    stat = acceptUnlicensedRender(stat, *getNode(), continued);
     if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {
         if ( (stat == kOfxStatUnlicensed) && !getNode()->hasPersistentMessage() ) {
             setPersistentMessage( eMessageTypeError, unlicensedMessage().toStdString() );
@@ -2720,7 +2785,8 @@ OfxEffectInstance::unconnectedRequiredClip() const
 
     for (int i = 0; i < maxInputs; ++i) {
         const OfxClipInstance* clip = getClipCorrespondingToInput(i);
-        if ( clip && !clip->getConnected() && !clip->getIsOptional() && !clip->getIsMask() ) {
+        // a mask too: a mask that is not optional is required, and its checkbox can't turn it off (Node::isMaskEnabled())
+        if ( clip && !clip->getConnected() && !clip->getIsOptional() ) {
             return clip;
         }
     }
@@ -2742,8 +2808,13 @@ OfxEffectInstance::render(const RenderActionArgs& args)
     const OfxClipInstance* unconnected = unconnectedRequiredClip();
     if (unconnected) {
         if ( !getNode()->hasPersistentMessage() ) {
-            setPersistentMessage( eMessageTypeError, tr("Cannot render: the required input %1 is not connected.")
-                                  .arg( QString::fromUtf8( unconnected->getLabel().c_str() ) ).toStdString() );
+            const QString label = QString::fromUtf8( unconnected->getLabel().c_str() );
+            // a required mask that is connected reads unconnected when its channel is None (Node::isMaskEnabled())
+            const bool maskOnNone = unconnected->getIsMask() && getInput( unconnected->getInputNb() );
+            setPersistentMessage( eMessageTypeError, ( maskOnNone ?
+                                                       tr("Cannot render: the required mask %1 is connected, but its channel is None.") :
+                                                       tr("Cannot render: the required input %1 is not connected.") )
+                                  .arg(label).toStdString() );
         }
 
         return eStatusFailed;
@@ -2841,27 +2912,15 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         // action (RenderSession), and the inputs are uploaded by clipLoadTexture (OfxClipInstance::loadTexture())
         OpenGLRenderScope* glScope = args.useOpenGL ? OpenGLRenderScope::current() : nullptr;
         // the output image of an OpenGL render, released when the action ends, also on an exception
-        struct ImageReference
-        {
-            OFX::Host::ImageEffect::Image* image = nullptr;
-            ImageReference() = default;
-            ImageReference(const ImageReference&) = delete;
-            ImageReference& operator=(const ImageReference&) = delete;
-            ~ImageReference()
-            {
-                if (image) {
-                    image->releaseReference();
-                }
-            }
-        } glOutput;
+        ImageReference glOutput;
         if (args.useOpenGL) {
             assert( glScope && glScope->ok() );
-            glOutput.image = ( glScope && glScope->ok() ) ? _imp->outputClip->getImage( (OfxTime)args.time, nullptr ) : nullptr;
-            if (!glOutput.image) {
+            glOutput.reset( ( glScope && glScope->ok() ) ? _imp->outputClip->getImage( (OfxTime)args.time, nullptr ) : nullptr );
+            if (!glOutput) {
                 return eStatusFailed;
             }
             try {
-                glScope->setOutput( *glOutput.image, ofxRoI, getNode()->isGLFinishRequiredBeforeRender() );
+                glScope->setOutput( *glOutput, ofxRoI, getNode()->isGLFinishRequiredBeforeRender() );
             } catch (const std::exception& e) {
                 // the output texture can't be created (out of OpenGL memory, even without the context's idle
                 // textures, or no texture format for the output image, e.g. two components): render again without
@@ -2886,15 +2945,28 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             if (!cpuOutput) {
                 return eStatusFailed;
             }
-            if ( !gpuSession->setOutput(*_imp->outputClip, cpuOutput, ofxRoI) ) {
-                // out of GPU memory, or no API image for the output: render again without the API
-                qDebug() << getScriptName_mt_safe().c_str() << gpuApiName( gpuSession->api() )
-                         << "render: no output image - rendering without it";
+            // (the session takes the reference to cpuOutput, also when it throws: GPURenderSession::setOutputKept())
+            QString why = QString::fromUtf8("no output image");
+            try {
+                if ( gpuSession->setOutput(*_imp->outputClip, cpuOutput, ofxRoI) ) {
+                    why.clear();
+                }
+            } catch (const std::exception& e) {
+                // no host memory for its copy (a std::bad_alloc), as OpenGL's setOutput() above
+                why = QString::fromUtf8( e.what() );
+            }
+            if ( !why.isEmpty() ) {
+                // out of GPU or host memory, or no API image for the output: render again without the API
+                qDebug() << getScriptName_mt_safe().c_str() << gpuApiName( gpuSession->api() ) << "render:"
+                         << qUtf8Printable(why) << "- rendering without it";
 
                 return eStatusOutOfMemory;
             }
         }
 
+        // read once: told to the plug-in, and used to read its status (acceptUnlicensedRender())
+        const bool continued = isUnlicensedRenderContinuedOfRender();
+        const UnlicensedBehaviourScope unlicensedScope(continued);
         stat = _imp->effect->renderAction( (OfxTime)args.time,
                                            field,
                                            ofxRoI,
@@ -2907,17 +2979,18 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                                            args.view,
                                            viewsCount,
                                            ofxPlanes );
-        if (glOutput.image) {
+        stat = acceptUnlicensedRender(stat, *getNode(), continued);
+        if (glOutput) {
             if ( glScope->session().inputFailed() || glScope->contextLost() ) {
                 // An input couldn't be given as a texture (#1945), or the context was lost after a fetch: render again
                 // without OpenGL, whatever the action returned (the plug-in rendered with a black input)
-                setThreadLocalOpenGLInputTextureFailed();
+                setThreadLocalGPUInputFailed();
             } else if (stat == kOfxStatOK) {
-                // NATRON_GPU_RENDER_LOG=1 or NATRON_OPENGL_RENDER_LOG=1: a line per OpenGL render action, to check that a
-                // render used OpenGL (e.g. NatronRenderer on Natron-Tests' GPU projects)
-                logGPURender( GPUApi::OpenGL, getScriptName_mt_safe(), args.time, glScope->session().context().info().renderer );
                 try {
                     glScope->session().readOutput();
+                    // NATRON_GPU_RENDER_LOG=1 or NATRON_OPENGL_RENDER_LOG=1: a line per OpenGL render action, to check
+                    // that a render used OpenGL (e.g. NatronRenderer on Natron-Tests' GPU projects)
+                    logGPURender( GPUApi::OpenGL, getScriptName_mt_safe(), args.time, glScope->session().context().info().renderer );
                 } catch (const std::exception& e) {
                     qDebug() << getScriptName_mt_safe().c_str() << "OpenGL render:" << e.what() << "- rendering on the CPU";
                     stat = kOfxStatErrMemory;
@@ -2928,7 +3001,7 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             if ( gpuSession->failed() ) {
                 // an image couldn't be copied to or from the API: render again without it, whatever the action
                 // returned
-                setThreadLocalOpenGLInputTextureFailed();
+                setThreadLocalGPUInputFailed();
             } else if (stat == kOfxStatOK) {
                 if ( gpuSession->readOutput() ) {
                     logGPURender( gpuSession->api(), getScriptName_mt_safe(), args.time, gpuSession->deviceName() );
@@ -2980,10 +3053,11 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         QString err;
         if (stat == kOfxStatErrImageFormat) {
             err = tr("Bad image format was supplied by %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
+        } else if (stat == kOfxStatUnlicensed) {
+            // with kOfxUnlicensedFail (acceptUnlicensedRender())
+            err = unlicensedMessage();
         } else if (stat == kOfxStatErrMemory) {
             err = tr("Out of memory!");
-        } else if (stat == kOfxStatUnlicensed) {
-            err = unlicensedMessage();
         } else if ( !aborted() ) {
             // A plug-in may stop a render that the host aborted (abort() returns "1 if the effect should
             // abort whatever processing it is doing", ofxImageEffect.h) with kOfxStatFailed: not an error.
@@ -3561,7 +3635,7 @@ OfxEffectInstance::knobChanged(KnobI* k,
     // the control points that the action sets: one change of each parametric param, after the action
     std::unique_ptr<ParametricChanges_RAII> parametricChanges;
     if (callsPlugin) {
-        parametricChanges = std::make_unique<ParametricChanges_RAII>( getKnobs_mt_safe() );
+        parametricChanges = std::make_unique<ParametricChanges_RAII>( getParametricKnobs() );
     }
     if (recursionLevel == 1) {
         SET_CAN_SET_VALUE(true);

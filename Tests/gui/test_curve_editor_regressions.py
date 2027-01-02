@@ -1,6 +1,7 @@
 # Regression tests of the Curve Editor bugs fixed by https://github.com/NatronGitHub/Natron/pull/2326 and by the later
 # pull requests of https://github.com/NatronGitHub/Natron/issues/2316 (the GUI test suite). Each check names the bug
 # it guards; the functional tests of the Curve Editor are test_curve_editor_*.py.
+# NatronGuiTest: timeout 300 (95 to 100 s on a 4-core Linux host under Xvfb, Debug -O1: 17 checks)
 import NatronEngine
 import NatronGuiTest
 from natrontest import *
@@ -399,6 +400,28 @@ def check_removed_animation_hides_the_row():
     gen.destroy()
 
 
+def check_new_key_shown_after_hidden_selection():
+    """A new key of a parameter of another node was not shown when the only selected rows were hidden (those of a
+    parameter that lost its keys): the Curve Editor took them for a selection, and selected neither the new row nor
+    its curve."""
+    a = generator(par_keys=((10, 1.0),))
+    show(a, a.getParam("par"))
+    a.getParam("par").deleteValueAtTime(10, 0)  # its rows are hidden, and stay selected
+    wait_idle()
+    b = generator()
+    open_settings_panel(b)
+    show_tab("CurveEditor")
+    b.getParam("par").setValueAtTime(2.0, 20, 0)
+    wait_idle()
+    NatronGuiTest.sendKey(CE, "Ctrl+A")
+    wait_idle()
+    sel = NatronGuiTest.getCurveEditorSelection()
+    check([(k["curve"], k["time"]) for k in sel] == [("par", 20.0)],
+          "after a key of %s, Select All selects %r: its curve is not shown" % (b.getLabel(), sel))
+    a.destroy()
+    b.destroy()
+
+
 def check_frame_expression_curves():
     """F and A framed the keyframes only: the curve of an expression stayed out of view (without keyframes, or with
     keyframes elsewhere), and a value of the expression that is not finite must not break the framing."""
@@ -443,8 +466,7 @@ def lookup_chain():
     """A grey Constant into a ColorLookup into Viewer1, whose master curve maps 1 to 0.5 (the viewer shows about
     0.4): the Constant, the ColorLookup, its lookupTable parameter, and the canvas position of the centre of the
     image."""
-    require_plugin(CONSTANT)
-    require_plugin(COLORLOOKUP)
+    require_plugin(CONSTANT, COLORLOOKUP)
     constant = app.createNode(CONSTANT)
     constant.getParam("color").set(0.8, 0.8, 0.8, 1.)
     lookup = app.createNode(COLORLOOKUP)
@@ -550,6 +572,7 @@ run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check
             check_keyframe_fields_one_undo_step_per_session, check_keyframe_fields_escape, check_export_end_value_tooltip,
             check_drags_one_undo_step_each, check_box_transforms_one_undo_step_each,
             check_click_on_an_expression_curve, check_expression_field_one_undo_step,
-            check_removed_animation_hides_the_row, check_frame_expression_curves, check_frame_far_from_the_origin,
+            check_removed_animation_hides_the_row, check_new_key_shown_after_hidden_selection,
+            check_frame_expression_curves, check_frame_far_from_the_origin,
             check_parametric_panel_forgets_its_undo_stack,
             check_pen_up_drags_end_their_blocks, check_parametric_paste_ends_its_block])

@@ -4,7 +4,7 @@
 # Read node moves it (its Starting Time), dragging its left or right end trims it (First and Last Frame);
 # dragging the clip of a TimeOffset changes its offset, and the clip of a FrameRange its range. Each edit is
 # undone and redone. N renames the node of the selected clip, as in the node graph: a click elsewhere keeps the typed
-# name, with one undo step.
+# name, with one undo step; a name that Natron refuses renames nothing and adds no undo step.
 import os
 import shutil
 import tempfile
@@ -18,9 +18,7 @@ DS = "dopeSheetEditor"
 TREE = "DopeSheetHierarchy"
 
 require_ocio()
-require_plugin("fr.inria.openfx.ReadPNG")
-for p in ("net.sf.openfx.timeOffset", "net.sf.openfx.FrameRange", "net.sf.openfx.Retime"):
-    require_plugin(p)
+require_plugin("fr.inria.openfx.ReadPNG", "net.sf.openfx.timeOffset", "net.sf.openfx.FrameRange", "net.sf.openfx.Retime")
 
 tmp = tempfile.mkdtemp(prefix="natron-dope-sheet-clips-")
 try:
@@ -172,5 +170,24 @@ try:
     check(frame_range.getLabel() == label, "undo of the rename in the Dope Sheet: %r" % frame_range.getLabel())
     redo(DS)
     check(frame_range.getLabel() == "RangeRenamed", "redo of the rename in the Dope Sheet: %r" % frame_range.getLabel())
+
+    # a name that Natron refuses (the script name of another node) shows why, renames nothing and adds no undo step
+    # (the Dope Sheet's step passes on the obsolete flag of the refused rename)
+    click(DS, 13, range_y)
+    dialog = open_rename_dialog(DS)
+    field = dialog.findChild(QtWidgets.QLineEdit)
+    field.selectAll()
+    type_text(field, read.getScriptName())
+    stack0 = NatronGuiTest.getUndoStack(DS)
+    NatronGuiTest.clearDialogLog()
+    NatronGuiTest.setDialogAnswers(["ok"])
+    press_key(field, "Return")
+    wait_until(lambda: not rename_dialogs(), 5.0)
+    log = NatronGuiTest.getDialogLog()
+    check(len(log) == 1 and log[0]["type"] == "dialog", "the name of the Read: the dialogs shown %r" % (log,))
+    check(frame_range.getLabel() == "RangeRenamed", "the name of the Read renamed the FrameRange: %r"
+          % frame_range.getLabel())
+    check(NatronGuiTest.getUndoStack(DS) == stack0, "the name of the Read, refused: the undo stack of the Dope Sheet "
+          "went from %r to %r" % (stack0, NatronGuiTest.getUndoStack(DS)))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

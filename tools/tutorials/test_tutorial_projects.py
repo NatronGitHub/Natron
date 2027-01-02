@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests of make_tutorial_projects.py, check_tutorial_project.py and of set_params, check_params, set_curve,
-check_curve, set_keys, check_keys, set_colorspace, check_colorspace and the clear_project_path splice of the User
+check_curve, set_keys, check_keys, set_colorspace, check_colorspace, finish_project and load_project of the User
 Guide's Documentation/source/guide/tutorial_project.py, without Natron.
 
 A fake NatronRenderer (a Python script) stands for Natron: it runs the generators with Python, and
@@ -13,15 +13,18 @@ Run from anywhere:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import os
 import random
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_tutorial_project as check  # noqa: E402  # pyright: ignore[reportMissingImports]  (next to this file)
@@ -56,11 +59,15 @@ OWN_ZIP = textwrap.dedent("""\
     with open('own.ntp', 'wb') as f:
         f.write(b'not published: only the zip file is')
     """)
-# the folder where it runs, saved in the project (as Natron#3097 does for [Project])
+# the folder where it runs, saved in the project (as Natron 2.5 does for [Project])
 LEAKS_CWD = "import os\nwith open('leak.ntp', 'wb') as f:\n    f.write(os.getcwd().encode())\n"
 FAILS = "raise SystemExit('cannot create the node')\n"
 UNLOADABLE = "with open('broken.ntp', 'wb') as f:\n    f.write(b'UNLOADABLE')\n"
 NO_PROJECT = "with open('notes.txt', 'w') as f:\n    f.write('no project')\n"
+# saves the SOURCE_DATE_EPOCH that it gets, as NatronRenderer saves its time in a project
+SAVES_EPOCH = "import os\nwith open('epoch.ntp', 'w') as f:\n    f.write(os.environ['SOURCE_DATE_EPOCH'])\n"
+# 2026-12-31 08:00:01 UTC (an odd second: a zip file entry holds even seconds)
+EPOCH = 1798704001
 
 
 def write(path: str, text: str) -> None:
@@ -221,7 +228,7 @@ class FindGeneratorsTest(unittest.TestCase):
 
 
 class WriteZipTest(unittest.TestCase):
-    """write_zip: the same files give the same zip file, folders included."""
+    """write_zip: the same files give the same zip file, folders included, its entries dated by the epoch."""
 
     def test_reproducible(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -230,13 +237,82 @@ class WriteZipTest(unittest.TestCase):
             write(os.path.join(folder, "footage", "02_3c", ".keep"), "")
             os.makedirs(os.path.join(folder, "empty"))
             first, second = os.path.join(tmp, "1.zip"), os.path.join(tmp, "2.zip")
-            make.write_zip(folder, first)
+            make.write_zip(folder, first, EPOCH)
             os.utime(os.path.join(folder, "a.ntp"), (0, 0))
-            make.write_zip(folder, second)
+            os.chmod(os.path.join(folder, "a.ntp"), 0o600)
+            make.write_zip(folder, second, EPOCH)
             with open(first, "rb") as f1, open(second, "rb") as f2:
                 self.assertEqual(f1.read(), f2.read())
             with zipfile.ZipFile(first) as z:
                 self.assertEqual(z.namelist(), ["a.ntp", "empty/", "footage/", "footage/02_3c/", "footage/02_3c/.keep"])
+                for info in z.infolist():
+                    self.assertEqual(info.date_time, (2026, 12, 31, 8, 0, 0), info.filename)
+                    self.assertEqual(info.create_system, 3, info.filename)
+                self.assertEqual(z.getinfo("a.ntp").external_attr >> 16, 0o100644)
+
+    def test_dates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(os.path.join(tmp, "out", "a.ntp"), "x")
+            archive = os.path.join(tmp, "a.zip")
+            make.write_zip(os.path.join(tmp, "out"), archive, EPOCH + 86400)
+            with zipfile.ZipFile(archive) as z:
+                self.assertEqual(z.getinfo("a.ntp").date_time, (2027, 1, 1, 8, 0, 0))
+            # before 1980, which a zip file can't hold: 1980-01-01
+            make.write_zip(os.path.join(tmp, "out"), archive, 0)
+            with zipfile.ZipFile(archive) as z:
+                self.assertEqual(z.getinfo("a.ntp").date_time, (1980, 1, 1, 0, 0, 0))
+
+
+def git(folder: str, *args: str, epoch: int = EPOCH) -> str:
+    """Runs git in a folder, with a fixed identity and a given commit time, and returns its output."""
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@example.com", GIT_AUTHOR_DATE="@%d +0100" % epoch,
+               GIT_COMMITTER_DATE="@%d +0100" % epoch, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    return subprocess.run(["git", "-C", folder] + list(args), env=env, check=True, capture_output=True,
+                          text=True).stdout
+
+
+class EpochTest(unittest.TestCase):
+    """environment_epoch and commit_epoch: SOURCE_DATE_EPOCH if it is set, else the generator's commit time."""
+
+    def test_variable(self):
+        for value, epoch in ((" 1234 ", 1234), ("", None), ("4354819198", make.ZIP_LAST)):
+            with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": value}):
+                self.assertEqual(make.environment_epoch(), epoch)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SOURCE_DATE_EPOCH", None)
+            self.assertIsNone(make.environment_epoch())
+        # only ASCII digits, as Natron reads it
+        for value in ("-1", "1e9", "soon", "\u0663", "\u00b2"):
+            with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": value}):
+                with self.assertRaisesRegex(ValueError, "is not a number of seconds"):
+                    make.environment_epoch()
+        # past the last date of a zip file entry
+        for value in ("4354819199", "99999999999999999999"):
+            with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": value}):
+                with self.assertRaisesRegex(ValueError, "is past 2107-12-31 23:59:58 UTC"):
+                    make.environment_epoch()
+
+    def test_commit_time(self):
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": os.path.dirname(root)}):
+            generator = os.path.join(root, "doc", "tutorial", "make_a.py")
+            write(generator, "")
+            with self.assertRaisesRegex(ValueError, "git gives no commit time for .*: set SOURCE_DATE_EPOCH"):
+                make.commit_epoch(generator)
+            git(root, "init", "-q")
+            with self.assertRaisesRegex(ValueError, "git gives no commit time for .*: set SOURCE_DATE_EPOCH"):
+                make.commit_epoch(generator)
+            git(root, "add", ".")
+            git(root, "commit", "-q", "-m", "a")
+            # a later commit that doesn't change the generator keeps its time
+            write(os.path.join(root, "doc", "tutorial", "page.md"), "")
+            git(root, "add", ".")
+            git(root, "commit", "-q", "-m", "b", epoch=EPOCH + 1000)
+            self.assertEqual(make.commit_epoch(generator), EPOCH)
+            # a generator that is not committed yet: the time of HEAD
+            write(os.path.join(root, "doc", "tutorial", "make_new.py"), "")
+            self.assertEqual(make.commit_epoch(os.path.join(root, "doc", "tutorial", "make_new.py")), EPOCH + 1000)
 
 
 class RunAllTest(unittest.TestCase):
@@ -250,6 +326,9 @@ class RunAllTest(unittest.TestCase):
         os.chmod(self.renderer, os.stat(self.renderer).st_mode | stat.S_IXUSR)
         self.root = os.path.join(self.tmp.name, "openfx-misc")
         self.dest = os.path.join(self.tmp.name, "dest")
+        patch = mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": str(EPOCH)})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def generator(self, rel: str, body: str) -> None:
         write(os.path.join(self.root, rel), body)
@@ -286,6 +365,59 @@ class RunAllTest(unittest.TestCase):
         self.assertRegex(problems[3], r"none.zip: no .ntp file in it")
         # the generator that passed is still published
         self.assertEqual(sorted(n for n in os.listdir(self.dest) if n.endswith(".zip")), ["good.zip"])
+
+    def test_commit_time(self):
+        # without SOURCE_DATE_EPOCH: the commit time of the generator, and an error outside a git checkout
+        del os.environ["SOURCE_DATE_EPOCH"]
+        os.environ["GIT_CEILING_DIRECTORIES"] = self.tmp.name
+        self.generator("A/tutorial/make_epoch.py", SAVES_EPOCH)
+        other = os.path.join(self.tmp.name, "openfx-io")
+        write(os.path.join(other, "B", "tutorial", "make_good.py"), GOOD)
+        git(self.root, "init", "-q")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "a")
+        problems = make.run_all(self.renderer, [self.root, other], self.dest, [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertRegex(problems[0], r"^git gives no commit time for .*make_good.py \(.*\): set SOURCE_DATE_EPOCH$")
+        with zipfile.ZipFile(os.path.join(self.dest, "epoch.zip")) as z:
+            # the generator got it, and the entries are dated by it
+            self.assertEqual(z.read("epoch.ntp"), str(EPOCH).encode())
+            self.assertEqual(z.getinfo("epoch.ntp").date_time, (2026, 12, 31, 8, 0, 0))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "good.zip")))
+
+    def test_two_runs(self):
+        """An unchanged generator gives the same zip file again: later, elsewhere, after another commit."""
+        del os.environ["SOURCE_DATE_EPOCH"]
+        self.generator("A/tutorial/make_epoch.py",
+                       SAVES_EPOCH + "os.mkdir('footage')\nopen('README.txt', 'w').close()\n")
+        git(self.root, "init", "-q")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "a")
+        digests = []
+        for n, zone in enumerate(("UTC", "Asia/Tokyo")):
+            with mock.patch.dict(os.environ, {"TZ": zone}):
+                self.dest = os.path.join(self.tmp.name, "dest%d" % n)
+                self.assertEqual(self.run_all(), [])
+            with open(os.path.join(self.dest, "epoch.zip"), "rb") as f:
+                digests.append(hashlib.sha256(f.read()).hexdigest())
+            self.generator("README.md", "change %d" % n)
+            git(self.root, "add", ".")
+            git(self.root, "commit", "-q", "-m", "b", epoch=EPOCH + 86400)
+        self.assertEqual(digests[0], digests[1])
+
+    def test_bad_variable(self):
+        # an error, once for both roots, and no generator runs: not a traceback
+        self.generator("A/tutorial/make_good.py", GOOD)
+        other = os.path.join(self.tmp.name, "openfx-io")
+        write(os.path.join(other, "B", "tutorial", "make_good2.py"), GOOD)
+        for value, message in (("1e9", "is not a number of seconds"), ("4354819199", "is past 2107-12-31")):
+            with self.subTest(value=value):
+                os.environ["SOURCE_DATE_EPOCH"] = value
+                self.dest = os.path.join(self.tmp.name, "dest-" + value)
+                problems = make.run_all(self.renderer, [self.root, other], self.dest, [])
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(message, problems[0])
+                self.assertEqual(sorted(os.listdir(self.dest)), ["logs", "tutorials.txt"])
 
     def test_same_zip_name(self):
         self.generator("A/tutorial/make_good.py", GOOD)
@@ -507,9 +639,11 @@ class SetColorspaceTest(unittest.TestCase):
         self.assertTrue(tutorial_project.colorspace_option_is("Curves/Rec 709 Curve", "Rec 709 Curve"))
         self.assertTrue(tutorial_project.colorspace_option_is("sRGB", "sRGB"))
         self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB / REC.709 D65", "sRGB"))
-        # a slash of the name is a division slash in the menu, or a slash in openfx-io builds before ade68a5f
-        for option in ("Spaces/Linear sRGB \u2215 REC.709 D65", "Spaces/Linear sRGB / REC.709 D65"):
-            self.assertTrue(tutorial_project.colorspace_option_is(option, "Linear sRGB / REC.709 D65"))
+        # a slash of the name is a division slash in the menu; a plain slash there would be a family
+        self.assertTrue(tutorial_project.colorspace_option_is("Spaces/Linear sRGB \u2215 REC.709 D65",
+                                                              "Linear sRGB / REC.709 D65"))
+        self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB / REC.709 D65",
+                                                               "Linear sRGB / REC.709 D65"))
         self.assertFalse(tutorial_project.colorspace_option_is("Spaces/Linear sRGB \u2215 REC.709 D65", "REC.709 D65"))
         self.assertFalse(tutorial_project.colorspace_option_is("Curves/Rec 709 Curve", "709 Curve"))
 
@@ -662,53 +796,76 @@ class CurveAndKeysTest(unittest.TestCase):
             tutorial_project.set_keys(self.node, "translate", ((1, (1.0, 2.0, 3.0)),))
 
 
-class ClearProjectPathTest(unittest.TestCase):
-    """tutorial_project.clear_project_path: the [Project] folder emptied in a binary .ntp file, or nothing to do."""
+class HelperPathsParam(HelperParam):
+    """The projectPaths parameter: one string."""
 
-    PATHS = b"<Name>OCIO</Name><Value></Value><Name>Project</Name><Value>/p</Value>"
+    def __init__(self, value: str):
+        super().__init__()
+        self.values = [value]
+
+
+class HelperApp:
+    """An app that saves the names of its nodes and loads itself."""
+
+    def __init__(self, paths: str):
+        self.params = {"projectPaths": HelperPathsParam(paths), "outputFormat": HelperChoiceParam()}
+        self.params["outputFormat"].set("over")
+        self.nodes: list[str] = []
+
+    def getProjectParam(self, name: str):  # noqa: N802
+        return self.params.get(name)
+
+    def saveProjectAs(self, path: str, _format) -> bool:  # noqa: N802
+        """Saves the name of each node, one per line, and keeps the previous file as .~1~."""
+        if os.path.exists(path):
+            os.replace(path, path + ".~1~")
+        write(path, "".join(name + "\n" for name in self.nodes))
+        return True
+
+    def loadProject(self, _path: str):  # noqa: N802
+        return self
+
+    def projectLoadedWithErrors(self) -> bool:  # noqa: N802
+        return False
+
+    def getChildren(self) -> list:  # noqa: N802
+        return []
+
+
+class SaveAndLoadTest(unittest.TestCase):
+    """tutorial_project.start_project, finish_project and load_project."""
+
+    PATHS = "<Name>OCIO</Name><Value>%s</Value><Name>Project</Name><Value>%s</Value>"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.target = os.path.join(self.tmp.name, "p.ntp")
+        engine = mock.MagicMock(ChoiceParam=HelperChoiceParam)
+        sys.modules["NatronEngine"] = engine
+        self.addCleanup(sys.modules.pop, "NatronEngine", None)
 
-    def clear(self, data: bytes) -> bytes:
-        """Runs clear_project_path on a file that holds data, and returns the file's new content."""
-        with open(self.target, "wb") as f:
-            f.write(data)
-        tutorial_project.clear_project_path(self.target)
-        with open(self.target, "rb") as f:
-            return f.read()
+    def test_finish(self):
+        """The nodes made after the first save are saved; only a backup of its own is removed."""
+        for had_backup in (False, True):
+            with self.subTest(had_backup=had_backup):
+                app = HelperApp(self.PATHS % ("/opt/ocio", "/p"))
+                if had_backup:
+                    write(self.target + ".~1~", "the user's")
+                self.assertEqual(tutorial_project.start_project(app, self.target), had_backup)
+                app.nodes.append("Read1")
+                tutorial_project.finish_project(app, self.target, had_backup)
+                with open(self.target, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), "Read1\n")
+                self.assertEqual(os.path.exists(self.target + ".~1~"), had_backup)
 
-    def test_encode_length(self):
-        """Lengths are a byte count then the little-endian magnitude."""
-        self.assertEqual(tutorial_project.encode_length(0), b"\x00")
-        self.assertEqual(tutorial_project.encode_length(66), b"\x01\x42")
-        self.assertEqual(tutorial_project.encode_length(300), b"\x02\x2c\x01")
-
-    def test_empties_project(self):
-        """The string and its length are replaced, the rest is kept."""
-        empty = tutorial_project.EMPTY_PATHS
-        self.assertEqual(self.clear(b"head" + tutorial_project.encode_length(len(self.PATHS)) + self.PATHS + b"tail"),
-                         b"head" + tutorial_project.encode_length(len(empty)) + empty + b"tail")
-
-    def test_checks_the_length(self):
-        """A projectPaths string without its length before it stops."""
-        with self.assertRaises(SystemExit):
-            self.clear(b"x" + self.PATHS)
-
-    def test_without_project(self):
-        """A file with no [Project] entry, as Natron now saves, is kept."""
-        data = b"head\x01\x20<Name>OCIO</Name><Value></Value>tail"
-        self.assertEqual(self.clear(data), data)
-
-    def test_stops_on_other_entries(self):
-        """Two projectPaths strings, or a [Project] entry of another form."""
-        one = tutorial_project.encode_length(len(self.PATHS)) + self.PATHS
-        for data in (one + one, b"<Name>OCIO</Name><Value>/a</Value><Name>Project</Name><Value>/p</Value>"):
-            with self.subTest(data=data):
-                with self.assertRaises(SystemExit):
-                    self.clear(data)
+    def test_load_checks_project(self):
+        """load_project stops when Natron did not set [Project] again."""
+        app = HelperApp(self.PATHS % ("", "/p"))
+        self.assertIs(tutorial_project.load_project(app, self.target, "over"), app)
+        for paths in (self.PATHS % ("", ""), "<Name>OCIO</Name><Value></Value>"):
+            with self.subTest(paths=paths), self.assertRaisesRegex(SystemExit, r"\[Project\] is not set"):
+                tutorial_project.load_project(HelperApp(paths), self.target, "over")
 
 
 if __name__ == "__main__":

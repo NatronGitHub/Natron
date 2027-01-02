@@ -69,6 +69,9 @@ public:
 
     virtual ~NodeGraphSimpleTextItem();
 
+    // whether paint() leaves the text out: in the navigator, or too small in the node graph's view
+    bool isTextTooSmall() const;
+
     virtual void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) OVERRIDE FINAL;
 };
 

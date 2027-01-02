@@ -1,6 +1,7 @@
 # Helpers shared by the GUI tests (Natron --test test_*.py); see Documentation/source/devel/guitesting.rst.
 # The test script directory is on sys.path, so a test does "from natrontest import *".
 import ctypes
+import ctypes.util
 import gc
 import importlib
 import math
@@ -23,15 +24,26 @@ natron = NatronGui.natron
 GENERATOR = "net.natron.test.Generator"  # fills its output with 0.5 (Tests/OfxTestPlugin)
 
 
-def require_plugin(pluginID):
-    """Skip the test if the plug-in is not available (e.g. openfx-misc is not on OFX_PLUGIN_PATH).
+def require_plugin(*plugin_ids):
+    """Skip the test if one of the plug-ins is not available (e.g. openfx-misc is not on OFX_PLUGIN_PATH, or a PyPlug
+    not on NATRON_PLUGIN_PATH).
 
-    A missing test plug-in (net.natron.test.*) fails the test under ctest, which puts them on OFX_PLUGIN_PATH.
+    A missing test plug-in fails the test under ctest, which puts them on the paths: an OFX one (net.natron.test.*) on
+    OFX_PLUGIN_PATH, a PyPlug (fr.natron.test.*, Tests/data/pyplugs) on NATRON_PLUGIN_PATH. The plug-ins are checked in
+    order: the first one missing fails or skips the test.
     """
-    if pluginID not in natron.getPluginIDs():
-        check(not (pluginID.startswith("net.natron.test.") and os.environ.get("NATRON_TESTS_OFX_PLUGIN_BINARY")),
-              "test plug-in %s not found: the build of Tests/OfxTestPlugin is broken" % pluginID)
-        NatronGuiTest.skip("plug-in %s not found (OFX_PLUGIN_PATH=%s)" % (pluginID, os.environ.get("OFX_PLUGIN_PATH", "")))
+    available = natron.getPluginIDs()
+    for plugin_id in plugin_ids:
+        if plugin_id in available:
+            continue
+        check(not (plugin_id.startswith("net.natron.test.") and os.environ.get("NATRON_TESTS_OFX_PLUGIN_BINARY")),
+              "test plug-in %s not found: the build of Tests/OfxTestPlugin is broken" % plugin_id)
+        check(not (plugin_id.startswith("fr.natron.test.") and os.environ.get("NATRON_PLUGIN_PATH")),
+              "test PyPlug %s not found on NATRON_PLUGIN_PATH=%s: it doesn't load"
+              % (plugin_id, os.environ.get("NATRON_PLUGIN_PATH")))
+        NatronGuiTest.skip("plug-in %s not found (OFX_PLUGIN_PATH=%s, NATRON_PLUGIN_PATH=%s)"
+                           % (plugin_id, os.environ.get("OFX_PLUGIN_PATH", ""),
+                              os.environ.get("NATRON_PLUGIN_PATH", "")))
 
 
 def require_ocio():
@@ -142,13 +154,74 @@ def wait_until(predicate, timeout, step=lambda: NatronGuiTest.waitIdle(0.2)):
     return True
 
 
+def _settings_panels(node):
+    """The settings panels (Natron::NodeSettingsPanel) named for node: their name is its fully qualified name."""
+    name = node.getScriptName()
+    return find_widgets(lambda w: w.metaObject().className() == "Natron::NodeSettingsPanel"
+                        and (w.objectName() == name or w.objectName().endswith("." + name)))
+
+
+def process(seconds):
+    """Processes the events for seconds without waiting until the GUI is idle (e.g. during a playback, which never
+    is)."""
+    qt_core = qt_modules()[0]
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        qt_core.QCoreApplication.processEvents(qt_core.QEventLoop.AllEvents, 50)
+        time.sleep(0.01)
+
+
+def check_playback_runs(app, what, timeout=5.0):
+    """Fails unless a playback runs: the current frame changes within timeout seconds."""
+    frame = app.timelineGetTime()
+    check(wait_until(lambda: app.timelineGetTime() != frame, timeout, step=lambda: process(0.05)),
+          "%s: no playback runs (the frame stays %r for %g s)" % (what, frame, timeout))
+
+
+def check_playback_stopped(app, what, timeout=10.0):
+    """Fails unless the playback stops within timeout seconds: the GUI is idle, and the frame stays the same."""
+    check(NatronGuiTest.waitIdle(timeout), "%s: the playback did not stop" % what)
+    frame = app.timelineGetTime()
+    process(0.5)
+    check(app.timelineGetTime() == frame,
+          "%s: the playback still runs (frame %r, then %r)" % (what, frame, app.timelineGetTime()))
+
+
+def park_pointer():
+    """With the real focus, puts the real pointer where no widget takes the keyboard focus from it: over the main
+    window's menu bar, or on macOS (whose menu bar is the system's) at the top left corner of the screen, in the system
+    menu bar. Inside Natron the focus follows the mouse, and a widget that appears under the real pointer, wherever an
+    earlier test left it, gets a real Enter and the focus (e.g. a new viewer), which a test that moves the mouse with
+    the harness's events doesn't expect."""
+    qt_core, qt_gui, qt_widgets = qt_modules()
+    windows = find_widgets(lambda w: w.metaObject().className() == "Natron::Gui")
+    check(len(windows) == 1, "main windows: %r" % windows)
+    bar = windows[0].menuBar()
+    if bar.isVisible() and not bar.isNativeMenuBar():
+        # (right of its last menu)
+        point = bar.mapToGlobal(qt_core.QPoint(bar.width() - 5, bar.height() // 2))
+    else:
+        point = qt_gui.QGuiApplication.primaryScreen().geometry().topLeft()
+    qt_gui.QCursor.setPos(point)
+    process(0.3)
+
+
 def open_settings_panel(node):
-    """Opens the settings panel of node, as the Return key does in the node graph."""
+    """Opens the settings panel of node, as the Return key does in the node graph.
+
+    A viewer has no settings panel: Return shows its tab. Fails if no panel of node is shown then (Return opens the
+    panel of the selected node only when it is the only one).
+    """
     app = natron.getGuiInstance(0)
     app.clearSelection()
     app.selectNode(node, True)
     NatronGuiTest.sendKey("NodeGraph", "Return")
     wait_idle()
+    if node.getPluginID() == "fr.inria.built-in.Viewer":
+        return
+    check(any(not p.isHidden() for p in _settings_panels(node)),
+          "Return in the node graph did not open the settings panel of %s (selected: %r)"
+          % (node.getScriptName(), [n.getScriptName() for n in app.getSelectedNodes()]))
 
 
 def close_settings_panel(node):
@@ -202,10 +275,88 @@ def pane_widgets():
     return [w for w in all_widgets() if w.metaObject().className() == "Natron::TabWidget"]
 
 
+def give_room(widget, share=0.75, width_share=None):
+    """Gives the docked pane that contains widget share of the height of the window (the vertical splitter it is in),
+    and width_share (if given) of its width (the horizontal splitter around that one), as drags of the splitters'
+    handles do.
+
+    The default layout shares the height of the main window between the viewers' pane and the Node Graph's, and its
+    width between them and the Properties bin: on a small screen (the macOS CI runner's is 1024x768, against
+    1280x1024 under Xvfb on Linux) a viewer is then about 160 pixels high, where shapes and overlays of a few hundred
+    pixels of the image cover each other, and the node graph shows a few nodes. A test that needs room in one of them
+    calls this first (see give_viewer_room() and give_graph_room()).
+    """
+    QtCore, _, QtWidgets = qt_modules()
+    child = widget
+    while child is not None and child.metaObject().className() != "Natron::TabWidget":
+        child = child.parentWidget()
+    check(child is not None, "%s is in no pane" % widget.objectName())
+    shares = {QtCore.Qt.Vertical: share, QtCore.Qt.Horizontal: width_share}
+    while child is not None and not child.isWindow():
+        splitter = child.parentWidget()
+        if isinstance(splitter, QtWidgets.QSplitter) and shares.get(splitter.orientation()) is not None:
+            sizes = splitter.sizes()
+            total = sum(sizes)
+            mine = int(total * shares[splitter.orientation()])
+            index = splitter.indexOf(child)
+            others = max(1, len(sizes) - 1)
+            splitter.setSizes([mine if i == index else (total - mine) // others for i in range(len(sizes))])
+            shares[splitter.orientation()] = None  # the innermost splitter of each orientation
+        child = splitter
+    wait_idle()
+
+
+def give_viewer_room(name="Viewer1", share=0.75, width_share=None):
+    """Gives the pane of the viewer share of the height of the window, and width_share of its width if given (see
+    give_room()); fit_viewer() after it fits the image to the new size."""
+    viewers = [w for w in all_widgets() if w.metaObject().className() == "Natron::ViewerTab" and w.objectName() == name]
+    check(len(viewers) == 1, "%d viewer tabs named %s" % (len(viewers), name))
+    give_room(viewers[0], share, width_share)
+
+
+def give_graph_room(share=0.75, width_share=None):
+    """Gives the pane of the node graph of the project share of the height of the window, and width_share of its
+    width if given (see give_room())."""
+    graphs = [w for w in all_widgets() if w.metaObject().className() == "Natron::NodeGraph" and w.isVisible()]
+    check(len(graphs) == 1, "%d node graphs shown" % len(graphs))
+    give_room(graphs[0], share, width_share)
+
+
 def fit_viewer(name="Viewer1"):
     """Fit the image in the viewer (the F key)."""
     NatronGuiTest.sendKey(name, "F")
     wait_idle()
+
+
+def align_viewer(name, size, x, y, full_name=None):
+    """Zoom the viewer out to 1 / size (a power of 2), centred within a pixel of (x, y), multiples of size, so that each
+    widget pixel covers one pixel of the image's mipmap level, size x size canvas units, whatever the viewer's size.
+
+    The position of a mouse event is that of a widget pixel, several canvas units in a zoomed-out viewer, and the colours
+    are read from the mipmap level. After F (fit_viewer()), the zoom depends on the size of the viewer, thus on the
+    screen, and the pixel picked may be the one next to the pixel aimed at. In an aligned viewer, a click picks the pixel
+    of the level that contains the point, whose centre is pixel_center(), and a drag between multiples of size picks the
+    average of the pixels between them. This is for square pixels: with another pixel aspect ratio, a pixel of the level
+    is size x the ratio wide.
+    full_name is the fully qualified name of a Viewer that is in a Group.
+    """
+    wait_idle()
+    ui = natron.getGuiInstance(0).getViewer(full_name or name)
+    width, height = NatronGuiTest.getWidgetPosition(name, x, y)[2:]
+    # 1 / 64 of a pixel off the edges: a rounding error there would change the pixels of a rectangle
+    offset = size / 64.0
+    # just below 1 / size: a rounding error above it would select the mipmap level before
+    ui.setZoom((1.0 - 1e-9) / size)
+    ui.setCenter(x + offset + (size / 2.0 if width % 2 else 0.0), y + offset + (size / 2.0 if height % 2 else 0.0))
+    wait_idle()
+    pos = ui.canvasToWidget(x + offset, y + offset)
+    check(all(abs(p - round(p)) < 1e-4 for p in pos),
+          "%s (%dx%d, zoom %r) is not aligned: %r" % (name, width, height, ui.getZoom(), pos))
+
+
+def pixel_center(x, size):
+    """The centre of the pixel of size canvas units that contains x."""
+    return (math.floor(x / float(size)) + 0.5) * size
 
 
 def displayed_red(x, y, viewer="Viewer1"):
@@ -279,6 +430,30 @@ def click(target, x, y, button="left", modifiers=""):
     wait_idle()
 
 
+def graph_menu_items(x, y):
+    """Opens the right-click menu of the Node Graph at x, y, and closes it: {item text: enabled}, submenus included."""
+    QtWidgets = qt_modules()[2]
+    items = {}
+
+    def handler(title, text, className):
+        del title, text, className  # unused
+        menu = QtWidgets.QApplication.activePopupWidget()
+        actions = list(menu.actions())
+        while actions:
+            a = actions.pop(0)
+            if a.menu() is not None:
+                actions += list(a.menu().actions())
+            elif not a.isSeparator():
+                items[a.text().replace("&", "")] = a.isEnabled()
+        menu.close()
+        return None
+
+    NatronGuiTest.setDialogAnswers([handler])
+    click("NodeGraph", x, y, button="right")  # the menu runs in the press
+    NatronGuiTest.setDialogAnswers([])
+    return items
+
+
 def open_tab_dialog(answers=()):
     """Press Tab in the node graph; return the node creation dialog.
 
@@ -331,6 +506,19 @@ def undo(target="NodeGraph"):
 def redo(target="NodeGraph"):
     """The redo shortcut in target (Edit > Redo), then wait."""
     NatronGuiTest.sendKey(target, redo_shortcut())
+    wait_idle()
+
+
+def held(nodes, action):
+    """Runs action() with nodes, and the nodes upstream of them, held as being rendered, then releases them and waits
+    (no wait while they are held: a held node counts as being rendered). A node in a Group is given by its fully
+    qualified name."""
+    try:
+        for node in nodes:
+            NatronGuiTest.holdRenderingOf(node if isinstance(node, str) else node.getScriptName())
+        action()
+    finally:
+        NatronGuiTest.holdRenderingOfNewNodes(False)  # releases them
     wait_idle()
 
 
@@ -440,6 +628,15 @@ def delete_object(obj):
     _shiboken().delete(obj)
 
 
+def forget_wrappers(objs):
+    """Drops the PySide wrappers of objects that are not QObjects (e.g. QTreeWidgetItem), before Qt deletes them:
+    PySide is not told of their deletion, and would give their stale wrapper to the next object made at the same
+    address (e.g. a node: "selectNode(QTreeWidgetItem, bool)")."""
+    for obj in objs:
+        if _shiboken().isValid(obj):
+            _shiboken().invalidate(obj)
+
+
 def alive(widget):
     """Whether the C++ object of a PySide wrapper still exists."""
     return _shiboken().isValid(widget)
@@ -508,9 +705,18 @@ def param_field(param_name, class_name="SpinBox", dimension=0, count=None):
 
 
 def click_param_field(param_name, class_name="SpinBox", dimension=0, count=None):
-    """A click in the middle of a parameter's field (see param_field()), as the user does: it gets the focus."""
+    """A click in the middle of a parameter's field (see param_field()), as the user does: it gets the focus. With the
+    real focus, the click goes through the window system (penEvent(windowSystem=True)): Qt gives the click focus only
+    for a click of the window system, and the harness's own events are not, so the field would get the focus only
+    from the mouse coming over it, which a field keeping the focus prevents."""
     w = param_field(param_name, class_name, dimension, count)
-    click(w.objectName(), w.width() / 2.0, w.height() / 2.0)
+    x, y = w.width() / 2.0, w.height() / 2.0
+    if synthetic_focus():
+        click(w.objectName(), x, y)
+    else:
+        for kind, button in (("move", "none"), ("press", "left"), ("release", "left")):
+            NatronGuiTest.penEvent(w.objectName(), kind, x, y, button=button, windowSystem=True)
+        wait_idle()
     return w
 
 
@@ -601,10 +807,8 @@ def set_field(widget, text):
 
 def settings_panel(node):
     """The settings panel (Natron::NodeSettingsPanel) of node, by its fully qualified name."""
-    name = node.getScriptName()
-    panels = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeSettingsPanel"
-                          and (w.objectName() == name or w.objectName().endswith("." + name)))
-    check(len(panels) == 1, "the settings panel of %s: %r" % (name, [p.objectName() for p in panels]))
+    panels = _settings_panels(node)
+    check(len(panels) == 1, "the settings panel of %s: %r" % (node.getScriptName(), [p.objectName() for p in panels]))
     return panels[0]
 
 
@@ -679,17 +883,34 @@ def click_page(node, label):
                         and _has_ancestor(w, lambda a: a.metaObject().className() == "Natron::NodeSettingsPanel"
                                           and a.objectName() == panel.objectName()))
     check(len(bars) >= 1, "no pages in the panel of %s" % node.getScriptName())
-    bar = bars[0]
-    labels = [bar.tabText(i) for i in range(bar.count())]
-    check(label in labels, "no page %r in the panel of %s: %r" % (label, node.getScriptName(), labels))
+    # the bar of the pages, not the bar of a group shown as tabs
+    tab_labels = [[bar.tabText(i) for i in range(bar.count())] for bar in bars]
+    found = [i for i in range(len(bars)) if label in tab_labels[i]]
+    check(found, "no page %r in the panel of %s: %r" % (label, node.getScriptName(), tab_labels))
+    check(len(found) == 1, "%d tab bars have the page %r in the panel of %s: %r"
+          % (len(found), label, node.getScriptName(), tab_labels))
+    bar = bars[found[0]]
+    labels = tab_labels[found[0]]
     center = bar.tabRect(labels.index(label)).center()
     mouse_click(bar, center.x(), center.y())
     wait_idle()
     check(bar.currentIndex() == labels.index(label), "the click did not show the page %r" % label)
 
 
-def undo_action_text():
-    """The text of Edit > Undo (the name of the undo step of the active undo stack, e.g. "Undo Move node(s)")."""
+def find_action(actions, text):
+    """The action named text (without its &) among actions and their menus, or None."""
+    for a in actions:
+        if a.text().replace("&", "") == text:
+            return a
+        if a.menu() is not None:
+            found = find_action(a.menu().actions(), text)
+            if found is not None:
+                return found
+    return None
+
+
+def undo_action():
+    """The Edit > Undo action (that of the active undo stack): trigger() undoes, with the focus where it is."""
     QtCore, QtGui, QtWidgets = qt_modules()
     undo_keys = QtGui.QKeySequence(QtGui.QKeySequence.Undo)
     windows = find_widgets(lambda w: w.metaObject().className() == "Natron::Gui")
@@ -700,8 +921,13 @@ def undo_action_text():
         if a.menu() is not None:
             actions += a.menu().actions()
         elif undo_keys in a.shortcuts() or a.shortcut() == undo_keys:
-            return a.text().replace("&", "")
+            return a
     raise AssertionError("no Edit > Undo action")
+
+
+def undo_action_text():
+    """The text of Edit > Undo (the name of the undo step of the active undo stack, e.g. "Undo Move node(s)")."""
+    return undo_action().text().replace("&", "")
 
 
 def find_widget(name):
@@ -795,6 +1021,60 @@ def show_tab(objectName):
     raise AssertionError("no tab %s in the panes" % objectName)
 
 
+def show_tab_labelled(label):
+    """Make the tab labelled label (e.g. "Curve Editor") the current tab of its pane, without showing the tabs before
+    it (show_tab() shows each tab of the pane in turn until it finds its widget)."""
+    QtWidgets = qt_modules()[2]
+    app = natron.getGuiInstance(0)
+    for w in pane_widgets():
+        pane = app.getTabWidget(w.objectName())
+        if pane is None:
+            continue
+        for bar in w.findChildren(QtWidgets.QTabBar):
+            for i in range(bar.count()):
+                if bar.tabText(i) == label:
+                    pane.setCurrentIndex(i)
+                    wait_idle()
+                    return pane
+    raise AssertionError("no tab labelled %s in the panes" % label)
+
+
+# the tree, the view and the splitter of the editors whose tree widths the sync of the viewer keeps the same
+SYNCED_EDITORS = {"Curve Editor": ("CurveEditorTree", "CurveEditorCurves"),
+                  "Dope Sheet": ("DopeSheetHierarchy", "DopeSheetView")}
+
+
+def check_tree_sync_on_first_show(first, second):
+    """With the sync button of the viewer on, the editor second (a tab label of SYNCED_EDITORS), shown for the first
+    time, gets the tree width given to the tree of first, and its curves or keyframes the rest of its width: a tab
+    never shown has no width, and the view of second got none (collapsed, it stayed so)."""
+    QtWidgets = qt_modules()[2]
+    gen = natron.getGuiInstance(0).createNode(GENERATOR)
+    gen.getParam("par").setValueAtTime(1.0, 10)
+    open_settings_panel(gen)
+    show_tab_labelled(first)
+    click("viewerTripleSync", 5, 5)
+    check(find_widget("viewerTripleSync").isChecked(), "the click did not check the sync button")
+    # a drag of the handle of first's tree, with the sync on
+    tree = find_widget(SYNCED_EDITORS[first][0])
+    splitter = tree.parentWidget()
+    while not isinstance(splitter, QtWidgets.QSplitter):
+        splitter = splitter.parentWidget()
+    total = sum(splitter.sizes())
+    splitter.setSizes([int(0.55 * total), total - int(0.55 * total)])
+    wait_idle()
+    width = splitter.sizes()[0]
+    show_tab_labelled(second)
+    tree2, view2 = (find_widget(n) for n in SYNCED_EDITORS[second])
+    print("%s %d wide, then %s: its tree %d wide, its view %d" % (first, width, second, tree2.width(), view2.width()))
+    check(view2.width() > 50, "%s, shown for the first time with the sync on, is %d pixels wide" % (view2.objectName(),
+                                                                                                      view2.width()))
+    check(abs(tree2.width() - width) <= 2, "the tree of %s, shown for the first time with the sync on, is %d pixels "
+          "wide, not %d as that of %s" % (second, tree2.width(), width, first))
+    check(abs(splitter.sizes()[0] - width) <= 2, "the tree of %s went from %d to %d pixels wide when %s was shown"
+          % (first, width, splitter.sizes()[0], second))
+
+
 def is_visible_in(target, x, y):
     """Whether the target coordinates (x, y) (e.g. a keyframe in the Curve Editor) are in the widget."""
     wx, wy, w, h = NatronGuiTest.getWidgetPosition(target, x, y)
@@ -847,12 +1127,41 @@ def key_frames(param, dimension=0):
     return keys
 
 
+def track_state(track):
+    """The state of a track of a Tracker: for each parameter and dimension, its keyframes, its value and its expression,
+    and the user keyframes."""
+    dimensions = {"enabled": 1, "motionModel": 1, "errorValue": 1}
+    ret = {"user keyframes": sorted(track.getUserKeyframes())}
+    for p in track.getParams():
+        name = p.getScriptName()
+        for d in range(dimensions.get(name, 2)):
+            value = p.getValue() if name in ("enabled", "motionModel") else p.getValue(d)
+            ret[name, d] = (key_frames(p, d), value, p.getExpression(d)[0])
+    return ret
+
+
+def pixels_per_unit(target, x, y, axis):
+    """The widget pixels per unit of the coordinates of the view target along an axis, near (x, y).
+
+    axis is 0 for x, 1 for y; the result is signed (y is down in the widget). getWidgetPosition() rounds to the pixel,
+    so the span grows until it covers at least 1000 pixels, which keeps the rounding error below 0.1 % at any zoom.
+    """
+    p0 = NatronGuiTest.getWidgetPosition(target, x, y)
+    span = 1.0
+    for _ in range(16):
+        dx, dy = (span, 0.0) if axis == 0 else (0.0, span)
+        p1 = NatronGuiTest.getWidgetPosition(target, x + dx, y + dy)
+        if abs(p1[axis] - p0[axis]) >= 1000:
+            return (p1[axis] - p0[axis]) / span
+        span *= 10.0
+    raise AssertionError("%s: no zoom along axis %d at (%g, %g): %r over %g units"
+                         % (target, axis, x, y, p1, span / 10.0))
+
+
 def curve_offset(target, t, v, dx, dy):
     """The curve coordinates of the point dx, dy pixels from (t, v) in the Curve Editor's view target (y down, as in
     the widget)."""
-    wx0, wy0, _, _ = NatronGuiTest.getWidgetPosition(target, t, v)
-    wx1, wy1, _, _ = NatronGuiTest.getWidgetPosition(target, t + 1.0, v + 1.0)
-    return t + dx / float(wx1 - wx0), v + dy / float(wy1 - wy0)
+    return t + dx / pixels_per_unit(target, t, v, 0), v + dy / pixels_per_unit(target, t, v, 1)
 
 
 def keyframe_fields_answer(edits, final_key):
@@ -883,12 +1192,13 @@ def keyframe_fields_answer(edits, final_key):
     return answer, shown
 
 
-def open_keyframe_fields(target, t, v, answer):
+def open_keyframe_fields(target, t, v, answer, dx=12, dy=10):
     """A double click on the text drawn under the right of the selected keyframe (or derivative handle) at (t, v) of
-    the Curve Editor's view target, which opens its fields, answered with answer (keyframe_fields_answer())."""
+    the Curve Editor's view target, dx pixels right of (t, v) and dy pixels under it, which opens its fields, answered
+    with answer (keyframe_fields_answer())."""
     NatronGuiTest.clearDialogLog()
     NatronGuiTest.setDialogAnswers([answer])
-    x, y = curve_offset(target, t, v, 12, 10)
+    x, y = curve_offset(target, t, v, dx, dy)
     double_click(target, x, y)
     wait_idle()
     check([d.get("answer") for d in NatronGuiTest.getDialogLog()] == ["handler"],
@@ -905,7 +1215,7 @@ DOPE_SHEET_HANDLE_WIDTH = 14
 
 def frames_per_pixel(target, y=0.0):
     """The frames per widget pixel of a view with a time axis (the Dope Sheet, the timeline, the Curve Editor)."""
-    return 1.0 / (NatronGuiTest.getWidgetPosition(target, 1, y)[0] - NatronGuiTest.getWidgetPosition(target, 0, y)[0])
+    return 1.0 / pixels_per_unit(target, 0.0, y, 0)
 
 
 def curve_file_dialog_fields(dialog):
@@ -1014,13 +1324,13 @@ def show_preferences_page(label):
     window = preferences_window()
     check(window is not None, "the Preferences window is not shown")
     for tree in window.findChildren(QtWidgets.QTreeWidget):
-        items = tree.findItems(label, QtCore.Qt.MatchExactly | QtCore.Qt.MatchRecursive) if tree.isVisible() else []
-        if items:
-            tree.scrollToItem(items[0])
-            center = tree.visualItemRect(items[0]).center()
+        rows = [index for text, index in tree_rows(tree) if text == label] if tree.isVisible() else []
+        if rows:
+            tree.scrollTo(rows[0])
+            center = tree.visualRect(rows[0]).center()
             mouse_click(tree.viewport(), center.x(), center.y())
             wait_idle()
-            check(tree.currentItem() is items[0], "the click did not show the %s page" % label)
+            check(tree.currentIndex() == rows[0], "the click did not show the %s page" % label)
             return
     check(False, "no %s page in the Preferences" % label)
 
@@ -1292,3 +1602,94 @@ class ScriptEditorOutput(object):
 
     def __exit__(self, *args):
         sys.stdout, sys.stderr = self.saved
+
+
+class XTest(object):
+    """Real key presses, pointer motions and clicks through the X server (XTest, X11 only), on a connection of its
+    own (display, with the Xlib functions in x11), as a keyboard and a mouse make them. The pointer is put back where
+    it was by close(): the next tests run in the same X server, where a pointer left over Natron's window would send
+    them real Enter events."""
+
+    def __init__(self):
+        self.x11 = ctypes.cdll.LoadLibrary(ctypes.util.find_library("X11") or "libX11.so.6")
+        self.xtst = ctypes.cdll.LoadLibrary(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+        x11 = self.x11
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XStringToKeysym.restype = ctypes.c_ulong
+        x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+        x11.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+                                      ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+                                      ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+                                      ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint)]
+        self.xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+        self.xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+        self.xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                                   ctypes.c_ulong]
+        self.display = x11.XOpenDisplay(None)
+        check(self.display, "XOpenDisplay failed")
+        self.root = x11.XDefaultRootWindow(self.display)
+        self.pointer = self.query_pointer()
+
+    def query_pointer(self):
+        """The pointer's position on the screen."""
+        x, y = ctypes.c_int(0), ctypes.c_int(0)
+        w = [ctypes.c_ulong(0), ctypes.c_ulong(0)]
+        i = [ctypes.c_int(0), ctypes.c_int(0)]
+        mask = ctypes.c_uint(0)
+        self.x11.XQueryPointer(self.display, self.root, ctypes.byref(w[0]), ctypes.byref(w[1]), ctypes.byref(x),
+                               ctypes.byref(y), ctypes.byref(i[0]), ctypes.byref(i[1]), ctypes.byref(mask))
+        return x.value, y.value
+
+    def keycode(self, name):
+        """The keycode of a key: an X keysym name ("Return", "Control_L", "plus") or one Latin-1 character ("e" or "E"
+        for E, "-"; "+" separates the keys of keys(), "plus" types it)."""
+        # (a Latin-1 character's keysym is its code, other characters' aren't; the names are case-sensitive, and the
+        # keycode of NoSymbol is an unused key)
+        if len(name) == 1:
+            check(ord(name) <= 0xff, "%r is not a Latin-1 character: give its X keysym name" % name)
+        keysym = ord(name.lower()) if len(name) == 1 else self.x11.XStringToKeysym(name.encode())
+        check(keysym, "no keysym for %r" % name)
+        code = self.x11.XKeysymToKeycode(self.display, keysym)
+        check(code, "no keycode for %r" % name)
+        return code
+
+    def keys(self, keys, wait=0.3):
+        """Types each key of keys, "Mod+Key" (see keycode()), as a keyboard does: the modifiers are pressed first and
+        released last; then processes the events for wait seconds."""
+        for k in keys:
+            codes = [self.keycode(n) for n in k.split("+")]
+            for c in codes:
+                self.xtst.XTestFakeKeyEvent(self.display, c, True, 0)
+            for c in reversed(codes):
+                self.xtst.XTestFakeKeyEvent(self.display, c, False, 0)
+        self.x11.XSync(self.display, 0)
+        process(wait)
+
+    def move_to(self, x, y):
+        """The pointer to (x, y) on the screen."""
+        self.xtst.XTestFakeMotionEvent(self.display, -1, x, y, 0)
+        self.x11.XSync(self.display, 0)
+
+    def move(self, widget, x, y):
+        """The pointer to (x, y) in widget."""
+        p = widget.mapToGlobal(qt_modules()[0].QPoint(int(x), int(y)))
+        self.move_to(p.x(), p.y())
+
+    def click(self, widget, x, y):
+        """A left click at (x, y) in widget: the pointer moved there, then the button pressed and released."""
+        self.move(widget, x, y)
+        process(0.2)
+        self.xtst.XTestFakeButtonEvent(self.display, 1, True, 0)
+        self.xtst.XTestFakeButtonEvent(self.display, 1, False, 0)
+        self.x11.XSync(self.display, 0)
+
+    def close(self):
+        """Puts the pointer back where it was, and closes the connection."""
+        self.move_to(*self.pointer)
+        self.x11.XCloseDisplay(self.display)

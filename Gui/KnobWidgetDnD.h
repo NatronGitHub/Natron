@@ -53,8 +53,8 @@ public:
 
 
     static KnobWidgetDnDPtr create(const KnobGuiPtr& knob,
-                                            int dimension,
-                                                   QWidget* widget);
+                                   int dimension,
+                                   QWidget* widget);
 
     ~KnobWidgetDnD();
 
@@ -71,8 +71,10 @@ public:
     bool drop(QDropEvent* e);
     void mouseEnter(QEvent* e);
     void mouseLeave(QEvent* e);
-    void focusOut();
-    void focusIn();
+    // the focus that a window deactivation or the knob's right-click menu takes from the widget, and gives back, keeps
+    // the user input given before it (focusIn() and focusOut() take the widget's focus event)
+    void focusOut(const QFocusEvent* e);
+    void focusIn(const QFocusEvent* e);
 
 private:
     void startDrag();

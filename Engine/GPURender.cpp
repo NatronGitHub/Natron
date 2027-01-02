@@ -47,51 +47,6 @@
 
 NATRON_NAMESPACE_ENTER
 
-const char*
-gpuApiName(GPUApi api)
-{
-    switch (api) {
-    case GPUApi::Metal:
-        return "Metal";
-    case GPUApi::CUDA:
-        return "CUDA";
-    case GPUApi::OpenCL:
-        return "OpenCL";
-    case GPUApi::OpenGL:
-        return "OpenGL";
-    }
-
-    return "";
-}
-
-const std::array<GPUApi, kGPUApiCount>&
-gpuApis()
-{
-    static const std::array<GPUApi, kGPUApiCount> apis = { { GPUApi::Metal, GPUApi::CUDA, GPUApi::OpenCL, GPUApi::OpenGL } };
-
-    return apis;
-}
-
-std::string
-gpuApiNames(GPUApiSet apis)
-{
-    std::vector<std::string> names;
-    for (GPUApi api : gpuApis()) {
-        if ( apis & gpuApiBit(api) ) {
-            names.push_back( gpuApiName(api) );
-        }
-    }
-    std::string ret;
-    for (std::size_t i = 0; i < names.size(); ++i) {
-        if (i > 0) {
-            ret += (i + 1 == names.size()) ? " or " : ", ";
-        }
-        ret += names[i];
-    }
-
-    return ret;
-}
-
 GPUSupport
 bufferApiSupport(GPUApi api,
                  const OFX::Host::Property::Set& props)
@@ -126,13 +81,14 @@ bufferApiSupport(GPUApi api,
 }
 
 GPUApiChoice
-chooseGPUApi(const std::array<GPUApiLevels, kGPUApiCount>& levels,
+chooseGPUApi(const GPUApiOrder& order,
+             const std::array<GPUApiLevels, kGPUApiCount>& levels,
              GPUApiSet excluded,
              bool canRenderOnCPU)
 {
     GPUApiChoice ret;
     std::optional<GPUApi> firstSupported;
-    for (GPUApi api : gpuApis()) {
+    for (GPUApi api : order.apis) {
         const GPUApiLevels& l = levels[static_cast<int>(api)];
         if (l.plugin == GPUSupport::None) {
             continue;
@@ -140,7 +96,7 @@ chooseGPUApi(const std::array<GPUApiLevels, kGPUApiCount>& levels,
         if (!firstSupported) {
             firstSupported = api;
         }
-        if ( (excluded & gpuApiBit(api)) == 0 && l.preferences && l.pluginSetting && l.project && l.node && l.device ) {
+        if ( (excluded & gpuApiBit(api)) == 0 && order.allows(api) && l.preferences && l.project && l.node && l.device ) {
             ret.api = api;
 
             return ret;
@@ -442,6 +398,12 @@ GPURenderSession::GPURenderSession(GPUApi api,
 {
 }
 
+void
+ImageReferenceRelease::operator()(OFX::Host::ImageEffect::Image* image) const
+{
+    image->releaseReference();
+}
+
 GPURenderSession::~GPURenderSession()
 {
     // (a derived class releases it after its HostSupport session: this is a backstop)
@@ -449,26 +411,10 @@ GPURenderSession::~GPURenderSession()
 }
 
 void
-GPURenderSession::keepOutput(OFX::Host::ImageEffect::Image* image,
-                             bool ok)
-{
-    OFX::Host::ImageEffect::Image* previous = _output;
-    _output = image;
-    _hasOutput = ok;
-    if (previous) {
-        previous->releaseReference();
-    }
-}
-
-void
 GPURenderSession::releaseOutput()
 {
     _hasOutput = false;
-    if (_output) {
-        OFX::Host::ImageEffect::Image* image = _output;
-        _output = nullptr;
-        image->releaseReference();
-    }
+    _output.reset();
 }
 
 GPUFrameResources::GPUFrameResources(Backends backends)
@@ -707,6 +653,7 @@ createGPUBufferBackend(GPUApi api)
 
 namespace {
 std::atomic<bool> gStartupLogging(false);
+std::atomic<bool> gRenderLogForTests(false);
 }
 
 void
@@ -748,6 +695,24 @@ logGPUMessage(GPUApi api,
 }
 
 bool
+probeGPUApi(GPUApiBackend& backend,
+            std::string* why)
+{
+    std::string reason;
+    const bool ok = backend.probe(&reason);
+
+    if (!ok) {
+        // (probe() logs the devices that it finds)
+        logGPUMessage( backend.api(), OFX::Host::LogLevel::Info, "not available: " + (reason.empty() ? std::string("no device") : reason) );
+    }
+    if (why) {
+        *why = reason;
+    }
+
+    return ok;
+}
+
+bool
 gpuRenderLogEnabled(GPUApi api)
 {
     static const bool all = [] {
@@ -761,7 +726,13 @@ gpuRenderLogEnabled(GPUApi api)
         return v && (std::string(v) == "1");
     }();
 
-    return all || ( (api == GPUApi::OpenGL) && gl );
+    return all || gRenderLogForTests || ( (api == GPUApi::OpenGL) && gl );
+}
+
+void
+setGPURenderLogForTests(bool enabled)
+{
+    gRenderLogForTests = enabled;
 }
 
 void
@@ -774,6 +745,21 @@ logGPURender(GPUApi api,
         return;
     }
     std::cerr << gpuApiName(api) << " render: " << node << " frame " << time << " (" << device << ")" << std::endl;
+}
+
+void
+logGPURenderFailed(GPUApi api,
+                   const std::string& node,
+                   double time,
+                   const GPUApiChoice* next)
+{
+    if ( !gpuRenderLogEnabled(api) ) {
+        return;
+    }
+    std::cerr << gpuApiName(api) << " render failed: " << node << " frame " << time << ", next: "
+              << (!next ? "none (the plug-in failed)" :
+                  next->api ? gpuApiName(*next->api) :
+                  next->cpu ? "CPU" : "none (this plug-in cannot render on the CPU)") << std::endl;
 }
 
 NATRON_NAMESPACE_EXIT

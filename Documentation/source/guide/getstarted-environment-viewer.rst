@@ -74,6 +74,12 @@ Previous / next frame           :kbd:`Ctrl` + mouse wheel
 Context menu                    Right-click
 ==============================  ==============================================
 
+A pan with the mouse isn't stopped by the edge of the screen: the cursor moves to
+the opposite edge, and the pan goes on. On macOS, on Wayland, with a tablet pen,
+and in most virtual machines and remote desktops, it stops at the edge: release
+the button and drag again. To make it always stop there, uncheck *Continue a pan
+of the viewer past the edge of the screen* in the Preferences.
+
 The **zoom** menu in the top toolbar shows the current zoom and offers preset
 levels. Next to it, the **lock** button synchronizes all the Viewers, so
 that they show the same part of the image, and the **fit** button does the
@@ -282,6 +288,12 @@ picker:
 - :kbd:`Ctrl` + left-click picks the color of one pixel (hold and drag to
   update it);
 - :kbd:`Ctrl+Shift` + left-drag picks the average color of a rectangle;
+- :kbd:`Ctrl+Alt` + left-click, or :kbd:`Ctrl+Alt+Shift` + left-drag for a
+  rectangle, picks from the input of the viewed node instead: the color that
+  the Viewer would show if the node were disabled. For example, pick the
+  white point of a **Grade** while viewing its result. For a node with
+  several inputs, this is the main one (**B** for a **Merge**); a **Group** or
+  a PyPlug counts as one node;
 - a left-click without modifier turns the picker off.
 
 The color picker also sets color parameters: in the properties panel of a

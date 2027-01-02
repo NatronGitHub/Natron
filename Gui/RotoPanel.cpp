@@ -75,6 +75,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiDefines.h"
 #include "Gui/GuiMacros.h"
+#include "Gui/KnobGuiContainerHelper.h" // UndoCommandRunning_RAII
 #include "Gui/Menu.h"
 #include "Gui/NodeGui.h"
 #include "Gui/NodeSettingsPanel.h"
@@ -183,6 +184,7 @@ private:
 
     RotoPanel* _roto;
     std::list<RemovedItem> _items;
+    bool _redone = false;
 };
 
 class AddLayerUndoCommand
@@ -240,6 +242,7 @@ private:
 
     RotoPanel* _roto;
     std::list<Item > _items;
+    bool _redone = false;
 };
 
 
@@ -291,6 +294,7 @@ private:
     RotoItemPtr _targetItem;
     RotoItemPtr _oldTargetItem;
     std::list<PastedItem > _pastedItems;
+    bool _redone = false;
 };
 
 
@@ -320,6 +324,7 @@ private:
 
     RotoPanel* _roto;
     DuplicatedItem _item;
+    bool _redone = false;
 };
 
 
@@ -1759,7 +1764,7 @@ RotoPanel::onItemDoubleClicked(QTreeWidgetItem* item,
                 color.setAlphaF(oc[3]);
                 dialog.setCurrentColor(color);
                 QObject::connect( &dialog, SIGNAL(currentColorChanged(QColor)), this, SLOT(onItemColorDialogEdited(QColor)) );
-                if ( dialog.exec() ) {
+                if ( GuiApplicationManager::execModalDialog(&dialog) ) {
                     color = dialog.selectedColor();
                     oc[0] = color.redF();
                     oc[1] = color.greenF();
@@ -1799,7 +1804,7 @@ RotoPanel::onItemDoubleClicked(QTreeWidgetItem* item,
                 color.setRgbF(shapeColor[0], shapeColor[1], shapeColor[2]);
                 dialog.setCurrentColor(color);
                 QObject::connect( &dialog, SIGNAL(currentColorChanged(QColor)), this, SLOT(onItemColorDialogEdited(QColor)) );
-                if ( dialog.exec() ) {
+                if ( GuiApplicationManager::execModalDialog(&dialog) ) {
                     color = dialog.selectedColor();
                     shapeColor[0] = color.redF();
                     shapeColor[1] = color.greenF();
@@ -2336,6 +2341,11 @@ RotoPanel::showItemMenu(QTreeWidgetItem* item,
     ///The base layer cannot be duplicated
     duplicateAct->setEnabled(it->rotoItem->getParentLayer() != NULL);
 
+    const QList<QAction*> actions = menu.actions();
+    for (QAction* action : actions) {
+        action->setShortcutVisibleInContextMenu(true); // as ActionWithShortcut
+    }
+
     menu.exec(globalPos);
 }
 
@@ -2652,6 +2662,8 @@ RemoveItemsUndoCommand::~RemoveItemsUndoCommand()
 void
 RemoveItemsUndoCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     for (std::list<RemovedItem>::iterator it = _items.begin(); it != _items.end(); ++it) {
         if (it->parentTreeItem) {
             it->parentTreeItem->addChild(it->treeItem);
@@ -2667,6 +2679,9 @@ RemoveItemsUndoCommand::undo()
 void
 RemoveItemsUndoCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
+
     if ( _items.empty() ) {
         return;
     }
@@ -2707,6 +2722,8 @@ AddLayerUndoCommand::~AddLayerUndoCommand()
 void
 AddLayerUndoCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     _treeItem->setHidden(true);
     if (_parentTreeItem) {
         _parentTreeItem->removeChild(_treeItem);
@@ -2720,6 +2737,8 @@ AddLayerUndoCommand::undo()
 void
 AddLayerUndoCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_firstRedoCalled);
+
     if (!_firstRedoCalled) {
         _layer = _roto->getContext()->addLayer();
         _parentLayer = _layer->getParentLayer();
@@ -2794,6 +2813,8 @@ createCustomWidgetRecursively(RotoPanel* panel,
 void
 DragItemsUndoCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     for (std::list<Item>::iterator it = _items.begin(); it != _items.end(); ++it) {
         assert(it->dropped->newParentItem);
         it->dropped->newParentItem->removeChild(it->dropped->dropped);
@@ -2819,6 +2840,9 @@ DragItemsUndoCommand::undo()
 void
 DragItemsUndoCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
+
     for (std::list<Item>::iterator it = _items.begin(); it != _items.end(); ++it) {
         it->oldParentItem->removeChild(it->dropped->dropped);
         if (it->oldParentLayer) {
@@ -2890,6 +2914,8 @@ PasteItemUndoCommand::~PasteItemUndoCommand()
 void
 PasteItemUndoCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     if (_mode == ePasteModeCopyToItem) {
         assert(_oldTargetItem);
         _roto->getContext()->deselect(_targetItem, RotoItem::eSelectionReasonOther);
@@ -2910,6 +2936,9 @@ PasteItemUndoCommand::undo()
 void
 PasteItemUndoCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
+
     if (_mode == ePasteModeCopyToItem) {
         Bezier* isBezier = dynamic_cast<Bezier*>( _targetItem.get() );
         RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>( _targetItem.get() );
@@ -2981,6 +3010,8 @@ DuplicateItemUndoCommand::~DuplicateItemUndoCommand()
 void
 DuplicateItemUndoCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
+
     _roto->getContext()->removeItem(_item.duplicatedItem, RotoItem::eSelectionReasonOther);
     _roto->getContext()->evaluateChange();
     setText( tr("Duplicate item(s) of %2").arg( QString::fromUtf8( _roto->getNodeName().c_str() ) ) );
@@ -2989,6 +3020,9 @@ DuplicateItemUndoCommand::undo()
 void
 DuplicateItemUndoCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
+
     _roto->getContext()->addItem(_item.item->getParentLayer(),
                                  0, _item.duplicatedItem, RotoItem::eSelectionReasonOther);
 

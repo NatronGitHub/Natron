@@ -252,7 +252,7 @@ Node::createRotoContextConditionnally()
         // node does without its internal nodes, so that createNode() returns null (#1828). After the context
         // is created: the destruction of a Roto or RotoPaint node needs it.
         const char* const requiredIDs[] = { PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT };
-        for (const char* id : requiredIDs) {
+        for (const char * id : requiredIDs) {
             try {
                 Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(id), -1, -1, false);
                 Q_UNUSED(plugin);
@@ -390,8 +390,8 @@ Node::getCurrentOpenGLRenderSupport() const
             // (a plug-in that needs OpenGL fails in renderRoI when the checks below don't allow it, with the reason)
             return pluginProp;
         }
-        // the plug-in's OpenGL switch in Preferences > Plug-ins
-        if ( !_imp->plugin->isOpenGLEnabled() ) {
+        // not used in the GPU API order of the node
+        if ( !getGPUApiOrder().allows(GPUApi::OpenGL) ) {
             return ePluginOpenGLRenderSupportNone;
         }
     }
@@ -404,8 +404,8 @@ Node::getCurrentOpenGLRenderSupport() const
         return ePluginOpenGLRenderSupportNone;
     }
 
-    // Ok still turned on, check the value of the GPU support knob in the Node page, and its OpenGL checkbox
-    if ( !isGPUApiAllowedByNode(GPUApi::OpenGL) ) {
+    // Ok still turned on, check the value of the GPU support knob in the Node page
+    if ( !isGPURenderingAllowedByNode() ) {
         return ePluginOpenGLRenderSupportNone;
     }
 
@@ -417,7 +417,7 @@ Node::getCurrentOpenGLRenderSupport() const
 }
 
 bool
-Node::isGPUApiAllowedByNode(GPUApi api) const
+Node::isGPURenderingAllowedByNode() const
 {
     // enableGPURendering: Enabled / Disabled / Disabled if background
     KnobChoicePtr gpuKnob = _imp->openglRenderingEnabledKnob.lock();
@@ -427,10 +427,74 @@ Node::isGPUApiAllowedByNode(GPUApi api) const
             return false;
         }
     }
-    // the API's checkbox (none: the plug-in has a parameter of that name, or doesn't declare the API)
-    KnobBoolPtr apiKnob = _imp->gpuApiKnobs[static_cast<int>(api)].lock();
 
-    return !apiKnob || apiKnob->getValue();
+    return true;
+}
+
+std::string
+Node::getGPUApiOrderList(GPUApiOrderLevel* level,
+                         bool inherited) const
+{
+    GPUApiOrderLevel l = GPUApiOrderLevel::Node;
+    std::string list;
+    KnobStringPtr knob = inherited ? KnobStringPtr() : _imp->gpuApiOrderKnob.lock();
+    if (knob) {
+        list = knob->getValue();
+    }
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    if (list.empty() && _imp->plugin) {
+        l = GPUApiOrderLevel::Plugin;
+        list = settings->getPluginGPUApiOrder( _imp->plugin->getPluginID().toStdString() );
+    }
+    if ( list.empty() ) {
+        l = GPUApiOrderLevel::Preferences;
+        list = settings->getGPUApiOrder();
+    }
+    if (level) {
+        *level = l;
+    }
+
+    return list;
+}
+
+GPUApiOrder
+Node::getGPUApiOrder() const
+{
+    const EffectInstancePtr effect = getEffectInstance(); // (a render thread: see getEffectInstance())
+
+    return GPUApiList::order( getGPUApiOrderList(), !effect || effect->canRenderOnCPU() );
+}
+
+QString
+Node::getGPUApisNotInOrderMessage() const
+{
+    const EffectInstancePtr effect = getEffectInstance();
+    if ( !_imp->plugin || !effect || effect->canRenderOnCPU() ) {
+        return QString();
+    }
+    GPUApiOrderLevel level;
+    const GPUApiOrder order = GPUApiList::order(getGPUApiOrderList(&level), false);
+    GPUApiSet missing = 0;
+    for (GPUApi api : gpuApis()) {
+        const bool supports = (api == GPUApi::OpenGL) ? (effect->supportsOpenGLRender() != ePluginOpenGLRenderSupportNone) :
+                              ( (_imp->plugin->getGPUSupport(api) != GPUSupport::None) && (effect->supportsGPURender(api) != GPUSupport::None) );
+        if ( supports && order.allows(api) ) {
+            return QString();
+        }
+        if ( supports && appPTR->getCurrentSettings()->isGPUApiAvailable(api) ) {
+            // (to add an API that this computer doesn't have would not help)
+            missing |= gpuApiBit(api);
+        }
+    }
+    if (!missing) {
+        return QString();
+    }
+    const QString where = (level == GPUApiOrderLevel::Node) ? tr("the GPU API Order of the node") :
+                          (level == GPUApiOrderLevel::Plugin) ? tr("the GPU API order of the plug-in (Preferences > Plug-ins)") :
+                          tr("the GPU API Order of Preferences > GPU Rendering");
+
+    return tr("%1 cannot render on the CPU, and %2 has no GPU API that it supports: add %3.")
+           .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ), where, QString::fromUtf8( gpuApiNames(missing).c_str() ) );
 }
 
 GPUApiLevels
@@ -450,9 +514,8 @@ Node::getGPUApiLevels(GPUApi api) const
         l.plugin = effect ? effect->supportsGPURender(api) : GPUSupport::None;
     }
     l.preferences = appPTR->getCurrentSettings()->isGPURenderingEnabled(api);
-    l.pluginSetting = _imp->plugin->isGPUApiEnabled(api);
     l.project = getApp() && getApp()->getProject()->isGPURenderingEnabledInProject();
-    l.node = isGPUApiAllowedByNode(api);
+    l.node = isGPURenderingAllowedByNode();
 
     return l;
 }
@@ -474,6 +537,24 @@ Node::hasOpenGLContextAttachFailed() const
     QMutexLocker k(&_imp->pluginsPropMutex);
 
     return _imp->openGLContextAttachFailed;
+}
+
+void
+Node::setRenderedUnlicensed()
+{
+    _imp->renderedUnlicensed.store(true);
+}
+
+void
+Node::resetRenderedUnlicensed()
+{
+    _imp->renderedUnlicensed.store(false);
+}
+
+bool
+Node::hasRenderedUnlicensed() const
+{
+    return _imp->renderedUnlicensed.load();
 }
 
 QString
@@ -500,12 +581,14 @@ Node::getOpenGLRenderUnavailableMessage() const
                   "`--opengl enabled` to %2.")
                .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) ).arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
     }
-    if ( !_imp->plugin->isOpenGLEnabled() ) {
-        return tr("%1 needs OpenGL rendering, which is disabled in the Preferences for this plug-in: please enable it.")
+    const QString notInOrder = getGPUApisNotInOrderMessage();
+    if ( notInOrder.isEmpty() && !getGPUApiOrder().allows(GPUApi::OpenGL) ) {
+        // (the order has another API that the plug-in supports, but it can't render)
+        return tr("%1 needs OpenGL rendering, which its GPU API order does not have.")
                .arg( QString::fromUtf8( getLabel_mt_safe().c_str() ) );
     }
 
-    return QString();
+    return notInOrder;
 }
 
 SequentialPreferenceEnum
@@ -556,8 +639,8 @@ Node::refreshDynamicProperties()
     if (_imp->plugin) {
         pluginGLSupport = _imp->plugin->getPluginOpenGLRenderSupport();
         if (pluginGLSupport == ePluginOpenGLRenderSupportYes) {
-            // Ok the plug-in supports OpenGL, figure out now if can be turned on/off by the instance (the plug-in's
-            // OpenGL switch in the Preferences is checked by getCurrentOpenGLRenderSupport(), as it may change)
+            // Ok the plug-in supports OpenGL, figure out now if can be turned on/off by the instance (the GPU API order
+            // is checked by getCurrentOpenGLRenderSupport(), as it may change)
             pluginGLSupport = _imp->effect->supportsOpenGLRender();
         }
     }
@@ -980,7 +1063,7 @@ visitNodesDepthFirst(NodeT* root,
                      VisitNode visitNode)
 {
     std::vector<NodePtr> toVisit;
-    const auto visit = [&visited, &visitNode, &toVisit](NodeT* node) {
+    const auto visit = [&visited, &visitNode, &toVisit](NodeT * node) {
         if ( visited.insert(node).second ) {
             const NodesList next = visitNode(node);
             toVisit.insert( toVisit.end(), next.rbegin(), next.rend() );
@@ -1170,7 +1253,7 @@ void
 Node::computeHashDownstream(std::unordered_set<const Node*>& marked)
 {
     // The order of the visits changes the hashes, which are cache keys: keep it (see maintainers/cache.rst).
-    visitNodesDepthFirst( this, marked, [](Node* node) {
+    visitNodesDepthFirst( this, marked, [](Node * node) {
         return node->computeHashOfThisNode();
     } );
 } // Node::computeHashDownstream
@@ -1286,7 +1369,7 @@ public:
     {
         // all recorded before any is blocked: nothing throws once a knob is blocked
         for (const KnobIPtr& knob : knobs) {
-            if ( knob && knob->isDeclaredByPlugin() && dynamic_cast<const KnobChoice*>( knob.get() ) &&
+            if ( knob && knob->isDeclaredByPlugin() && dynamic_cast<const KnobChoice * >( knob.get() ) &&
                  (knob->getName() != kNatronReadNodeParamDecodingPluginChoice) &&
                  (knob->getName() != kNatronWriteNodeParamEncodingPluginChoice) ) {
                 _knobs.push_back( std::make_pair( knob, knobStateString(knob) ) );
@@ -1368,6 +1451,38 @@ Node::loadPreset(const NodeSerialization & preset,
     removeMissingOptionsNotKeptAfterLoad();
 }
 
+namespace {
+// The opposite of Node::restoreSublabel(): gives the sublabel of node, if the project doesn't save it, the text that the
+// label shows, without telling the plug-in. For a saved label loaded over that of the script of a PyPlug: the node would
+// keep the script's sublabel, and when the plug-in gave it that text later, nothing would change, and the label would
+// keep its own.
+void
+setSublabelFromLabel(const Node& node)
+{
+    const KnobStringPtr label = std::dynamic_pointer_cast<KnobString>( node.getKnobByName(kUserLabelKnobName) );
+    const KnobStringPtr sublabel = std::dynamic_pointer_cast<KnobString>( node.getKnobByName(kNatronOfxParamStringSublabelName) );
+
+    if ( !label || !sublabel || sublabel->getIsPersistent() ) {
+        return;
+    }
+    const std::string start(NATRON_CUSTOM_HTML_TAG_START);
+    const std::string text = label->getValue();
+    const std::size_t tag = text.find(start);
+    const std::size_t end = (tag == std::string::npos) ? tag : text.find(NATRON_CUSTOM_HTML_TAG_END, tag);
+    if (end == std::string::npos) {
+        return;
+    }
+    std::string content = text.substr( tag + start.size(), end - tag - start.size() );
+    // in parentheses, unless it is empty (Node::onEffectKnobValueChanged())
+    if ( (content.size() >= 2) && (content.front() == '(') && (content.back() == ')') ) {
+        content = content.substr(1, content.size() - 2);
+    }
+    sublabel->blockValueChanges();
+    sublabel->setValue(content);
+    sublabel->unblockValueChanges();
+}
+} // anonymous namespace
+
 void
 Node::loadSavedValuesOverScript(const NodeSerialization & serialization)
 {
@@ -1377,7 +1492,13 @@ Node::loadSavedValuesOverScript(const NodeSerialization & serialization)
         const BlockedPluginMenuChanges_RAII blocked( states.empty() ? KnobsVec() : getKnobs() );
         loadKnobs( serialization, false, NodePtr(), serialization.isSavedByNatron26OrLater() );
     }
+    // the cache ID that the project saved, as for the nodes that a load creates (initNodeScriptName()): the script
+    // gave this node one from the names it had while it ran, which the PyPlug node had at its creation, not since
+    // a rename (the images cached before the save are reused, and a load saved again gives the same file, #3111)
+    adoptSavedCacheID( serialization.getCacheID() );
     notifyKnobChangesSince(states, &serialization, true);
+    // (after it: it may replace the decoder (encoder) of a Read (Write) node)
+    setSublabelFromLabel(*this);
     // in a project load or the creation of a node tree, the end of the load does it, once the inputs are connected
     // (forgetSavedChoiceOptions())
     const AppInstancePtr app = getApp();
@@ -1434,10 +1555,10 @@ isReadOrWriteNode(const EffectInstancePtr& effect)
 NodePtr
 embeddedPluginNode(const EffectInstancePtr& effect)
 {
-    if ( const ReadNode* isReader = dynamic_cast<const ReadNode*>( effect.get() ) ) {
+    if ( const ReadNode * isReader = dynamic_cast<const ReadNode * >( effect.get() ) ) {
         return isReader->getEmbeddedReader();
     }
-    if ( const WriteNode* isWriter = dynamic_cast<const WriteNode*>( effect.get() ) ) {
+    if ( const WriteNode * isWriter = dynamic_cast<const WriteNode * >( effect.get() ) ) {
         return isWriter->getEmbeddedWriter();
     }
 
@@ -1517,7 +1638,7 @@ Node::notifyKnobsChangedByLoad(const std::vector<KnobIPtr>& knobs,
     // on which plug-ins apply the side effects of a user edit (resetting other parameters, for instance)
     KnobsValuesChangedGroup_RAII group( _imp->effect.get() ); // ended also on exceptions
     group.setReason(eValueChangedReasonPluginEdited);
-    const auto tell = [this, time](const KnobIPtr& knob) {
+    const auto tell = [this, time](const KnobIPtr & knob) {
         _imp->effect->onKnobValueChanged_public(knob.get(), eValueChangedReasonPluginEdited, time, ViewSpec::all(), true);
     };
     // the configuration file and the names of an OpenColorIO node, told last: told of a new configuration, the
@@ -1651,7 +1772,7 @@ Node::getKnobStates() const
     }
     const double time = getApp()->getTimeLine()->currentFrame();
     for (const KnobIPtr& knob : getKnobs()) {
-        if ( knob->getIsPersistent() && !dynamic_cast<KnobPage*>( knob.get() ) && !dynamic_cast<KnobGroup*>( knob.get() ) ) {
+        if ( knob->getIsPersistent() && !dynamic_cast<KnobPage * >( knob.get() ) && !dynamic_cast<KnobGroup * >( knob.get() ) ) {
             states.push_back( std::make_pair( KnobIWPtr(knob), knobLoadState(knob, time) ) );
         }
     }
@@ -1722,7 +1843,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
     // OpenFX, kOfxActionInstanceChanged, kOfxChangeUserEdited: "the user or host changed the instance somehow and
     // caused a change to something, this includes undo/redos, resets and loading values from files or presets"
     const double time = getApp()->getTimeLine()->currentFrame();
-    const auto tell = [&effect, time](const KnobIPtr& knob) {
+    const auto tell = [&effect, time](const KnobIPtr & knob) {
         effect->onKnobValueChanged_public(knob.get(), eValueChangedReasonUserEdited, time, ViewSpec::all(), true);
     };
     // the knobs still of the node: the file name and the decoder choice, in that order, and the others
@@ -1732,7 +1853,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
             ( isFileOrDecoderChoice( knob->getName() ) ? fileAndChoice : others ).push_back(knob);
         }
     }
-    std::stable_sort( fileAndChoice.begin(), fileAndChoice.end(), [](const KnobIPtr& a, const KnobIPtr& b) {
+    std::stable_sort( fileAndChoice.begin(), fileAndChoice.end(), [](const KnobIPtr & a, const KnobIPtr & b) {
         return (a->getName() == kOfxImageEffectFileParamName) && (b->getName() != kOfxImageEffectFileParamName);
     } );
     if ( !fileAndChoice.empty() ) {
@@ -1762,17 +1883,17 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
             }
         }
         // the file name is not loaded again, and the plug-in ID and version follow the decoder
-        values.remove_if( [](const KnobSerializationPtr& value) {
+        values.remove_if( [](const KnobSerializationPtr & value) {
             return !value || (value->getName() == kOfxImageEffectFileParamName) || isDecoderIDOrVersion( value->getName() );
         } );
         // the file resets the decoder choice: a loaded choice that the file reset to the one it had is loaded again too
         const std::string choiceName = dynamic_cast<const ReadNode*>( effect.get() ) ?
                                        kNatronReadNodeParamDecodingPluginChoice : kNatronWriteNodeParamEncodingPluginChoice;
         const bool choiceChanged = ( std::find_if( fileAndChoice.begin(), fileAndChoice.end(),
-                                                   [&choiceName](const KnobIPtr& knob) {
+        [&choiceName](const KnobIPtr & knob) {
             return knob->getName() == choiceName;
         } ) != fileAndChoice.end() );
-        const bool choiceLoaded = ( std::find_if( values.begin(), values.end(), [&choiceName](const KnobSerializationPtr& value) {
+        const bool choiceLoaded = ( std::find_if( values.begin(), values.end(), [&choiceName](const KnobSerializationPtr & value) {
             return value->getName() == choiceName;
         } ) != values.end() );
         if (!choiceChanged && choiceLoaded) {
@@ -1780,6 +1901,8 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
                 fileAndChoice.push_back(choice);
             }
         }
+        // indexed once for all the knobs (SavedKnobs)
+        const SavedKnobs saved(*this, values);
         for (const KnobIPtr& fileOrChoice : fileAndChoice) {
             const KnobIPtr knob = getKnobByName( fileOrChoice->getName() );
             if (!knob) {
@@ -1787,7 +1910,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
             }
             if ( knob->getName() != kOfxImageEffectFileParamName ) {
                 const std::string choiceBefore = knobStateString(knob);
-                loadKnob(knob, values, major, minor);
+                loadKnob(knob, saved, major, minor);
                 if ( !choiceChanged && (knobStateString(knob) == choiceBefore) ) {
                     continue; // the file kept the loaded choice
                 }
@@ -1804,7 +1927,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
             // (or the knob of a parameter renamed by letter case only, as loadKnobs() loaded it, #2935)
             KnobIPtr knob = getKnobByName( value->getName() );
             if (!knob) {
-                knob = getKnobOfSavedCaseVariant(value, values);
+                knob = getKnobOfSavedCaseVariant(value, saved);
             }
             if ( knob && !isFileOrDecoderChoice( knob->getName() ) ) {
                 // (after the values that the plug-in set for the file, also while the node renders)
@@ -1818,7 +1941,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
                 }
                 {
                     const BlockedPluginMenuChanges_RAII blocked( KnobsVec(1, knob) ); // told below if it changed
-                    loadKnob(knob, values, major, minor);
+                    loadKnob(knob, saved, major, minor);
                 }
                 queueLoadedValues(knob);
                 knob->setSecret(secret);
@@ -1901,7 +2024,7 @@ Node::notifyKnobChanges(const std::vector<KnobIPtr>& knobs,
             const EffectInstancePtr decoder = embedded->getEffectInstance();
             KnobsValuesChangedGroup_RAII group( decoder.get() ); // ended also on exceptions
             group.setReason(eValueChangedReasonPluginEdited);
-            notifyOcioKnobsSetByScript( embedded, ocioKnobs, [&effect, time](const KnobIPtr& knob) {
+            notifyOcioKnobsSetByScript( embedded, ocioKnobs, [&effect, time](const KnobIPtr & knob) {
                 effect->onKnobValueChanged_public(knob.get(), eValueChangedReasonPluginEdited, time, ViewSpec::all(), true);
             } );
         }
@@ -1926,7 +2049,7 @@ savedUserKnobNames(const std::list<KnobSerializationBasePtr>& knobs,
 
 void
 Node::loadKnobs(const NodeSerialization & serialization,
-                bool updateKnobGui,
+                bool /*updateKnobGui*/,
                 const NodePtr& loadedEmbeddedNode,
                 bool overScriptValues,
                 bool creatingNode)
@@ -1967,6 +2090,8 @@ Node::loadKnobs(const NodeSerialization & serialization,
     // a copy: loading a knob may change the knobs of the node, e.g. the decoder choice of a Read (Write) node, which
     // replaces its decoder (encoder, ReadNode::knobChanged()); the knobs of a replaced decoder are skipped
     const std::vector<KnobIPtr> nodeKnobs = getKnobs();
+    // indexed once for all the knobs (SavedKnobs)
+    const SavedKnobs saved( *this, serialization.getKnobsValues() );
     ///for all knobs of the node
     for (U32 j = 0; j < nodeKnobs.size(); ++j) {
         const KnobIPtr& knob = nodeKnobs[j];
@@ -1988,7 +2113,7 @@ Node::loadKnobs(const NodeSerialization & serialization,
                 }
             }
         }
-        if ( !loadKnob(knob, serialization, updateKnobGui) ) {
+        if ( !loadKnob( knob, saved, serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion() ) ) {
             if ( savable && knob->getIsPersistent() ) {
                 // not saved: it had its default value, with no expression and no link (NodeSerialization)
                 for (int d = 0; d < knob->getDimension(); ++d) {
@@ -2082,42 +2207,117 @@ Node::restoreSublabel()
     }
 }
 
-KnobSerializationPtr
-Node::getSavedCaseVariant(const KnobIPtr& knob,
-                          const std::list<KnobSerializationPtr>& knobsValues) const
+namespace {
+// the key of a name in the index of the names up to letter case: equal keys for the names that StrUtils::iequals() finds
+// equal
+std::string
+lowerCaseKey(const std::string& name,
+             const std::locale& locale)
 {
-    const std::string& name = knob->getName();
-    KnobSerializationPtr caseVariant;
+    std::string key(name);
 
-    for (const KnobSerializationPtr& saved : knobsValues) {
-        if (saved->getName() == name) {
-            // the exact name
+    for (char& c : key) {
+        c = std::tolower(c, locale);
+    }
 
-            return KnobSerializationPtr();
+    return key;
+}
+} // anonymous namespace
+
+Node::SavedKnobs::SavedKnobs(const Node& node,
+                             const std::list<KnobSerializationPtr>& values)
+    : _values(&values)
+{
+    const ProjectBeingLoadedInfo projectInfos = node.getApp()->getProjectBeingLoadedInfo();
+    const std::string pluginID = node.getPluginID();
+    const int major = node.getMajorVersion();
+    const int minor = node.getMinorVersion();
+    const std::locale locale;
+
+    _entries.reserve( values.size() );
+    for (const KnobSerializationPtr& saved : values) {
+        const std::size_t i = _entries.size();
+        const std::string& name = saved->getName();
+        std::string compatName = name;
+        const bool renamed = filterKnobNameCompat(pluginID, major, minor, projectInfos.vMajor, projectInfos.vMinor,
+                                                  projectInfos.vRev, &compatName);
+        _entries.push_back( Entry{saved, renamed} );
+        _byName[name].push_back(i);
+        if (renamed) {
+            _byCompatName[compatName].push_back(i);
         }
-        if ( StrUtils::iequals(saved->getName(), name) ) {
-            if (caseVariant) {
-                // two case variants
+        _byLowerCaseName[lowerCaseKey(name, locale)].push_back(i);
+        _position.emplace(saved.get(), i); // (the first: the only one of a case variant, onlyUpToCase())
+    }
+}
 
-                return KnobSerializationPtr();
-            }
-            caseVariant = saved;
+std::vector<KnobSerializationPtr>
+Node::SavedKnobs::candidates(const std::string& name,
+                             const KnobSerializationPtr& caseVariant) const
+{
+    std::vector<std::size_t> positions;
+
+    for (const Positions * index : { &_byName, &_byCompatName }) {
+        const Positions::const_iterator found = index->find(name);
+        if ( found != index->end() ) {
+            positions.insert( positions.end(), found->second.begin(), found->second.end() );
         }
     }
+    if (caseVariant) {
+        const std::unordered_map<const KnobSerialization*, std::size_t>::const_iterator found = _position.find( caseVariant.get() );
+        if ( found != _position.end() ) {
+            positions.push_back(found->second);
+        }
+    }
+    std::sort( positions.begin(), positions.end() );
+    positions.erase( std::unique( positions.begin(), positions.end() ), positions.end() );
+    std::vector<KnobSerializationPtr> saved;
+    saved.reserve( positions.size() );
+    for (std::size_t i : positions) {
+        saved.push_back(_entries[i].saved);
+    }
+
+    return saved;
+}
+
+KnobSerializationPtr
+Node::SavedKnobs::onlyUpToCase(const std::string& name,
+                               bool* renamed) const
+{
+    const Positions::const_iterator found = _byLowerCaseName.find( lowerCaseKey( name, std::locale() ) );
+
+    if ( ( found == _byLowerCaseName.end() ) || (found->second.size() != 1) ) {
+        return KnobSerializationPtr();
+    }
+    const Entry& entry = _entries[found->second.front()];
+    *renamed = entry.renamed;
+
+    return entry.saved;
+}
+
+KnobSerializationPtr
+Node::getSavedCaseVariant(const KnobIPtr& knob,
+                          const SavedKnobs& knobsValues) const
+{
+    const std::string& name = knob->getName();
+
+    if ( knobsValues.hasName(name) ) {
+        // the exact name
+
+        return KnobSerializationPtr();
+    }
+    bool renamed = false;
+    // none, or two case variants
+    const KnobSerializationPtr caseVariant = knobsValues.onlyUpToCase(name, &renamed);
     if ( !caseVariant || (getKnobByNameUpToCase( caseVariant->getName() ) != knob) ) {
         // none, or also the case variant of another knob
 
         return KnobSerializationPtr();
     }
-    const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
-    for (const KnobSerializationPtr& saved : knobsValues) {
-        std::string compatName = saved->getName();
-        if ( filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, &compatName) &&
-             ( (compatName == name) || (saved == caseVariant) ) ) {
-            // a saved knob that the filters rename to knob, or the case variant renamed to another knob
+    if ( renamed || knobsValues.isRenamedTo(name) ) {
+        // a saved knob that the filters rename to knob, or the case variant renamed to another knob
 
-            return KnobSerializationPtr();
-        }
+        return KnobSerializationPtr();
     }
 
     return caseVariant;
@@ -2125,7 +2325,7 @@ Node::getSavedCaseVariant(const KnobIPtr& knob,
 
 KnobIPtr
 Node::getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
-                                const std::list<KnobSerializationPtr>& knobsValues) const
+                                const SavedKnobs& knobsValues) const
 {
     const KnobIPtr knob = getKnobByNameUpToCase( saved->getName() );
 
@@ -2226,22 +2426,23 @@ Node::loadKnob(const KnobIPtr & knob,
                int pluginMajorVersion,
                int pluginMinorVersion)
 {
+    return loadKnob(knob, SavedKnobs(*this, knobsValues), pluginMajorVersion, pluginMinorVersion);
+}
+
+bool
+Node::loadKnob(const KnobIPtr & knob,
+               const SavedKnobs& saved,
+               int pluginMajorVersion,
+               int pluginMinorVersion)
+{
 
     ///try to find a serialized value for this knob
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
+    const std::list<KnobSerializationPtr>& knobsValues = saved.values();
 
-    const KnobSerializationPtr caseVariant = getSavedCaseVariant(knob, knobsValues);
-    // whether saved is the serialization of knob: by its name, by its letter case, or by its name before a rename
-    auto savesKnob = [&](const KnobSerializationPtr& saved) {
-        std::string serializedName = saved->getName();
-        if ( (serializedName == knob->getName()) || (saved == caseVariant) ) {
-            return true;
-        }
-
-        return filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor,
-                                    projectInfos.vMinor, projectInfos.vRev, &serializedName) &&
-               (serializedName == knob->getName());
-    };
+    const KnobSerializationPtr caseVariant = getSavedCaseVariant(knob, saved);
+    // the serializations of knob, in their saved order: by its name, by its letter case, or by its name before a rename
+    const std::vector<KnobSerializationPtr> savesKnob = saved.candidates(knob->getName(), caseVariant);
 
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
     // A menu of a project of Natron 2.5 or older is restored as Natron 2.5 restored it, so that a project of an
@@ -2300,11 +2501,7 @@ Node::loadKnob(const KnobIPtr & knob,
     }
 
     bool loaded = false;
-    for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
-
-        if ( !savesKnob(*it) ) {
-            continue;
-        }
+    for (std::vector<KnobSerializationPtr>::const_iterator it = savesKnob.begin(); it != savesKnob.end(); ++it) {
         const std::string& serializedName = (*it)->getName();
 
         // don't load the value if the Knob is not persistent! (it is just the default value in this case)
@@ -2325,7 +2522,9 @@ Node::loadKnob(const KnobIPtr & knob,
         // The visibility of the Views parameter of writers is not restored: it follows the format (set
         // by the plug-in) and the file name (refreshViewsSelectorVisibility()). Projects saved by Natron
         // 2.5 or older may have it hidden by mistake (#1312).
-        const bool keepSecret = _imp->effect->isWriter() && (knob->getName() == kWriteOIIOParamViewsSelector);
+        // Nor the one of GPU Rendering: it follows the GPU APIs of this build.
+        const bool keepSecret = ( _imp->effect->isWriter() && (knob->getName() == kWriteOIIOParamViewsSelector) ) ||
+                                ( knob == _imp->openglRenderingEnabledKnob.lock() );
         const bool wasSecret = knob->getIsSecret();
 
         // The default of a StrChoice param is an option index: the options may have changed since the project
@@ -2591,6 +2790,16 @@ Node::getKnobsAge() const
     return _imp->knobsAge;
 }
 
+U64
+Node::getKnobsAge(bool* uniqueToSession) const
+{
+    QReadLocker l(&_imp->knobsAgeMutex);
+
+    *uniqueToSession = _imp->knobsAgeIsUniqueToSession;
+
+    return _imp->knobsAge;
+}
+
 void
 Node::setCacheKeys(const std::string& cacheID,
                    U64 knobsAge,
@@ -2604,6 +2813,17 @@ Node::setCacheKeys(const std::string& cacheID,
 
         return;
     }
+    adoptSavedCacheID(cacheID);
+    if ( valuesDigest == getCacheKeysValuesDigest() ) {
+        setKnobsAge(knobsAge);
+    }
+}
+
+void
+Node::adoptSavedCacheID(const std::string& cacheID)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    const AppInstancePtr app = getApp();
     // not the ID of another project (Project::getCacheIDPrefix()), as a .ntp load (initNodeScriptName())
     if ( !cacheID.empty() && ( cacheID != getCacheID() ) && ( !app || app->getProject()->isCacheIDOfProject(cacheID) ) &&
          appPTR->reserveCacheID(cacheID) ) {
@@ -2622,9 +2842,6 @@ Node::setCacheKeys(const std::string& cacheID,
         if (oldReserved) {
             appPTR->releaseCacheID(oldCacheID, cacheEntriesRemoved);
         }
-    }
-    if ( valuesDigest == getCacheKeysValuesDigest() ) {
-        setKnobsAge(knobsAge);
     }
 }
 
@@ -2696,12 +2913,32 @@ Node::Implementation::abortPreview_blocking(bool allowPreviewRenders)
     previewThreadQuit = !allowPreviewRenders || beingDestroyed;
 }
 
+void
+Node::forbidPreviews_blocking()
+{
+    QMutexLocker l(&_imp->computingPreviewMutex);
+
+    ++_imp->previewsForbidden;
+    while (_imp->computingPreview) {
+        _imp->computingPreviewCond.wait( l.mutex() );
+    }
+}
+
+void
+Node::allowPreviews()
+{
+    QMutexLocker l(&_imp->computingPreviewMutex);
+
+    assert(_imp->previewsForbidden > 0);
+    --_imp->previewsForbidden;
+}
+
 bool
 Node::Implementation::tryBeginPreview()
 {
     QMutexLocker l(&computingPreviewMutex);
 
-    if (previewThreadQuit) {
+    if ( previewThreadQuit || (previewsForbidden > 0) ) {
         return false;
     }
     computingPreview = true;
@@ -2966,7 +3203,7 @@ Node::isNodeOfRunningCallback(const Node* node)
         return false;
     }
     // The Group that contains n, or null
-    const auto groupNodeOf = [](const Node* n) {
+    const auto groupNodeOf = [](const Node * n) {
         NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( n->getGroup() );
 
         return group ? group->getNode() : NodePtr();
@@ -2979,7 +3216,7 @@ Node::isNodeOfRunningCallback(const Node* node)
         removed = groupNode.get();
     }
     // node is removed or inside it, at any depth
-    for (const Node* n = node; n; ) {
+    for (const Node * n = node; n; ) {
         if (n == removed) {
             return true;
         }
@@ -3051,7 +3288,7 @@ Node::makeInfoForInput(int inputNumber) const
 
     double time = getApp()->getTimeLine()->currentFrame();
     std::stringstream ss;
-    { // input name
+    {   // input name
         QString inputName;
         if (inputNumber != -1) {
             inputName = QString::fromUtf8( getInputLabel(inputNumber).c_str() );
@@ -3082,7 +3319,7 @@ Node::makeInfoForInput(int inputNumber) const
 
         return ss.str();
     }
-    { // image format
+    {   // image format
         ss << "<b>" << tr("Layers:").toStdString() << "</b> <font color=#c8c8c8>";
         std::list<ImagePlaneDesc> availableLayers;
         input->getAvailableLayers(time, ViewIdx(0), -1, &availableLayers); // get the layers in the input's output (thus the -1)!
@@ -3104,23 +3341,23 @@ Node::makeInfoForInput(int inputNumber) const
         ImageBitDepthEnum depth = _imp->effect->getBitDepth(inputNumber);
         QString depthStr = tr("unknown");
         switch (depth) {
-            case eImageBitDepthByte:
-                depthStr = tr("8u");
-                break;
-            case eImageBitDepthShort:
-                depthStr = tr("16u");
-                break;
-            case eImageBitDepthFloat:
-                depthStr = tr("32fp");
-                break;
-            case eImageBitDepthHalf:
-                depthStr = tr("16fp");
-            case eImageBitDepthNone:
-                break;
+        case eImageBitDepthByte:
+            depthStr = tr("8u");
+            break;
+        case eImageBitDepthShort:
+            depthStr = tr("16u");
+            break;
+        case eImageBitDepthFloat:
+            depthStr = tr("32fp");
+            break;
+        case eImageBitDepthHalf:
+            depthStr = tr("16fp");
+        case eImageBitDepthNone:
+            break;
         }
         ss << "<b>" << tr("BitDepth:").toStdString() << "</b> <font color=#c8c8c8>" << depthStr.toStdString() << "</font><br />";
     }
-    { // premult
+    {   // premult
         ImagePremultiplicationEnum premult = input->getPremult();
         QString premultStr = tr("unknown");
         switch (premult) {
@@ -3143,11 +3380,11 @@ Node::makeInfoForInput(int inputNumber) const
             ss << tr("left = %1 bottom = %2 right = %3 top = %4").arg(format.x1).arg(format.y1).arg(format.x2).arg(format.y2).toStdString() << "</font><br />";
         }
     }
-    { // par
+    {   // par
         double par = input->getAspectRatio(-1);
         ss << "<b>" << tr("Pixel aspect ratio:").toStdString() << "</b> <font color=#c8c8c8>" << par << "</font><br />";
     }
-    { // fps
+    {   // fps
         double fps = input->getFrameRate();
         ss << "<b>" << tr("Frame rate:").toStdString() << "</b> <font color=#c8c8c8>" << tr("%1fps").arg(fps).toStdString() << "</font><br />";
     }
@@ -3331,32 +3568,20 @@ Node::createNodePage(const KnobPagePtr& settingsPage)
     settingsPage->addKnob(enableLifetimeNodeKnob);
     _imp->enableLifeTimeKnob = enableLifetimeNodeKnob;
 
-    // The GPU APIs the plug-in supports (GPURender.h): the node-level choice (enableGPURendering, as in Natron 2.5), and
-    // one checkbox per API below it. When the node has any, each buffer API that this build doesn't have (CUDA on macOS,
-    // Metal elsewhere) has its checkbox too, hidden, whether this OS's plug-in binary declares it or not (plug-ins often
-    // declare an API only where they have it), as the Preferences keep the settings of every API on every OS: a
-    // project saved on another OS keeps the node's setting.
-    std::vector<GPUApi> nodeGPUApis;
+    // The plug-in supports a GPU API (GPURender.h): the node-level choice (enableGPURendering, as in Natron 2.5), and the
+    // node's GPU API order, which depends only on the plug-in: shown on every computer. The choice is hidden if none of the
+    // APIs is in this build: a project saved on another OS keeps it.
+    bool anyGPUApi = false;
     bool anyBuiltGPUApi = false;
     if (_imp->plugin) {
         for (GPUApi api : gpuApis()) {
-            if ( _imp->plugin->declaresGPUApi(api) && ( (api != GPUApi::OpenGL) || _imp->plugin->isOpenGLEnabled() ) ) {
-                nodeGPUApis.push_back(api);
+            if ( _imp->plugin->declaresGPUApi(api) ) {
+                anyGPUApi = true;
                 anyBuiltGPUApi = anyBuiltGPUApi || (api == GPUApi::OpenGL) || appPTR->getGPUBackend(api);
             }
         }
     }
-    if ( !nodeGPUApis.empty() ) {
-        std::vector<GPUApi> withUnbuilt;
-        for (GPUApi api : gpuApis()) {
-            const bool declared = std::find(nodeGPUApis.begin(), nodeGPUApis.end(), api) != nodeGPUApis.end();
-            if ( declared || ( (api != GPUApi::OpenGL) && !appPTR->getGPUBackend(api) ) ) {
-                withUnbuilt.push_back(api);
-            }
-        }
-        nodeGPUApis.swap(withUnbuilt);
-    }
-    if ( !nodeGPUApis.empty() ) {
+    if (anyGPUApi) {
         KnobChoicePtr openglRenderingKnob = AppManager::createKnob<KnobChoice>(_imp->effect.get(), tr("GPU Rendering"), 1, false);
         assert(openglRenderingKnob);
         openglRenderingKnob->setAnimationEnabled(false);
@@ -3372,28 +3597,26 @@ Node::createNodePage(const KnobPagePtr& settingsPage)
         openglRenderingKnob->setName("enableGPURendering");
         openglRenderingKnob->setHintToolTip( tr("Select when to activate GPU rendering for this node. Note that if the GPU Rendering parameter in the Project settings is set to disabled then GPU rendering will not be activated regardless of that value.") );
         // (hidden if none of the APIs is in this build)
-        openglRenderingKnob->setSecret(!anyBuiltGPUApi);
+        openglRenderingKnob->setSecretByDefault(!anyBuiltGPUApi);
         settingsPage->addKnob(openglRenderingKnob);
         _imp->openglRenderingEnabledKnob = openglRenderingKnob;
 
-        for (GPUApi api : nodeGPUApis) {
-            const std::string name = std::string("enable") + gpuApiName(api) + "Rendering";
-            if ( _imp->effect->getKnobByName(name) ) {
-                // a parameter of the plug-in has that name: no checkbox, the API is allowed (enableGPURendering)
-                qDebug() << getScriptName_mt_safe().c_str() << ": the plug-in has a parameter named" << name.c_str() << "- no checkbox for" << gpuApiName(api);
-                continue;
-            }
-            KnobBoolPtr apiKnob = AppManager::createKnob<KnobBool>( _imp->effect.get(), QString::fromUtf8( gpuApiName(api) ), 1, false );
-            apiKnob->setName(name);
-            apiKnob->setAnimationEnabled(false);
-            apiKnob->setDefaultValue(true);
-            apiKnob->setHintToolTip( tr("Allow %1 rendering for this node, when GPU Rendering, the Preferences and the project allow it. "
-                                        "A node uses the first allowed API in the order Metal, CUDA, OpenCL, OpenGL, else the CPU.")
-                                     .arg( QString::fromUtf8( gpuApiName(api) ) ) );
-            // not in this build: kept for the projects of the other OSes, hidden
-            apiKnob->setSecret( (api != GPUApi::OpenGL) && !appPTR->getGPUBackend(api) );
-            settingsPage->addKnob(apiKnob);
-            _imp->gpuApiKnobs[static_cast<int>(api)] = apiKnob;
+        if ( _imp->effect->getKnobByName(kGPUApiOrderKnobName) ) {
+            // a parameter of the plug-in has that name: the node has no list of its own
+            qDebug() << getScriptName_mt_safe().c_str() << ": the plug-in has a parameter named" << kGPUApiOrderKnobName;
+        } else {
+            KnobStringPtr orderKnob = AppManager::createKnob<KnobString>(_imp->effect.get(), tr("GPU API Order"), 1, false);
+            orderKnob->setName(kGPUApiOrderKnobName);
+            orderKnob->setAsGPUApiOrder(GPUApiList::error);
+            orderKnob->setAnimationEnabled(false);
+            orderKnob->setHintToolTip( tr("The GPU APIs that this node may render with, in the order in which they are tried. "
+                                          "Those below CPU are not used: to avoid a GPU API, move it below CPU. "
+                                          "A plug-in that can't render on the CPU also uses those below CPU, after the others. "
+                                          "In grey: what the plug-in can't render with on this computer. "
+                                          "By default, the order of the plug-in in Preferences > Plug-ins, else the one of Preferences > GPU Rendering.\n"
+                                          "In a script, a list such as \"OpenCL,OpenGL,CPU,CUDA,Metal\", or an empty string for the order of the Preferences.") );
+            settingsPage->addKnob(orderKnob);
+            _imp->gpuApiOrderKnob = orderKnob;
         }
     }
 
@@ -3576,6 +3799,11 @@ Node::createMaskSelectors(const std::vector<std::pair<bool, bool> >& hasMaskChan
 
         enabled->setDefaultValue(false, 0);
         enabled->setAddNewLine(false);
+        if ( isRequiredMask(i) ) {
+            // always on (isMaskEnabled()): the checkbox can't turn off a required mask
+            enabled->setDefaultValue(true, 0);
+            enabled->setSecret(true);
+        }
         if (hasMaskChannelSelector[i].second) {
             std::string enableMaskName(std::string(kEnableMaskKnobName) + "_" + inputLabels[i]);
             enabled->setName(enableMaskName);
@@ -3893,7 +4121,7 @@ Node::initializeDefaultKnobs(bool loadingSerialization)
                         --prev;
                     }
 
-                    if ( j >= 0 && !dynamic_cast<KnobSeparator*>( prev->get() ) ) {
+                    if ( j >= 0 && !dynamic_cast<KnobSeparator * >( prev->get() ) ) {
                         KnobSeparatorPtr sep = AppManager::createKnob<KnobSeparator>(_imp->effect.get(), std::string(), 1, false);
                         sep->setName("advancedSep");
                         mainPage->insertKnob(i, sep);
@@ -4302,7 +4530,7 @@ findEffectsDownstream(const Node* root,
     std::list<T*> found;
     std::unordered_set<const Node*> visited;
 
-    visitNodesDepthFirst( root, visited, [&found, &isFound](const Node* node) {
+    visitNodesDepthFirst( root, visited, [&found, &isFound](const Node * node) {
         NodesList outputs;
         T* effect = dynamic_cast<T*>( node->getEffectInstance().get() );
         if ( effect && isFound(effect) ) {
@@ -4320,7 +4548,7 @@ findEffectsDownstream(const Node* root,
 std::list<OutputEffectInstance*>
 Node::getConnectedOutputNodes() const
 {
-    return findEffectsDownstream<OutputEffectInstance>( this, [](const OutputEffectInstance* writer) {
+    return findEffectsDownstream<OutputEffectInstance>( this, [](const OutputEffectInstance * writer) {
         return writer->isOutput() && !dynamic_cast<const GroupOutput*>(writer);
     } );
 }
@@ -4539,6 +4767,7 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
     }
     /*Removing this node from the output of all inputs*/
     _imp->deactivatedState.clear();
+    _imp->clonesMadeIndependentByDeactivate.clear();
 
 
     std::vector<NodePtr> inputsQueueCopy;
@@ -4558,42 +4787,35 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
 
     ///For each output node we remember that the output node  had its input number inputNb connected
     ///to this node
-    NodesWList outputsQueueCopy;
-    {
-        QMutexLocker l(&_imp->outputsMutex);
-        outputsQueueCopy = _imp->guiOutputs;
-    }
-
-
-    for (NodesWList::iterator it = outputsQueueCopy.begin(); it != outputsQueueCopy.end(); ++it) {
-        NodePtr output = it->lock();
-        if (!output) {
+    std::vector<std::pair<std::pair<NodePtr, int>, bool> > refused; // the link, and guiInputOnly
+    for ( const std::pair<NodePtr, int>& link : getGuiOutputLinks() ) {
+        const NodePtr& output = link.first;
+        const int inputNb = link.second;
+        if (output->getRealGuiInput(inputNb).get() != this) {
+            continue; // changed since by a callback run for another link
+        }
+        const bool isListed = std::find(outputsToDisconnect.begin(), outputsToDisconnect.end(), output) !=
+                              outputsToDisconnect.end();
+        if (!disconnectAll && !isListed) {
             continue;
         }
-        bool dc = false;
-        if (disconnectAll) {
-            dc = true;
-        } else {
-            for (NodesList::const_iterator found = outputsToDisconnect.begin(); found != outputsToDisconnect.end(); ++found) {
-                if (*found == output) {
-                    dc = true;
-                    break;
-                }
-            }
-        }
-        if (dc) {
-            int inputNb = output->getInputIndex(this);
-            if (inputNb != -1) {
-                _imp->deactivatedState.push_back( std::make_pair(*it, inputNb) );
+        _imp->deactivatedState.push_back( std::make_pair(NodeWPtr(output), inputNb) );
+        // The render doesn't read this node yet if it was connected during the render: the end of the render applies
+        // the change
+        const bool guiInputOnly = output->getRealInput(inputNb).get() != this;
 
-                ///reconnect if inputToConnectTo is not null
-                if (inputToConnectTo) {
-                    output->replaceInputInternal(inputToConnectTo, inputNb, false);
-                } else {
-                    ignore_result( output->disconnectInputInternal(this, false) );
-                }
+        ///reconnect if inputToConnectTo is not null; if the output refuses it, it isn't left connected to this node
+        if ( !inputToConnectTo || !output->replaceInputInternal(inputToConnectTo, inputNb, guiInputOnly) ) {
+            output->disconnectInputInternal(inputNb, guiInputOnly);
+            if (inputToConnectTo) {
+                refused.push_back( std::make_pair(link, guiInputOnly) );
             }
         }
+    }
+    // An output without multi-resolution refuses an input of another size than its other inputs: if they read this node
+    // too, it accepts it now that they have changed
+    for (const std::pair<std::pair<NodePtr, int>, bool>& link : refused) {
+        ignore_result( link.first.first->replaceInputInternal(inputToConnectTo, link.first.second, link.second) );
     }
 
     // If the effect was doing OpenGL rendering and had context(s) bound, detach them.
@@ -4711,7 +4933,7 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     std::vector<std::pair<int, NodePtr> > droppedInputs;
     if (_imp->removedFromInputsOutputs) {
         _imp->removedFromInputsOutputs = false;
-        const auto makesCycle = [this](const NodePtr& input) {
+        const auto makesCycle = [this](const NodePtr & input) {
             return input && ( ( input.get() == this ) || isUpstreamOf( input.get() ) );
         };
         for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
@@ -4770,14 +4992,10 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
             ///before connecting the outputs to this node, disconnect any link that has been made
             ///between the outputs by the user. This should normally never happen as the undo/redo
             ///stack follow always the same order.
-            if ( output->getRealInput(it->second) ) {
-                int dc = output->disconnectInput(it->second);
-                assert(dc == it->second);
-                Q_UNUSED(dc);
-            }
+            ignore_result( output->disconnectInput(it->second) );
 
             ///and connect the output to this node
-            output->connectInput(thisShared, it->second);
+            ignore_result( output->restoreInput(thisShared, it->second) );
         }
     }
 
@@ -4805,6 +5023,21 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     }
     Q_EMIT activated(triggerRender);
 
+
+    // The clones that deactivate() made independent, without the links of their parameters, which are among those
+    // restored below (or by the caller, if it unlinked them itself: NodeUpgradeUndo). Before the links, which a clone
+    // doesn't list one by one (onKnobSlaved()).
+    {
+        NodesWList clones;
+        clones.swap(_imp->clonesMadeIndependentByDeactivate);
+        for (const NodeWPtr& weakClone : clones) {
+            const NodePtr clone = weakClone.lock();
+            const EffectInstancePtr cloneEffect = clone ? clone->getEffectInstance() : EffectInstancePtr();
+            if (cloneEffect) {
+                cloneEffect->slaveAllKnobs(_imp->effect.get(), true);
+            }
+        }
+    }
 
     // The links of the other nodes that deactivate() removed, unless the knob was linked to another one since (#2450)
     {
@@ -5078,7 +5311,7 @@ Node::makePreviewImage(SequenceTime time,
     assert(rootNode);
     U64 nodeHash = rootNode->getHashValue();
 
-    effect->clearPersistentMessage(false);
+    rootNode->clearMessageBeforePreview();
 
     RenderingFlagSetter flagIsRendering(rootNode);
 
@@ -5118,10 +5351,10 @@ Node::makePreviewImage(SequenceTime time,
             return false;
         }
         assert( !rod.isNull() );
-        double yZoomFactor = (double)*height / (double)rod.height();
-        double xZoomFactor = (double)*width / (double)rod.width();
-        double closestPowerOf2X = xZoomFactor >= 1 ? 1 : ipow( 2, (int)-std::ceil( std::log(xZoomFactor) / M_LN2 ) );
-        double closestPowerOf2Y = yZoomFactor >= 1 ? 1 : ipow( 2, (int)-std::ceil( std::log(yZoomFactor) / M_LN2 ) );
+        double yZoomFactor = (double) * height / (double)rod.height();
+        double xZoomFactor = (double) * width / (double)rod.width();
+        double closestPowerOf2X = xZoomFactor >= 1 ? 1 : ipow( 2, (int) - std::ceil( std::log(xZoomFactor) / M_LN2 ) );
+        double closestPowerOf2Y = yZoomFactor >= 1 ? 1 : ipow( 2, (int) - std::ceil( std::log(yZoomFactor) / M_LN2 ) );
         int closestPowerOf2 = std::max(closestPowerOf2X, closestPowerOf2Y);
         unsigned int mipmapLevel = std::min(std::log( (double)closestPowerOf2 ) / std::log(2.), 5.);
 
@@ -5152,18 +5385,18 @@ Node::makePreviewImage(SequenceTime time,
         std::map<ImagePlaneDesc, ImagePtr> planes;
         try {
             std::unique_ptr<EffectInstance::RenderRoIArgs> renderArgs( new EffectInstance::RenderRoIArgs(time,
-                                                                                                           scale,
-                                                                                                           mipmapLevel,
-                                                                                                           ViewIdx(0), //< preview only renders view 0 (left)
-                                                                                                           false,
-                                                                                                           renderWindow,
-                                                                                                           rod,
-                                                                                                           requestedComps, //< preview is always rgb...
-                                                                                                           depth,
-                                                                                                           false,
-                                                                                                           effect.get(),
-                                                                                                           eStorageModeRAM /*returnStorage*/,
-                                                                                                           time /*callerRenderTime*/) );
+                                                                                                         scale,
+                                                                                                         mipmapLevel,
+                                                                                                         ViewIdx(0), //< preview only renders view 0 (left)
+                                                                                                         false,
+                                                                                                         renderWindow,
+                                                                                                         rod,
+                                                                                                         requestedComps, //< preview is always rgb...
+                                                                                                         depth,
+                                                                                                         false,
+                                                                                                         effect.get(),
+                                                                                                         eStorageModeRAM /*returnStorage*/,
+                                                                                                         time /*callerRenderTime*/) );
             EffectInstance::RenderRoIRetCode retCode;
             retCode = effect->renderRoI(*renderArgs, &planes);
             if (retCode != EffectInstance::eRenderRoIRetCodeOk) {
@@ -5690,6 +5923,46 @@ void
 Node::setPersistentMessage(MessageTypeEnum type,
                            const std::string & content)
 {
+    setPersistentMessageFrom(getMessageOrigin(), type, content);
+}
+
+Node::MessageOriginEnum
+Node::getMessageOrigin() const
+{
+    // a decoder or encoder has no render args in an action before its render (e.g. the region of definition): those of its
+    // Read or Write node
+    const NodePtr container = getIOContainer();
+    const EffectInstancePtr effects[2] = { _imp->effect, container ? container->getEffectInstance() : EffectInstancePtr() };
+    const bool isMainThread = QThread::currentThread() == qApp->thread();
+
+    for (const EffectInstancePtr& effect : effects) {
+        const ParallelRenderArgsPtr args = effect ? effect->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();
+        if (!args) {
+            continue;
+        }
+        // as EffectInstance::onKnobValueChanged_public() sets them (a tracker's are on another thread)
+        if ( isMainThread && args->isAnalysis && args->treeRoot && ( (args->treeRoot.get() == this) || (args->treeRoot == container) ) ) {
+            return eMessageOriginParamChange;
+        }
+        // (a playback is sequential too)
+        const bool isPlayback = args->treeRoot && args->treeRoot->isEffectViewer();
+
+        return (args->isSequentialRender && !isPlayback) ? eMessageOriginRenderToDisk : eMessageOriginShown;
+    }
+    // The start and the end of the render of a movie. Natron may set an error there itself (an unlicensed plug-in), and the
+    // next render only clears an error of this origin.
+    if (!isMainThread && _imp->effect && _imp->effect->isDiskRenderInProgress()) {
+        return eMessageOriginRenderToDisk;
+    }
+
+    return eMessageOriginShown;
+}
+
+void
+Node::setPersistentMessageFrom(MessageOriginEnum origin,
+                               MessageTypeEnum type,
+                               const std::string & content)
+{
     if ( (!_imp->nodeCreated && _imp->wasCreatedSilently) || _imp->isDetachedFromIOContainer() ) {
         std::cerr << getScriptName_mt_safe() << " message: " << content << std::endl;
         return;
@@ -5699,7 +5972,7 @@ Node::setPersistentMessage(MessageTypeEnum type,
         //if the message is just an information, display a popup instead.
         NodePtr ioContainer = getIOContainer();
         if (ioContainer) {
-            ioContainer->setPersistentMessage(type, content);
+            ioContainer->setPersistentMessageFrom(origin, type, content);
 
             return;
         }
@@ -5707,7 +5980,7 @@ Node::setPersistentMessage(MessageTypeEnum type,
         if ( !isPartOfProject() && getGroup() ) {
             NodeGroup* isGroup = dynamic_cast<NodeGroup*>( getGroup().get() );
             if (isGroup) {
-                isGroup->setPersistentMessage(type, content);
+                isGroup->getNode()->setPersistentMessageFrom(origin, type, content);
             }
         }
 
@@ -5720,9 +5993,19 @@ Node::setPersistentMessage(MessageTypeEnum type,
         {
             QMutexLocker k(&_imp->persistentMessageMutex);
             QString mess = QString::fromUtf8( content.c_str() );
+            const bool keepsError = _imp->hasErrorOfRenderToDisk();
             if (mess == _imp->persistentMessage) {
+                if (!keepsError) {
+                    _imp->persistentMessageOrigin = origin;
+                }
+
                 return;
             }
+            const bool isErrorOfRenderToDisk = (origin == eMessageOriginRenderToDisk) && (type == eMessageTypeError);
+            if ( keepsError && !isErrorOfRenderToDisk && (origin != eMessageOriginParamChange) ) {
+                return;
+            }
+            _imp->persistentMessageOrigin = origin;
             _imp->persistentMessageType = (int)type;
             _imp->persistentMessage = mess;
             _imp->persistentMessageStamp = nextPersistentMessageStamp();
@@ -5751,13 +6034,13 @@ Node::hasPersistentMessage() const
     if ( _imp->isDetachedFromIOContainer() ) {
         return false;
     }
-    NodePtr ioContainer = getIOContainer();
-    if (ioContainer) {
-        return ioContainer->hasPersistentMessage();
-    }
-    QMutexLocker k(&_imp->persistentMessageMutex);
+    const bool isRenderToDisk = getMessageOrigin() == eMessageOriginRenderToDisk;
+    const NodePtr ioContainer = getIOContainer();
+    const Implementation& holder = ioContainer ? *ioContainer->_imp : *_imp;
+    QMutexLocker k(&holder.persistentMessageMutex);
+    const bool hasMessage = isRenderToDisk ? holder.hasErrorOfRenderToDisk() : !holder.persistentMessage.isEmpty();
 
-    return !_imp->persistentMessage.isEmpty() || !_imp->pluginUnavailableMessage.isEmpty();
+    return hasMessage || !holder.pluginUnavailableMessage.isEmpty();
 }
 
 U64
@@ -5826,12 +6109,12 @@ Node::getPersistentMessage(QString* message,
 }
 
 void
-Node::clearPersistentMessageUpstream()
+Node::clearPersistentMessageUpstream(ClearedMessageEnum which)
 {
     std::unordered_set<const Node*> visited;
 
-    visitNodesDepthFirst( this, visited, [](Node* node) {
-        node->clearPersistentMessageInternal();
+    visitNodesDepthFirst( this, visited, [which](Node * node) {
+        node->clearPersistentMessageInternal(which);
         NodesList inputs;
         int nInputs = node->getNInputs();
         ///No need to lock, guiInputs is only written to by the main-thread
@@ -5847,21 +6130,30 @@ Node::clearPersistentMessageUpstream()
 }
 
 void
-Node::clearPersistentMessageInternal()
+Node::clearPersistentMessageInternal(ClearedMessageEnum which)
 {
     if ( _imp->isDetachedFromIOContainer() ) {
         return; // the message of the Read or Write node may be its new decoder's or encoder's
     }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
-        ioContainer->clearPersistentMessageInternal();
+        ioContainer->clearPersistentMessageInternal(which);
 
         return;
+    }
+    if ( (which != eClearedMessageOther) && !isPartOfProject() ) {
+        // the group of a hidden node has its error too (setPersistentMessageFrom())
+        const NodeGroup* const group = dynamic_cast<NodeGroup*>( getGroup().get() );
+        if (group) {
+            group->getNode()->clearPersistentMessageInternal(eClearedMessageErrorOfRenderToDisk);
+        }
     }
     bool changed;
     {
         QMutexLocker k(&_imp->persistentMessageMutex);
-        changed = !_imp->persistentMessage.isEmpty();
+        changed = !_imp->persistentMessage.isEmpty() &&
+                  ( (which == eClearedMessageAny) ||
+                    ( _imp->hasErrorOfRenderToDisk() == (which == eClearedMessageErrorOfRenderToDisk) ) );
         if (changed) {
             _imp->persistentMessage.clear();
         }
@@ -5884,10 +6176,35 @@ Node::clearPersistentMessage(bool recurse)
         return;
     }
     if (recurse) {
-        clearPersistentMessageUpstream();
+        clearPersistentMessageUpstream(eClearedMessageAny);
     } else {
-        clearPersistentMessageInternal();
+        clearPersistentMessageInternal(eClearedMessageAny);
     }
+}
+
+void
+Node::clearErrorOfRenderToDisk(bool recurse)
+{
+    if (recurse) {
+        clearPersistentMessageUpstream(eClearedMessageErrorOfRenderToDisk);
+    } else {
+        clearPersistentMessageInternal(eClearedMessageErrorOfRenderToDisk);
+    }
+}
+
+void
+Node::clearMessageOfPlugin()
+{
+    const AppInstancePtr app = getApp();
+    if ( app && !app->isBackground() ) {
+        clearPersistentMessageInternal(getMessageOrigin() == eMessageOriginParamChange ? eClearedMessageAny : eClearedMessageOther);
+    }
+}
+
+void
+Node::clearMessageBeforePreview()
+{
+    clearPersistentMessageInternal(eClearedMessageOther);
 }
 
 void
@@ -5913,7 +6230,7 @@ Node::notifyInputNIsRendering(int inputNb)
 
     QMutexLocker l(&_imp->lastRenderStartedMutex);
     double t =  now.tv_sec  - _imp->lastInputNRenderStartedSlotCallTime.tv_sec +
-               (now.tv_usec - _imp->lastInputNRenderStartedSlotCallTime.tv_usec) * 1e-6f;
+                (now.tv_usec - _imp->lastInputNRenderStartedSlotCallTime.tv_usec) * 1e-6f;
 
     assert( inputNb >= 0 && inputNb < (int)_imp->inputIsRenderingCounter.size() );
 
@@ -5956,7 +6273,7 @@ Node::notifyRenderingStarted()
 
     QMutexLocker l(&_imp->lastRenderStartedMutex);
     double t =  now.tv_sec  - _imp->lastRenderStartedSlotCallTime.tv_sec +
-               (now.tv_usec - _imp->lastRenderStartedSlotCallTime.tv_usec) * 1e-6f;
+                (now.tv_usec - _imp->lastRenderStartedSlotCallTime.tv_usec) * 1e-6f;
 
     if ( (t > NATRON_RENDER_GRAPHS_HINTS_REFRESH_RATE_SECONDS) || (_imp->renderStartedCounter == 0) ) {
         _imp->lastRenderStartedSlotCallTime = now;
@@ -6043,14 +6360,14 @@ Node::refreshPreviewsRecursivelyDownstream(double time)
     // Each node is refreshed once (before #1611, once per path to it). The nodes without a GUI stop the walk.
     std::unordered_set<const Node*> visited;
 
-    visitNodesDepthFirst( this, visited, [time](Node* node) {
+    visitNodesDepthFirst( this, visited, [time](Node * node) {
         if ( node->isPreviewEnabled() ) {
             node->refreshPreviewImage( time );
         }
         NodesWList outputs;
         node->getOutputs_mt_safe(outputs);
         NodesList next = lockNodes(outputs);
-        next.remove_if( [](const NodePtr& output) {
+        next.remove_if( [](const NodePtr & output) {
             return !output->getNodeGui();
         } );
 
@@ -6183,6 +6500,9 @@ Node::onMasterNodeDeactivated()
     if (!_imp->effect) {
         return;
     }
+    if ( const NodePtr master = getMasterNode() ) {
+        master->_imp->clonesMadeIndependentByDeactivate.push_back( shared_from_this() );
+    }
     _imp->effect->unslaveAllKnobs();
 }
 
@@ -6300,11 +6620,34 @@ Node::getMaskEnabledKnob(int inputNb) const
 }
 
 bool
+Node::isRequiredMask(int inputNb) const
+{
+    // (render threads call it, OfxClipInstance::getConnected(), while the main thread may destroy the node)
+    const EffectInstancePtr effect = getEffectInstance();
+
+    // an OpenFX clip (kOfxImageClipPropIsMask without kOfxImageClipPropOptional, which a plug-in describes once): the
+    // inputs of a group, whose Input nodes may change, keep their checkbox
+    return effect && effect->isOpenFX() && ( inputNb >= 0 ) && ( inputNb < getNInputs() ) && effect->isInputMask(inputNb) &&
+           !effect->isInputOptional(inputNb);
+}
+
+bool
 Node::isMaskEnabled(int inputNb) const
 {
     std::map<int, MaskSelector >::const_iterator it = _imp->maskSelectors.find(inputNb);
 
     if ( it != _imp->maskSelectors.end() ) {
+        // "Any clip that is not optional will always be connected during a render action" (kOfxImageClipPropConnected,
+        // ofxImageEffect.h): a mask that is not optional is always enabled, whatever its (hidden) checkbox says, e.g.
+        // in a project that switched it off; unconnected, it blocks the render as any required input. Its channel None
+        // ("the same as disconnecting the input") switches it off: it reads unconnected, and blocks the render too,
+        // instead of reading connected without an image
+        if ( isRequiredMask(inputNb) ) {
+            const KnobChoicePtr channel = it->second.channel.lock();
+
+            return !channel || (channel->getActiveEntry().id != "None");
+        }
+
         return it->second.enabled.lock()->getValue();
     } else {
         return true;
@@ -6908,7 +7251,7 @@ Node::onEffectKnobValueChanged(KnobI* what,
     } else if ( _imp->effect->isReader() && (what->getName() == kReadOIIOAvailableViewsKnobName) ) {
         refreshCreatedViews(what, false /*silent*/);
     } else if ( what == _imp->refreshInfoButton.lock().get() ||
-               (what == _imp->infoPage.lock().get() && reason == eValueChangedReasonUserEdited) ) {
+                (what == _imp->infoPage.lock().get() && reason == eValueChangedReasonUserEdited) ) {
         std::stringstream ssinfo;
         int maxinputs = getNInputs();
         for (int i = 0; i < maxinputs; ++i) {
@@ -6928,17 +7271,17 @@ Node::onEffectKnobValueChanged(KnobI* what,
             ssinfo << ( _imp->effect->supportsMultiResolution() ? tr("Yes") : tr("No") ).toStdString() << "</font><br />";
             ssinfo << "<b>" << tr("Supports renderscale:").toStdString() << "</b> <font color=#c8c8c8>";
             switch ( _imp->effect->supportsRenderScaleMaybe() ) {
-                case EffectInstance::eSupportsMaybe:
-                    ssinfo << tr("Maybe").toStdString();
-                    break;
+            case EffectInstance::eSupportsMaybe:
+                ssinfo << tr("Maybe").toStdString();
+                break;
 
-                case EffectInstance::eSupportsNo:
-                    ssinfo << tr("No").toStdString();
-                    break;
+            case EffectInstance::eSupportsNo:
+                ssinfo << tr("No").toStdString();
+                break;
 
-                case EffectInstance::eSupportsYes:
-                    ssinfo << tr("Yes").toStdString();
-                    break;
+            case EffectInstance::eSupportsYes:
+                ssinfo << tr("Yes").toStdString();
+                break;
             }
             ssinfo << "</font><br />";
             ssinfo << "<b>" << tr("Supports multiple clip PARs:").toStdString() << "</b> <font color=#c8c8c8>";
@@ -6948,37 +7291,37 @@ Node::onEffectKnobValueChanged(KnobI* what,
         }
         ssinfo << "<b>" << tr("Render thread safety:").toStdString() << "</b> <font color=#c8c8c8>";
         switch ( getCurrentRenderThreadSafety() ) {
-            case eRenderSafetyUnsafe:
-                ssinfo << tr("Unsafe").toStdString();
-                break;
+        case eRenderSafetyUnsafe:
+            ssinfo << tr("Unsafe").toStdString();
+            break;
 
-            case eRenderSafetyInstanceSafe:
-                ssinfo << tr("Safe").toStdString();
-                break;
+        case eRenderSafetyInstanceSafe:
+            ssinfo << tr("Safe").toStdString();
+            break;
 
-            case eRenderSafetyFullySafe:
-                ssinfo << tr("Fully safe").toStdString();
-                break;
+        case eRenderSafetyFullySafe:
+            ssinfo << tr("Fully safe").toStdString();
+            break;
 
-            case eRenderSafetyFullySafeFrame:
-                ssinfo << tr("Fully safe frame").toStdString();
-                break;
+        case eRenderSafetyFullySafeFrame:
+            ssinfo << tr("Fully safe frame").toStdString();
+            break;
         }
         ssinfo << "</font><br />";
         ssinfo << "<b>" << tr("OpenGL Rendering Support:").toStdString() << "</b>: <font color=#c8c8c8>";
         PluginOpenGLRenderSupport glSupport = getCurrentOpenGLRenderSupport();
         switch (glSupport) {
-            case ePluginOpenGLRenderSupportNone:
-                ssinfo << tr("No").toStdString();
-                break;
-            case ePluginOpenGLRenderSupportNeeded:
-                ssinfo << tr("Yes but CPU rendering is not supported").toStdString();
-                break;
-            case ePluginOpenGLRenderSupportYes:
-                ssinfo << tr("Yes").toStdString();
-                break;
-            default:
-                break;
+        case ePluginOpenGLRenderSupportNone:
+            ssinfo << tr("No").toStdString();
+            break;
+        case ePluginOpenGLRenderSupportNeeded:
+            ssinfo << tr("Yes but CPU rendering is not supported").toStdString();
+            break;
+        case ePluginOpenGLRenderSupportYes:
+            ssinfo << tr("Yes").toStdString();
+            break;
+        default:
+            break;
         }
         ssinfo << "</font>";
         for (GPUApi api : gpuApis()) {
@@ -6992,7 +7335,7 @@ Node::onEffectKnobValueChanged(KnobI* what,
         }
         _imp->nodeInfos.lock()->setValue( ssinfo.str() );
     } else if ( what == _imp->openglRenderingEnabledKnob.lock().get() ) {
-         // Do nothing. Knob value will be checked in getCurrentOpenGLRenderSupport() calls.
+        // Do nothing. Knob value will be checked in getCurrentOpenGLRenderSupport() calls.
     } else if (what == _imp->processAllLayersKnob.lock().get() ) {
 
         std::map<int, ChannelSelector>::iterator foundOutput = _imp->channelsSelectors.find(-1);
@@ -7082,11 +7425,7 @@ Node::onOpenGLEnabledKnobChangedOnProject(bool activated)
         // rendering state if the project has GPU rendering disabled.
         k->setAllDimensionsEnabled(activated);
     }
-    for (const KnobBoolWPtr& w : _imp->gpuApiKnobs) {
-        if ( KnobBoolPtr apiKnob = w.lock() ) {
-            apiKnob->setAllDimensionsEnabled(activated);
-        }
-    }
+    // (not the GPU API order: it can be set for another computer on one that can't render on the GPU)
 }
 
 bool
@@ -7458,7 +7797,7 @@ Node::refreshPluginAvailability()
     assert( QThread::currentThread() == qApp->thread() );
     bool unavailable = false;
     QString message;
-    if ( const PlaceholderNode* placeholder = dynamic_cast<const PlaceholderNode*>( _imp->effect.get() ) ) {
+    if ( const PlaceholderNode * placeholder = dynamic_cast<const PlaceholderNode * >( _imp->effect.get() ) ) {
         unavailable = true;
         message = placeholder->getDisabledMessage();
     } else if ( _imp->plugin && !_imp->plugin->isOffered() ) {
@@ -7657,9 +7996,9 @@ Node::updateEffectLabelKnob(const QString & name)
 bool
 Node::canOthersConnectToThisNode() const
 {
-    if ( dynamic_cast<Backdrop*>( _imp->effect.get() ) ) {
+    if ( dynamic_cast<Backdrop * >( _imp->effect.get() ) ) {
         return false;
-    } else if ( dynamic_cast<GroupOutput*>( _imp->effect.get() ) ) {
+    } else if ( dynamic_cast<GroupOutput * >( _imp->effect.get() ) ) {
         return false;
     } else if ( _imp->effect->isWriter() && (_imp->effect->getSequentialPreference() == eSequentialPreferenceOnlySequential) ) {
         return false;
@@ -7797,6 +8136,8 @@ Node::dequeueActions()
 
 
     std::set<int> inputChanges;
+    std::set<int> changesInNodeTree; // those that the user didn't make
+    changesInNodeTree.swap(_imp->inputsQueuedInNodeTree);
     std::vector<std::pair<NodePtr, NodePtr> > renderInputChanges; // (old, new) render inputs
     {
         QMutexLocker k(&_imp->inputsMutex);
@@ -7829,7 +8170,7 @@ Node::dequeueActions()
         beginInputEdition();
         hasChanged = true;
         for (std::set<int>::iterator it = inputChanges.begin(); it != inputChanges.end(); ++it) {
-            onInputChanged(*it);
+            onInputChanged( *it, true, !changesInNodeTree.count(*it) );
         }
         endInputEdition(true);
     }
@@ -7953,7 +8294,7 @@ addIdentityNodesDownstream(const Node* caller,
 {
     std::unordered_set<const Node*> visited;
 
-    visitNodesDepthFirst( caller, visited, [caller, time, view, outputs](const Node* node) {
+    visitNodesDepthFirst( caller, visited, [caller, time, view, outputs](const Node * node) {
         return lockNodes( addIdentityNode(caller, node, time, view, outputs) );
     } );
 } // addIdentityNodesDownstream
@@ -8391,7 +8732,7 @@ Node::refreshInputRelatedDataInternal(InputRelatedDataRefresh& refresh)
     if ( !isInputRelatedDataDirty() ) {
         return;
     }
-    const auto mustRefresh = [&refresh](const NodePtr& node) {
+    const auto mustRefresh = [&refresh](const NodePtr & node) {
         return node && node->isInputRelatedDataDirty() &&
                !refresh.visitedDownstream.count( node.get() ) && !refresh.refreshedUpstream.count( node.get() );
     };
@@ -8479,7 +8820,7 @@ Node::markInputRelatedDataDirtyRecursive()
     // recursion (#1628)
     std::unordered_set<const Node*> marked;
 
-    visitNodesDepthFirst( this, marked, [](Node* node) {
+    visitNodesDepthFirst( this, marked, [](Node * node) {
         node->markAllInputRelatedDataDirty();
         NodesList outputs;
         node->getInputRelatedDataOutputs(outputs);
@@ -8701,7 +9042,7 @@ Node::getDefaultColor(double* r,
     float fr, fg, fb;
     if ( effect && effect->isReader() ) {
         settings->getReaderColor(&fr, &fg, &fb);
-    } else if ( dynamic_cast<Backdrop*>( effect.get() ) ) {
+    } else if ( dynamic_cast<Backdrop * >( effect.get() ) ) {
         settings->getDefaultBackdropColor(&fr, &fg, &fb);
     } else if ( effect && effect->isWriter() ) {
         settings->getWriterColor(&fr, &fg, &fb);
@@ -8983,7 +9324,7 @@ Node::deleteNodeVariableToPython(const std::string& nodeName)
 
     return;
 #endif
-   if (getScriptName_mt_safe().empty()) {
+    if (getScriptName_mt_safe().empty()) {
         return;
     }
     if ( getParentMultiInstance() ) {
@@ -9775,7 +10116,7 @@ Node::refreshChannelSelectors()
 
         int inputNb = it->first;
         std::vector<ChoiceOption> choices;
-        choices.push_back(ChoiceOption("None", "",""));
+        choices.push_back(ChoiceOption("None", "", ""));
 
         // Get the mask input components
         std::list<ImagePlaneDesc> availableComponents;

@@ -41,13 +41,14 @@ NATRON_NAMESPACE_ENTER
 class LineEdit
     : public QLineEdit
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
     // properties
     Q_PROPERTY(int animation READ getAnimation WRITE setAnimation)
     Q_PROPERTY(bool dirty READ getDirty WRITE setDirty)
     Q_PROPERTY(bool altered READ getAltered WRITE setAltered)
+    Q_PROPERTY(bool linked READ getLinked WRITE setLinked)
 
 public:
     explicit LineEdit(QWidget* parent = 0);
@@ -73,6 +74,13 @@ public:
         return altered;
     }
 
+    // linked (to another parameter, read-only): readable, in italic (a disabled parameter keeps the disabled look)
+    void setLinked(bool b);
+    bool getLinked() const
+    {
+        return linked;
+    }
+
     void setReadOnly_NoFocusRect(bool readOnly);
 
     void setReadOnly(bool ro);
@@ -88,6 +96,10 @@ public:
         return !committedSinceFocusIn || uncommittedEdit;
     }
 
+    // A focus out or in of a window deactivation and its activation, or of a popup (a right-click menu): the focus
+    // leaves the field for a while and comes back to it, not a new focus (also KnobWidgetDnD::focusIn())
+    static bool isFocusReturning(const QFocusEvent* e);
+
 Q_SIGNALS:
 
     void textDropped();
@@ -95,10 +107,6 @@ Q_SIGNALS:
     void textPasted();
 
 protected:
-
-    // A focus out or in of a window deactivation and its activation, or of a popup (a right-click menu): the focus
-    // leaves the field for a while and comes back to it, not a new focus
-    static bool isFocusReturning(const QFocusEvent* e);
 
     virtual bool event(QEvent* e) OVERRIDE;
     virtual void focusInEvent(QFocusEvent* e) OVERRIDE;
@@ -127,7 +135,10 @@ private:
     int animation;
     bool dirty;
     bool altered;
-    bool uncommittedEdit; // text typed since the last Return or focus out (editingFinished())
+    bool linked;
+    // text typed since the last Return or real focus out (editingFinished()), kept by a focus out that returns
+    // (isFocusReturning())
+    bool uncommittedEdit;
     bool committedSinceFocusIn; // Return (editingFinished()) since the field got the focus
 };
 

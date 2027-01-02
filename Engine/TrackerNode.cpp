@@ -25,6 +25,9 @@
 
 #include "TrackerNode.h"
 
+#include <list>
+#include <optional>
+
 #include "Global/MathUtils.h"
 
 #include "Engine/AppInstance.h"
@@ -687,6 +690,13 @@ TrackerNode::knobChanged(KnobI* k,
 } // TrackerNode::knobChanged
 
 void
+TrackerNode::onTracksEdited()
+{
+    _imp->ui->refreshSelectedMarkerTexture();
+    getApp()->redrawAllViewers();
+}
+
+void
 TrackerNode::onKnobsLoaded()
 {
     TrackerContextPtr ctx = getNode()->getTrackerContext();
@@ -1328,6 +1338,8 @@ TrackerNode::onOverlayPenDown(double time,
     overlay->getPixelScale(pixelScale.first, pixelScale.second);
     bool didSomething = false;
     TrackerContextPtr context = getNode()->getTrackerContext();
+    _imp->ui->dragStep = ++_imp->ui->lastStep;
+    _imp->ui->nudgeStep = ++_imp->ui->lastStep; // for a key that stays held down
     /*if ( context->onOverlayPenDownInternalNodes( time, renderScale, view, viewportPos, pos, pressure, timestamp, pen, overlay ) ) {
         return true;
        }*/
@@ -1784,6 +1796,11 @@ TrackerNode::onOverlayPenMotion(double time,
         searchWndBtmLeft = _imp->ui->interactMarker->getSearchWindowBottomLeftKnob();
     }
     if (!trackingPageSecret) {
+        // the edits of a drag are one undo step
+        std::optional<TracksEdit> edit;
+        if ( _imp->ui->interactMarker && (_imp->ui->eventState != eMouseStateIdle) ) {
+            edit.emplace( context, std::list<TrackMarkerPtr>(1, _imp->ui->interactMarker) );
+        }
         switch (_imp->ui->eventState) {
         case eMouseStateDraggingCenter:
         case eMouseStateDraggingOffset: {
@@ -2269,6 +2286,9 @@ TrackerNode::onOverlayPenMotion(double time,
         default:
             break;
         } // switch
+        if (edit) {
+            edit->push(_imp->ui->getDragText(), _imp->ui->dragStep);
+        }
     } // !trackingPageSecret
     if (_imp->ui->clickToAddTrackEnabled) {
         ///Refresh the overlay

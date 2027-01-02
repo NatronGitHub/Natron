@@ -34,9 +34,10 @@ def cut_last_tab():
     return bar, last, None
 
 
-# the narrowest main window whose home pane cuts its last tab, from half of the screen down
+# the widest main window whose home pane cuts its last tab: the Properties bin keeps its width, so on a small screen
+# (1024 pixels) the pane of a window on half of it is too narrow for that tab, which the tab bar then hides
 visible = None
-for width in range(screen.width() // 2, 200, -20):
+for width in range(screen.width(), 200, -20):
     main.setGeometry(screen.x(), screen.y(), width, screen.height())
     wait_idle()
     bar, last, visible = cut_last_tab()
@@ -64,8 +65,8 @@ if selects_on_press:
     check(bar.currentIndex() == last, "the press didn't make the %s tab current" % label)
     check(bar.tabAt(QtCore.QPoint(x0, press.y())) != last,
           "the press didn't scroll the %s tab from under the first move of the drag" % label)
-# then drag it out of the main window, where it floats
-target = free_point(main)
+# then drag it out of the main window, where it floats (the main window keeps its width, which the press measured)
+target = free_point(main, keep_width=True)
 end = bar.mapFromGlobal(target)
 for i in range(21):
     NatronGuiTest.penEvent(TAB_BAR_NAME, "move", x0 + (end.x() - x0) * i / 20,

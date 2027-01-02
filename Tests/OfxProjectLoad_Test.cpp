@@ -111,19 +111,6 @@ countersSince(const std::map<std::string, int>& start)
     return delta;
 }
 
-int
-inputNamed(const NodePtr& node,
-           const std::string& label)
-{
-    for (int i = 0; i < node->getNInputs(); ++i) {
-        if (node->getInputLabel(i) == label) {
-            return i;
-        }
-    }
-
-    return -1;
-}
-
 bool
 pluginsAvailable()
 {
@@ -178,7 +165,7 @@ TEST(OfxProjectLoad, InstanceChangedAfterLoadKeepsSavedValues)
     NodePtr connected = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
     NodePtr alone = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
     ASSERT_TRUE(generator && connected && alone);
-    const int source = inputNamed(connected, kOfxImageEffectSimpleSourceClipName);
+    const int source = NatronTest::inputNamed(connected, kOfxImageEffectSimpleSourceClipName);
     ASSERT_GE(source, 0);
 
     // the user connects the source: the plug-in sets premult and frameRate from it
@@ -269,7 +256,7 @@ TEST(OfxProjectLoad, ValueChangedAfterLoadRefreshesMetadataAndHash)
     NodePtr generator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
     NodePtr deriving = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
     ASSERT_TRUE(generator && deriving && downstream && follower && exprFollower);
-    const int source = inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
+    const int source = NatronTest::inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
     ASSERT_GE(source, 0);
     knob<KnobBool>(deriving, "setDerived")->setValue(true);
     ASSERT_TRUE( deriving->connectInput(generator, source) );
@@ -379,7 +366,7 @@ TEST(OfxProjectLoad, NodeInsideGroupAndAutoSaveLoad)
         inside[i] = app->createNode(args);
         ASSERT_TRUE( bool(inside[i]) );
     }
-    const int source = inputNamed(inside[1], kOfxImageEffectSimpleSourceClipName);
+    const int source = NatronTest::inputNamed(inside[1], kOfxImageEffectSimpleSourceClipName);
     ASSERT_GE(source, 0);
     ASSERT_TRUE( inside[1]->connectInput(inside[0], source) );
     ASSERT_TRUE( groupNode->connectInput(generator, 0) );
@@ -424,7 +411,7 @@ TEST(OfxProjectLoad, DisplayOnlyValueChangedAfterLoadKeepsProjectUnmodified)
     NodePtr informing = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
     NodePtr downstream = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
     ASSERT_TRUE(generator && informing && downstream);
-    const int source = inputNamed(informing, kOfxImageEffectSimpleSourceClipName);
+    const int source = NatronTest::inputNamed(informing, kOfxImageEffectSimpleSourceClipName);
     ASSERT_GE(source, 0);
     knob<KnobBool>(informing, "setInfo")->setValue(true);
     ASSERT_TRUE( informing->connectInput(generator, source) );
@@ -481,7 +468,7 @@ TEST(OfxProjectLoad, AnimatedValueChangedAfterLoadIsLogged)
     NodePtr generator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
     NodePtr deriving = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
     ASSERT_TRUE(generator && deriving);
-    const int source = inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
+    const int source = NatronTest::inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
     ASSERT_GE(source, 0);
     knob<KnobBool>(deriving, "setDerived")->setValue(true);
     ASSERT_TRUE( deriving->connectInput(generator, source) );
@@ -535,7 +522,7 @@ TEST(OfxProjectLoad, AnimatedValuesChangedAfterLoadAreLogged)
     NodePtr generator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
     NodePtr deriving = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
     ASSERT_TRUE(generator && deriving);
-    const int source = inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
+    const int source = NatronTest::inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
     ASSERT_GE(source, 0);
     knob<KnobBool>(deriving, "setDerived2D")->setValue(true);
     ASSERT_TRUE( deriving->connectInput(generator, source) );
@@ -663,7 +650,7 @@ TEST(OfxProjectLoad, ValueChangedByInputChangeGivesANewHash)
     NodePtr generator = nodes.add( NatronTestPlugin::createNode(kNatronTestPluginGenerator) );
     NodePtr deriving = nodes.add( NatronTestPlugin::createNode(kNatronTestPluginProjectLoad) );
     ASSERT_TRUE(generator && deriving);
-    const int source = inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
+    const int source = NatronTest::inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
     ASSERT_GE(source, 0);
     knob<KnobBool>(deriving, "setDerived")->setValue(true);
     ASSERT_TRUE( deriving->connectInput(generator, source) );

@@ -85,19 +85,19 @@ NATRON_NAMESPACE_ENTER
 class ProjectBeingLoadedInfo
 {
 public:
-    int vMajor,vMinor,vRev;
-    std::string gitBranch,gitCommit;
+    int vMajor, vMinor, vRev;
+    std::string gitBranch, gitCommit;
     std::string osStr;
     int bits;
 
     ProjectBeingLoadedInfo()
-    : vMajor(-1)
-    , vMinor(-1)
-    , vRev(-1)
-    , gitBranch()
-    , gitCommit()
-    , osStr()
-    , bits(-1)
+        : vMajor(-1)
+        , vMinor(-1)
+        , vRev(-1)
+        , gitBranch()
+        , gitCommit()
+        , osStr()
+        , bits(-1)
     {
 
     }
@@ -143,7 +143,8 @@ public:
 
     // withAutomaticPaths: the project paths as they are (an auto-save, and the copy that a render in the background
     // loads); otherwise those of projectPathsToSave(), without the paths that Natron sets when it loads the project,
-    // and the file parameters through the project paths of a file saved in projectFolder (filePathToSave())
+    // and the file parameters through the project paths of a file saved in projectFolder (filePathToSave()); while
+    // SOURCE_DATE_EPOCH is set, with the cache keys of setReproducibleCacheKeys()
     void initialize(const Project* project, bool withAutomaticPaths, const std::string& projectFolder);
 
     SequenceTime getCurrentTime() const
@@ -177,6 +178,14 @@ public:
     }
 
 private:
+
+    // While SOURCE_DATE_EPOCH is set (Project::getSourceDateEpoch()), the cache keys that the file saves instead of the
+    // random ones of the session, so that the same project saved in two sessions gives the same file (#3111): a cache
+    // ID tag made from the whole project, the cache IDs that the project gave (which start with sessionPrefix,
+    // Project::getCacheIDPrefix()) with that tag, and the knobs ages of the nodes changed in the session
+    // (NodeSerialization::setKnobsAgesFromContents())
+    void setReproducibleCacheKeys(const std::string& sessionPrefix);
+
     // The branch and commit that this build was made from (Global/GitVersion.h, generated at build time).
     // They are defined in ProjectSerialization.cpp, so that a new commit rebuilds only that file.
     static std::string gitBranch();
@@ -194,13 +203,13 @@ public:
         natronVersion.append(" from git branch " GIT_BRANCH);
         natronVersion.append(" commit " GIT_COMMIT);
         natronVersion.append("  for ");
-#ifdef __NATRON_WIN32__
+        #ifdef __NATRON_WIN32__
         natronVersion.append("  Windows ");
-#elif defined(__NATRON_OSX__)
+        #elif defined(__NATRON_OSX__)
         natronVersion.append("  MacOSX ");
-#elif defined(__NATRON_LINUX__)
+        #elif defined(__NATRON_LINUX__)
         natronVersion.append("  Linux ");
-#endif
+        #endif
         natronVersion.append(isApplication32Bits() ? "32bit" : "64bit");
         ar & ::boost::serialization::make_nvp("NatronVersion", natronVersion);*/
         int vMajor = NATRON_VERSION_MAJOR;

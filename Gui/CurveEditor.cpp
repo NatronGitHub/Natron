@@ -25,16 +25,21 @@
 
 #include "CurveEditor.h"
 
+#include <algorithm> // max
 #include <utility>
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <unordered_map>
 
 #include <QApplication>
 #include <QHBoxLayout>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QHeaderView>
+#include <QItemSelection>
 #include <QUndoStack> // QtWidgets (Qt5), QtGui (Qt6)
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
 // /opt/local/include/QtGui/qmime.h:119:10: warning: private field 'type' is not used [-Wunused-private-field]
@@ -89,7 +94,7 @@ public:
                           QWidget* parent)
         : QTreeWidget(parent)
         , _gui(gui)
-        , _canResizeOtherWidget(true)
+        , _canResizeOtherWidget(false) // until the editor is shown (CurveEditor::showEvent())
     {
     }
 
@@ -100,13 +105,49 @@ public:
 
     virtual ~CurveEditorTreeWidget() {}
 
+    // Selects the items and every item under them (hidden ones included), as QTreeWidgetItem::setSelected(true) on
+    // each, in one change of the selection: one setSelected() per item, each merged into the selection so far, made
+    // the first keyframe of a node with thousands of params (which selects the row of the node) take seconds.
+    // QItemSelectionModel::Rows costs most of the remaining time (it merges the ranges one by one), but without it the
+    // selection keeps one range per parent row, and each later keyframe of the node took seconds instead
+    void selectSubtrees(const QList<QTreeWidgetItem*>& items)
+    {
+        QItemSelection selection;
+
+        for (int i = 0; i < items.size(); ++i) {
+            const QModelIndex index = indexFromItem(items[i]);
+            selection.select(index, index);
+            addChildrenToSelection(items[i], &selection);
+        }
+        if ( !selection.isEmpty() ) {
+            selectionModel()->select(selection, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        }
+    }
+
 private:
+
+    // the children of item, one range, and the items under them
+    void addChildrenToSelection(QTreeWidgetItem* item,
+                                QItemSelection* selection) const
+    {
+        const int count = item->childCount();
+
+        if (count == 0) {
+            return;
+        }
+        selection->select( indexFromItem( item->child(0) ), indexFromItem( item->child(count - 1) ) );
+        for (int i = 0; i < count; ++i) {
+            addChildrenToSelection(item->child(i), selection);
+        }
+    }
+
 
     virtual void resizeEvent(QResizeEvent* e)
     {
         QTreeWidget::resizeEvent(e);
 
-        if ( _canResizeOtherWidget && _gui->isTripleSyncEnabled() ) {
+        // only a tree shown: that of an editor in a hidden tab resizes with the window (see also showEvent())
+        if ( _canResizeOtherWidget && isVisible() && _gui->isTripleSyncEnabled() ) {
             _gui->setDopeSheetTreeWidth( e->size().width() );
         }
     }
@@ -243,13 +284,13 @@ CurveEditor::CurveEditor(Gui* gui,
 
 CurveEditor::~CurveEditor()
 {
-    for (std::list<NodeCurveEditorContext*>::iterator it = _imp->nodes.begin();
+    for (std::list<NodeCurveEditorContext * >::iterator it = _imp->nodes.begin();
          it != _imp->nodes.end(); ++it) {
         delete (*it);
     }
     _imp->nodes.clear();
 
-    for (std::list<RotoCurveEditorContext*>::iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
+    for (std::list<RotoCurveEditorContext * >::iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
         delete *it;
     }
     _imp->rotos.clear();
@@ -258,17 +299,36 @@ CurveEditor::~CurveEditor()
 void
 CurveEditor::setTreeWidgetWidth(int width)
 {
+    // QSplitter::setSizes() shares the splitter in proportion to the sizes it gets: they must add up to its width.
+    // A splitter never shown (the editor in a tab not shown yet) has no width: the width is given when it is shown
+    // (showEvent()). A size of 0 would collapse the view, which then stays collapsed.
+    const QList<int> current = _imp->splitter->sizes();
+    int total = 0;
+    for (int i = 0; i < current.size(); ++i) {
+        total += current[i];
+    }
+    if (total <= 0) {
+        return;
+    }
     _imp->tree->setCanResizeOtherWidget(false);
     QList<int> sizes;
-    sizes << width << _imp->curveWidget->width();
+    sizes << width << std::max(1, total - width);
     _imp->splitter->setSizes(sizes);
     _imp->tree->setCanResizeOtherWidget(true);
+}
+
+int
+CurveEditor::getTreeWidgetWidth() const
+{
+    const QList<int> sizes = _imp->splitter->sizes();
+
+    return sizes.empty() ? 0 : sizes.front();
 }
 
 void
 CurveEditor::onFilterTextChanged(const QString& filter)
 {
-    for (std::list<NodeCurveEditorContext*>::iterator it = _imp->nodes.begin();
+    for (std::list<NodeCurveEditorContext * >::iterator it = _imp->nodes.begin();
          it != _imp->nodes.end(); ++it) {
         if ( filter.isEmpty() ||
              QString::fromUtf8( (*it)->getNode()->getNode()->getLabel().c_str() ).contains(filter, Qt::CaseInsensitive) ) {
@@ -278,7 +338,7 @@ CurveEditor::onFilterTextChanged(const QString& filter)
         }
     }
 
-    for (std::list<RotoCurveEditorContext*>::iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
+    for (std::list<RotoCurveEditorContext * >::iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
         if ( filter.isEmpty() ||
              QString::fromUtf8( (*it)->getNode()->getNode()->getLabel().c_str() ).contains(filter, Qt::CaseInsensitive) ) {
             (*it)->setVisible(true);
@@ -289,17 +349,11 @@ CurveEditor::onFilterTextChanged(const QString& filter)
 }
 
 void
-CurveEditor::recursiveSelect(QTreeWidgetItem* cur,
-                             std::vector<CurveGuiPtr> *curves,
-                             bool inspectRotos)
+CurveEditor::collectCurves(QTreeWidgetItem* cur,
+                           std::vector<CurveGuiPtr> *curves,
+                           bool inspectRotos)
 {
-    if (!cur) {
-        return;
-    }
-    if ( !cur->isSelected() ) {
-        cur->setSelected(true);
-    }
-    for (std::list<NodeCurveEditorContext*>::const_iterator it = _imp->nodes.begin();
+    for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin();
          it != _imp->nodes.end(); ++it) {
         NodeCurveEditorElement* elem = (*it)->findElement(cur);
         if ( elem && !elem->getTreeItem()->isHidden() ) {
@@ -311,11 +365,11 @@ CurveEditor::recursiveSelect(QTreeWidgetItem* cur,
         }
     }
     for (int j = 0; j < cur->childCount(); ++j) {
-        recursiveSelect(cur->child(j), curves, false);
+        collectCurves(cur->child(j), curves, false);
     }
 
     if (inspectRotos) {
-        for (std::list<RotoCurveEditorContext*>::const_iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
+        for (std::list<RotoCurveEditorContext * >::const_iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
             (*it)->recursiveSelectRoto(cur, curves);
             if (curves->size() > 0) {
                 break;
@@ -385,7 +439,7 @@ CurveEditor::removeNodeRows(NodeGui* node)
     RotoContextPtr roto = node->getNode()->getRotoContext();
 
     if (!roto) {
-        for (std::list<NodeCurveEditorContext*>::iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
+        for (std::list<NodeCurveEditorContext * >::iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
             if ( (*it)->getNode().get() == node ) {
                 const NodeCurveEditorContext::Elements& elems = (*it)->getElements();
                 for (NodeCurveEditorContext::Elements::const_iterator it2 = elems.begin(); it2 != elems.end(); ++it2) {
@@ -400,7 +454,7 @@ CurveEditor::removeNodeRows(NodeGui* node)
             }
         }
     } else {
-        for (std::list<RotoCurveEditorContext*>::iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
+        for (std::list<RotoCurveEditorContext * >::iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
             if ( (*it)->getNode().get() == node ) {
                 delete *it;
                 _imp->rotos.erase(it);
@@ -511,6 +565,7 @@ NodeCurveEditorContext::NodeCurveEditorContext(QTreeWidget* tree,
                                                const NodeGuiPtr &node)
     : _node(node)
     , _nodeElements()
+    , _elementsByItem()
     , _nameItem(0)
 {
     QTreeWidgetItem* nameItem = new QTreeWidgetItem(tree);
@@ -538,6 +593,10 @@ NodeCurveEditorContext::NodeCurveEditorContext(QTreeWidget* tree,
         nameItem->setHidden(true);
     }
     _nameItem = nameItem;
+    // the first element of each item, as findElement(QTreeWidgetItem*) finds it
+    for (Elements::const_iterator it = _nodeElements.begin(); it != _nodeElements.end(); ++it) {
+        _elementsByItem.insert( std::make_pair( (*it)->getTreeItem(), *it ) );
+    }
 }
 
 NodeCurveEditorContext::~NodeCurveEditorContext()
@@ -662,35 +721,41 @@ NodeCurveEditorElement::checkVisibleState(bool autoSelectOnShow)
         setVisible(true);
 
         if (autoSelectOnShow) {
-            QList<QTreeWidgetItem*> selectedItems = _treeWidget->selectedItems();
+            // Each new key of a parameter comes here, e.g. one per parameter of a plug-in's edit that sets a key of
+            // all the points of a warp grid: this costs a fixed time, not one that grows with the number of rows or
+            // of curves (the walk of the selected rows and of the curves for each key made such an edit take
+            // minutes). Only the first row selected, when there is no selection, changes the curves shown through the
+            // selection (CurveEditor::onItemSelectionChanged(), which also selects all the rows of the node).
+            QTreeWidgetItem* parent = _treeItem->parent();
+            QTreeWidgetItem* grandParent = parent ? parent->parent() : 0;
             bool wasEmpty = false;
 
-            ///if there was no selection so far, select this item and its parents
-            if ( selectedItems.empty() ) {
-                _treeItem->setSelected(true);
-                if ( _treeItem->parent() ) {
-                    _treeItem->parent()->setSelected(true);
-                }
-                if ( _treeItem->parent()->parent() ) {
-                    _treeItem->parent()->parent()->setSelected(true);
-                }
-                wasEmpty = true;
-            } else {
-                for (int i = 0; i < selectedItems.size(); ++i) {
-                    if ( ( selectedItems.at(i) == _treeItem->parent() ) ||
-                         ( selectedItems.at(i) == _treeItem->parent()->parent() ) ) {
-                        _treeItem->setSelected(true);
+            if ( !_treeItem->isSelected() ) {
+                if ( ( parent && parent->isSelected() ) || ( grandParent && grandParent->isSelected() ) ) {
+                    // without CurveEditor::onItemSelectionChanged(), which walks all the selected rows and all the
+                    // curves again: the only change is this row, whose curve is shown below
+                    const QSignalBlocker blocker(_treeWidget);
+                    _treeItem->setSelected(true);
+                } else if ( _treeWidget->selectedItems().isEmpty() ) {
+                    // no shown row is selected (the selected rows of parameters without keys are hidden, and
+                    // selectedItems() leaves them out): select this item and its parents, as for the first key
+                    _treeItem->setSelected(true);
+                    if (parent) {
+                        parent->setSelected(true);
                     }
+                    if (grandParent) {
+                        grandParent->setSelected(true);
+                    }
+                    wasEmpty = true;
                 }
             }
 
             if ( _treeItem->isSelected() ) {
                 CurveWidget* cw = _curveWidget->getCurveWidget();
-                std::vector<CurveGuiPtr> curves;
-                cw->getVisibleCurves(&curves);
-                curves.push_back(_curve);
-                cw->showCurvesAndHideOthers(curves);
+                cw->showCurve(_curve);
                 if (wasEmpty) {
+                    std::vector<CurveGuiPtr> curves;
+                    cw->getVisibleCurves(&curves);
                     cw->centerOn(curves, false);
                 }
             }
@@ -789,7 +854,7 @@ CurveEditor::centerOn(const std::vector<CurvePtr> & curves)
     // find the curve's gui
     std::vector<CurveGuiPtr> curvesGuis;
 
-    for (std::list<NodeCurveEditorContext*>::const_iterator it = _imp->nodes.begin();
+    for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin();
          it != _imp->nodes.end(); ++it) {
         const NodeCurveEditorContext::Elements & elems = (*it)->getElements();
         for (NodeCurveEditorContext::Elements::const_iterator it2 = elems.begin(); it2 != elems.end(); ++it2) {
@@ -816,8 +881,10 @@ void
 CurveEditor::getSelectedCurves(std::vector<CurveGuiPtr>* selection)
 {
     QList<QTreeWidgetItem*> selectedItems = _imp->tree->selectedItems();
+    // the selection already holds the items under the selected ones (see onItemSelectionChanged()): a getter does
+    // not select them again, which was one change of the selection per selected item
     for (int i = 0; i < selectedItems.size(); ++i) {
-        recursiveSelect(selectedItems[i], selection);
+        collectCurves(selectedItems[i], selection, true);
     }
 }
 
@@ -827,9 +894,10 @@ CurveEditor::onItemSelectionChanged()
     _imp->tree->blockSignals(true);
     std::vector<CurveGuiPtr> curves;
     QList<QTreeWidgetItem*> selectedItems = _imp->tree->selectedItems();
+    // the items under the selected items are selected too
+    _imp->tree->selectSubtrees(selectedItems);
     for (int i = 0; i < selectedItems.size(); ++i) {
-        selectedItems[i]->setSelected(false);
-        recursiveSelect(selectedItems[i], &curves);
+        collectCurves(selectedItems[i], &curves, true);
     }
 
     _imp->curveWidget->showCurvesAndHideOthers(curves);
@@ -843,7 +911,7 @@ CurveEditor::onItemDoubleClicked(QTreeWidgetItem* item,
 {
     NodeGuiPtr node;
 
-    for (std::list<NodeCurveEditorContext*>::const_iterator it = _imp->nodes.begin();
+    for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin();
          it != _imp->nodes.end(); ++it) {
         if ( item == (*it)->getItem() ) {
             node = (*it)->getNode();
@@ -863,20 +931,20 @@ CurveEditor::onItemDoubleClicked(QTreeWidgetItem* item,
     }
 
 
-    for (std::list<RotoCurveEditorContext*>::const_iterator it = _imp->rotos.begin();
+    for (std::list<RotoCurveEditorContext * >::const_iterator it = _imp->rotos.begin();
          it != _imp->rotos.end(); ++it) {
         if ( (*it)->getItem() == item ) {
             node = (*it)->getNode();
             break;
         }
         const std::list<RotoItemEditorContext*> & beziers = (*it)->getElements();
-        for (std::list<RotoItemEditorContext*>::const_iterator it2 = beziers.begin(); it2 != beziers.end(); ++it2) {
+        for (std::list<RotoItemEditorContext * >::const_iterator it2 = beziers.begin(); it2 != beziers.end(); ++it2) {
             if ( (*it2)->getItem() == item ) {
                 node = (*it)->getNode();
                 break;
             }
             const std::list<NodeCurveEditorElement*> elements = (*it2)->getElements();
-            for (std::list<NodeCurveEditorElement*> ::const_iterator it3 = elements.begin(); it3 != elements.end(); ++it3) {
+            for (std::list<NodeCurveEditorElement * > ::const_iterator it3 = elements.begin(); it3 != elements.end(); ++it3) {
                 if ( (*it3)->getTreeItem() == item ) {
                     node = (*it)->getNode();
                     break;
@@ -941,13 +1009,9 @@ NodeCurveEditorContext::findElement(const KnobGuiPtr& knob,
 NodeCurveEditorElement*
 NodeCurveEditorContext::findElement(QTreeWidgetItem* item) const
 {
-    for (Elements::const_iterator it = _nodeElements.begin(); it != _nodeElements.end(); ++it) {
-        if ( (*it)->getTreeItem() == item ) {
-            return *it;
-        }
-    }
+    std::unordered_map<QTreeWidgetItem*, NodeCurveEditorElement*>::const_iterator found = _elementsByItem.find(item);
 
-    return NULL;
+    return found != _elementsByItem.end() ? found->second : NULL;
 }
 
 std::list<CurveGuiPtr>
@@ -964,11 +1028,11 @@ CurveEditor::findCurve(const KnobGuiPtr& knob,
     if (effect) {
         RotoContextPtr roto = effect->getNode()->getRotoContext();
         if (roto) {
-            for (std::list<RotoCurveEditorContext*>::const_iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
+            for (std::list<RotoCurveEditorContext * >::const_iterator it = _imp->rotos.begin(); it != _imp->rotos.end(); ++it) {
                 if ( roto == (*it)->getNode()->getNode()->getRotoContext() ) {
                     std::list<NodeCurveEditorElement*> elems = (*it)->findElement(knob, dimension);
                     if ( !elems.empty() ) {
-                        for (std::list<NodeCurveEditorElement*>::iterator it2 = elems.begin(); it2 != elems.end(); ++it2) {
+                        for (std::list<NodeCurveEditorElement * >::iterator it2 = elems.begin(); it2 != elems.end(); ++it2) {
                             ret.push_back( (*it2)->getCurve() );
                         }
 
@@ -977,7 +1041,7 @@ CurveEditor::findCurve(const KnobGuiPtr& knob,
                 }
             }
         } else {
-            for (std::list<NodeCurveEditorContext*>::const_iterator it = _imp->nodes.begin();
+            for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin();
                  it != _imp->nodes.end(); ++it) {
                 NodeCurveEditorElement* elem = (*it)->findElement(knob, dimension);
                 if (elem) {
@@ -996,7 +1060,7 @@ void
 CurveEditor::hideCurve(const KnobGuiPtr& knob,
                        int dimension)
 {
-    for (std::list<NodeCurveEditorContext*>::const_iterator it = _imp->nodes.begin();
+    for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin();
          it != _imp->nodes.end(); ++it) {
         NodeCurveEditorElement* elem = (*it)->findElement(knob, dimension);
         if (elem) {
@@ -1013,7 +1077,7 @@ void
 CurveEditor::hideCurves(const KnobGuiPtr& knob)
 {
     for (int i = 0; i < knob->getKnob()->getDimension(); ++i) {
-        for (std::list<NodeCurveEditorContext*>::const_iterator it = _imp->nodes.begin();
+        for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin();
              it != _imp->nodes.end(); ++it) {
             NodeCurveEditorElement* elem = (*it)->findElement(knob, i);
             if (elem) {
@@ -1031,7 +1095,7 @@ void
 CurveEditor::showCurve(const KnobGuiPtr& knob,
                        int dimension)
 {
-    for (std::list<NodeCurveEditorContext*>::const_iterator it = _imp->nodes.begin();
+    for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin();
          it != _imp->nodes.end(); ++it) {
         NodeCurveEditorElement* elem = (*it)->findElement(knob, dimension);
         if (elem) {
@@ -1057,7 +1121,7 @@ void
 CurveEditor::showCurves(const KnobGuiPtr& knob)
 {
     for (int i = 0; i < knob->getKnob()->getDimension(); ++i) {
-        for (std::list<NodeCurveEditorContext*>::const_iterator it = _imp->nodes.begin();
+        for (std::list<NodeCurveEditorContext * >::const_iterator it = _imp->nodes.begin();
              it != _imp->nodes.end(); ++it) {
             NodeCurveEditorElement* elem = (*it)->findElement(knob, i);
             if (elem) {
@@ -1137,7 +1201,7 @@ RotoItemEditorContext::~RotoItemEditorContext()
     if (_imp->doDeleteItem) {
         delete _imp->nameItem;
     }
-    for (std::list<NodeCurveEditorElement*>::iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
+    for (std::list<NodeCurveEditorElement * >::iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
         delete *it;
     }
 }
@@ -1191,7 +1255,7 @@ recursiveSelectElement(const std::list<NodeCurveEditorElement*>& elements,
                        std::vector<CurveGuiPtr> *curves)
 {
     if (mustSelect) {
-        for (std::list<NodeCurveEditorElement*>::const_iterator it = elements.begin(); it != elements.end(); ++it) {
+        for (std::list<NodeCurveEditorElement * >::const_iterator it = elements.begin(); it != elements.end(); ++it) {
             CurveGuiPtr curve = (*it)->getCurve();
             cur->setSelected(true);
             if ( curve  && curve->getInternalCurve()->isAnimated() ) {
@@ -1199,7 +1263,7 @@ recursiveSelectElement(const std::list<NodeCurveEditorElement*>& elements,
             }
         }
     } else {
-        for (std::list<NodeCurveEditorElement*>::const_iterator it = elements.begin(); it != elements.end(); ++it) {
+        for (std::list<NodeCurveEditorElement * >::const_iterator it = elements.begin(); it != elements.end(); ++it) {
             if ( (*it)->getTreeItem() == cur ) {
                 CurveGuiPtr curve = (*it)->getCurve();
                 cur->setSelected(true);
@@ -1258,7 +1322,7 @@ RotoItemEditorContext::findElement(const KnobGuiPtr& knob,
 {
     const std::string& name = knob->getKnob()->getName();
 
-    for (std::list<NodeCurveEditorElement*>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
+    for (std::list<NodeCurveEditorElement * >::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
         if ( ( (*it)->getInternalKnob()->getName() == name ) && ( (*it)->getDimension() == dimension ) ) {
             return *it;
         }
@@ -1394,7 +1458,7 @@ RotoCurveEditorContext::RotoCurveEditorContext(CurveEditor* widget,
 RotoCurveEditorContext::~RotoCurveEditorContext()
 {
     delete _imp->nameItem;
-    for (std::list<RotoItemEditorContext*>::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
+    for (std::list<RotoItemEditorContext * >::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
         (*it)->preventItemDeletion();
         delete *it;
     }
@@ -1403,7 +1467,7 @@ RotoCurveEditorContext::~RotoCurveEditorContext()
 void
 RotoCurveEditorContext::setVisible(bool visible)
 {
-    for (std::list<RotoItemEditorContext*>::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
+    for (std::list<RotoItemEditorContext * >::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
         (*it)->getItem()->setHidden(!visible);
     }
 }
@@ -1450,7 +1514,7 @@ RotoItemEditorContext::onShapeCloned()
 void
 RotoCurveEditorContext::onItemNameChanged(const RotoItemPtr& item)
 {
-    for (std::list<RotoItemEditorContext*>::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
+    for (std::list<RotoItemEditorContext * >::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
         if ( (*it)->getRotoItem() == item ) {
             (*it)->onNameChanged( QString::fromUtf8( item->getLabel().c_str() ) );
         }
@@ -1461,7 +1525,7 @@ void
 RotoCurveEditorContext::onItemRemoved(const RotoItemPtr& item,
                                       int)
 {
-    for (std::list<RotoItemEditorContext*>::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
+    for (std::list<RotoItemEditorContext * >::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
         if ( (*it)->getRotoItem() == item ) {
             delete *it;
             _imp->curves.erase(it);
@@ -1496,11 +1560,11 @@ RotoCurveEditorContext::recursiveSelectRoto(QTreeWidgetItem* cur,
 {
     if (cur == _imp->nameItem) {
         cur->setSelected(true);
-        for (std::list<RotoItemEditorContext*>::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
+        for (std::list<RotoItemEditorContext * >::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
             (*it)->recursiveSelect( (*it)->getItem(), true, curves );
         }
     } else {
-        for (std::list<RotoItemEditorContext*>::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
+        for (std::list<RotoItemEditorContext * >::iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
             (*it)->recursiveSelect(cur, false, curves);
         }
     }
@@ -1535,7 +1599,7 @@ RotoCurveEditorContext::findElement(const KnobGuiPtr& knob,
 
     std::list<RotoDrawableItemPtr> selectedBeziers = roto->getSelectedCurves();
 
-    for (std::list<RotoItemEditorContext*>::const_iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
+    for (std::list<RotoItemEditorContext * >::const_iterator it = _imp->curves.begin(); it != _imp->curves.end(); ++it) {
         for (std::list<RotoDrawableItemPtr>::iterator it2 = selectedBeziers.begin(); it2 != selectedBeziers.end(); ++it2) {
             if ( *it2 == (*it)->getRotoItem() ) {
                 NodeCurveEditorElement* found = (*it)->findElement(knob, dimension);
@@ -1569,6 +1633,24 @@ CurveEditor::keyPressEvent(QKeyEvent* e)
         handleUnCaughtKeyPressEvent(e);
         QWidget::keyPressEvent(e);
     }
+}
+
+void
+CurveEditor::showEvent(QShowEvent* e)
+{
+    QWidget::showEvent(e);
+    // the layout of the tree, shown, must not give the other one its width first (the tree gives it no width until
+    // then)
+    _imp->tree->setCanResizeOtherWidget(false);
+    // with the sync on, the tree takes the width of the Dope Sheet's, which it could not take while never shown; once
+    // the splitter has laid out its widgets (when the event loop runs again)
+    QTimer::singleShot(0, this, [this]() {
+        Gui* gui = getGui();
+        if ( gui && gui->isTripleSyncEnabled() ) {
+            gui->syncTreeWidgetWidths(false);
+        }
+        _imp->tree->setCanResizeOtherWidget(true);
+    });
 }
 
 void

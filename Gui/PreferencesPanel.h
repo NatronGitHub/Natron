@@ -81,6 +81,8 @@ public Q_SLOTS:
     void onItemSelectionChanged();
 
     void onPluginItemChanged(QTreeWidgetItem* item, int column);
+    void refreshPluginGPUApiOrder();
+    void onPluginGPUApiOrderEdited();
 
     void filterPlugins(const QString & txt);
 

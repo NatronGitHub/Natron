@@ -97,7 +97,10 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 // - the axis that each dimension of a Double user knob is normalised against ("ValueIsNormalized", after its display
 //   range: a copy of a param of a deprecated OpenFX Normalised type, KnobDouble::getValueIsNormalized()), and the axis
 //   that its default value is normalised against ("DefaultValueIsNormalized",
-//   KnobDouble::getDefaultValueIsNormalized()).
+//   KnobDouble::getDefaultValueIsNormalized());
+// - the interpolation of the new keyframes of an Int, Double or Color user knob ("KeyFrameInterpolation", after its
+//   display range and the normalised axes: a copy of a param whose plug-in set kOfxParamInterpType,
+//   KnobI::getDefaultKeyFrameInterpolation(); -1 when it has none).
 #define KNOB_SERIALIZATION_NATRON26 15
 #define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_NATRON26
 
@@ -300,6 +303,9 @@ public:
         , max(0.)
         , dmin(0.)
         , dmax(0.)
+        , valueIsNormalized()
+        , defaultValueIsNormalized()
+        , keyFrameInterpolation(-1)
     {
     }
 
@@ -311,6 +317,8 @@ public:
     std::vector<int> valueIsNormalized;
     // the same for the default values (KnobDouble::getDefaultValueIsNormalized())
     std::vector<int> defaultValueIsNormalized;
+    // the KeyframeTypeEnum of the new keyframes (KnobI::getDefaultKeyFrameInterpolation()), or -1 for Natron's default
+    int keyFrameInterpolation;
 };
 
 /*
@@ -326,6 +334,10 @@ bool filterKnobNameCompat(const std::string& pluginID,
                           int natronVersionMajor, int natronVersionMinor, int natronVersionRevision,
                           std::string* name);
 
+// The number of calls of filterKnobNameCompat() since the start of the process (thread-safe): the tests check with it
+// that the load of a node costs a number of calls proportional to its number of saved knobs (Node::SavedKnobs)
+unsigned long long filterKnobNameCompatCalls();
+
 /*
  * @brief Maps a KnobChoice option ID that existed in a specific version of Natron to the actual option in the current version.
  * @param pluginID The plugin ID of the plug-in being loaded
@@ -337,10 +349,10 @@ bool filterKnobNameCompat(const std::string& pluginID,
  * @returns true if a filter was applied, false otherwise
  */
 bool filterKnobChoiceOptionCompat(const std::string& pluginID,
-                            int pluginVersionMajor, int pluginVersionMinor,
-                            int natronVersionMajor, int natronVersionMinor, int natronVersionRevision,
-                            const std::string& paramName,
-                            std::string* optionID);
+                                  int pluginVersionMajor, int pluginVersionMinor,
+                                  int natronVersionMajor, int natronVersionMinor, int natronVersionRevision,
+                                  const std::string& paramName,
+                                  std::string* optionID);
 
 /*
  * @brief Whether saved is a parameter that the plug-in pluginID (of major version pluginVersionMajor, the version of the
@@ -417,42 +429,48 @@ public:
         KnobBytes* isBytes = dynamic_cast<KnobBytes*>( _knob.get() );
         bool enabled = _knob->isEnabled(_dimension);
         ar & ::boost::serialization::make_nvp("Enabled", enabled);
-        bool hasAnimation = _knob->isAnimated(_dimension);
+        // A knob of a node that renders: with the keys queued during the render, which it sets when the render ends
+        // (Knob::getCurveWithQueuedKeys()), e.g. the first key of a dimension, set from a Python thread
+        AnimatingKnobStringHelper* isAnimatedString = dynamic_cast<AnimatingKnobStringHelper*>( _knob.get() );
+        const CurvePtr curve = ( _knob->getHolder() && !isAnimatedString ) ? _knob->getCurveWithQueuedKeys(_dimension) : CurvePtr();
+        // the curve as it will be (no key left if the render's edits removed them all), as the Python format reads it
+        bool hasAnimation = curve ? curve->isAnimated() : _knob->isAnimated(_dimension);
         ar & ::boost::serialization::make_nvp("HasAnimation", hasAnimation);
 
         if (hasAnimation) {
-            AnimatingKnobStringHelper* isAnimatedString = dynamic_cast<AnimatingKnobStringHelper*>( _knob.get() );
             if (isAnimatedString) {
                 // the strings are saved by time in KnobSerialization ("KeyframeStrings")
                 Curve c;
                 isAnimatedString->getCurveForSerialization(_dimension, &c);
                 ar & ::boost::serialization::make_nvp("Curve", c);
             } else {
-                ar & ::boost::serialization::make_nvp( "Curve", *( _knob->getCurve(ViewIdx(0), _dimension, true) ) );
+                ar & ::boost::serialization::make_nvp( "Curve", *( curve ? curve : _knob->getCurve(ViewIdx(0), _dimension, true) ) );
             }
         }
 
         // The static value. A knob without a holder is the one of a serialization that was loaded and is saved again
         // (PlaceholderNode): the value of the file, not the value of its animation at the time 0, which getValue()
-        // returns for such a knob, whatever the current frame of the timeline.
+        // returns for such a knob, whatever the current frame of the timeline. A knob of a node that renders: with the
+        // values queued during the render, which it sets when the render ends (a save from another thread read the
+        // value before them, e.g. a file path that a Save As rebased on the new project folder, #3143).
         const bool loadedValue = !_knob->getHolder();
         if (isInt && !isChoice) {
-            int v = loadedValue ? isInt->getRawValue(_dimension) : isInt->getValue(_dimension);
+            int v = loadedValue ? isInt->getRawValue(_dimension) : isInt->getValueWithQueuedSets(_dimension);
             int defV = isInt->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isBool && !isPage && !isGrp && !isSep && !btn) {
-            bool v = loadedValue ? isBool->getRawValue(_dimension) : isBool->getValue(_dimension);
+            bool v = loadedValue ? isBool->getRawValue(_dimension) : isBool->getValueWithQueuedSets(_dimension);
             bool defV = isBool->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isDouble && !isParametric) {
-            double v = loadedValue ? isDouble->getRawValue(_dimension) : isDouble->getValue(_dimension);
+            double v = loadedValue ? isDouble->getRawValue(_dimension) : isDouble->getValueWithQueuedSets(_dimension);
             double defV = isDouble->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isChoice) {
-            int v = loadedValue ? isChoice->getRawValue(_dimension) : isChoice->getValue(_dimension);
+            int v = loadedValue ? isChoice->getRawValue(_dimension) : isChoice->getValueWithQueuedSets(_dimension);
             int defV = isChoice->getDefaultValue(_dimension);
             std::vector<ChoiceOption> entries = isChoice->getEntries_mt_safe();
             std::string label;
@@ -464,12 +482,12 @@ public:
         } else if (isBytes) {
             // raw bytes: XML text can't hold them (NUL bytes, invalid UTF-8). Saved as the value of a String knob
             // (see KnobSerialization::save()): the text of KnobBytes::encodeForSerialization().
-            std::string v = KnobBytes::encodeForSerialization( loadedValue ? isBytes->getRawValue(_dimension) : isBytes->getValue(_dimension) );
+            std::string v = KnobBytes::encodeForSerialization( loadedValue ? isBytes->getRawValue(_dimension) : isBytes->getValueWithQueuedSets(_dimension) );
             std::string defV = KnobBytes::encodeForSerialization( isBytes->getDefaultValue(_dimension) );
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isString) {
-            std::string v = _hasSavedString ? _savedString : ( loadedValue ? isString->getRawValue(_dimension) : isString->getValue(_dimension) );
+            std::string v = _hasSavedString ? _savedString : ( loadedValue ? isString->getRawValue(_dimension) : isString->getValueWithQueuedSets(_dimension) );
             std::string defV = isString->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
@@ -694,7 +712,7 @@ public:
 
     unsigned int _version;
 private:
-    
+
     virtual void setChoiceExtraString(const std::string& label) OVERRIDE FINAL;
 
     friend class ::boost::serialization::access;
@@ -790,6 +808,7 @@ private:
                         ar & ::boost::serialization::make_nvp("ValueIsNormalized", vdata->valueIsNormalized);
                         ar & ::boost::serialization::make_nvp("DefaultValueIsNormalized", vdata->defaultValueIsNormalized);
                     }
+                    ar & ::boost::serialization::make_nvp("KeyFrameInterpolation", vdata->keyFrameInterpolation);
                 } else if (fdata) {
                     ar & ::boost::serialization::make_nvp("Sequences", fdata->useSequences);
                 } else if (pdata) {
@@ -1004,6 +1023,9 @@ private:
                         ar & ::boost::serialization::make_nvp("ValueIsNormalized", extraData->valueIsNormalized);
                         ar & ::boost::serialization::make_nvp("DefaultValueIsNormalized", extraData->defaultValueIsNormalized);
                     }
+                    if (version >= KNOB_SERIALIZATION_NATRON26) {
+                        ar & ::boost::serialization::make_nvp("KeyFrameInterpolation", extraData->keyFrameInterpolation);
+                    }
                     _extraData = extraData;
                 }
 
@@ -1100,7 +1122,7 @@ public:
         for (int i = 0; i < _dimension; ++i) {
             _expressions.push_back( savesExpressions ? std::make_pair( knob->getExpression(i), knob->isExpressionUsingRetVariable(i) ) :
                                     std::make_pair( std::string(), false ) );
-            _values[i].initForSave(_knob, i , _expressions[i].second, _expressions[i].first);
+            _values[i].initForSave(_knob, i, _expressions[i].second, _expressions[i].first);
             _masters.push_back(_values[i]._master);
         }
 
@@ -1128,7 +1150,8 @@ public:
             }
             extraData->_dimensionChoiceStrings.resize(_dimension);
             for (int i = 0; i < _dimension; ++i) {
-                int idx = isChoice->getValue(i);
+                // the option of the saved index (ValueSerialization::save())
+                int idx = isChoice->getValueWithQueuedSets(i);
                 if ( (idx >= 0) && ( idx < (int)extraData->_entries.size() ) ) {
                     extraData->_dimensionChoiceStrings[i] = extraData->_entries[idx];
                 }
@@ -1185,6 +1208,10 @@ public:
                     extraData->max = isColor->getMaximum();
                     extraData->dmin = isColor->getDisplayMinimum();
                     extraData->dmax = isColor->getDisplayMaximum();
+                }
+                KeyframeTypeEnum interp = eKeyframeTypeNone;
+                if ( _knob->getDefaultKeyFrameInterpolation(&interp) ) {
+                    extraData->keyFrameInterpolation = static_cast<int>(interp);
                 }
                 _extraData = extraData;
             }
@@ -1327,8 +1354,14 @@ public:
             return true;
         }
 
-        return std::any_of( _masters.begin(), _masters.end(), [](const MasterSerialization& m) { return m.masterDimension != -1; } ) ||
-               std::any_of( _expressions.begin(), _expressions.end(), [](const std::pair<std::string, bool>& e) { return !e.first.empty(); } );
+        const bool linked = std::any_of( _masters.begin(), _masters.end(), [](const MasterSerialization & m) {
+            return m.masterDimension != -1;
+        } );
+        const bool hasExpression = std::any_of( _expressions.begin(), _expressions.end(), [](const std::pair<std::string, bool>& e) {
+            return !e.first.empty();
+        } );
+
+        return linked || hasExpression;
     }
 
     virtual KnobIPtr getKnob() const OVERRIDE FINAL
@@ -1343,6 +1376,19 @@ public:
 
     static KnobIPtr createKnob(const std::string & typeName, int dimension);
     const TypeExtraData* getExtraData() const { return _extraData; }
+
+    /// The option ID of the value of a menu, which its load looks for first (Node::loadKnob()): e.g. for a value
+    /// converted from a parameter of another type (Engine/NodeUpgrade.cpp)
+    void setChoiceOptionID(const std::string& optionID)
+    {
+        ChoiceExtraData* data = dynamic_cast<ChoiceExtraData*>(_extraData);
+        if (data) {
+            data->_choiceString = optionID;
+            if ( !data->_dimensionChoiceStrings.empty() ) {
+                data->_dimensionChoiceStrings[0] = optionID;
+            }
+        }
+    }
 
     bool isPersistent() const
     {

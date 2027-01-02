@@ -23,8 +23,7 @@ NOOP = "net.sf.openfx.NoOpPlugin"
 RECTANGLE = "net.sf.openfx.Rectangle"
 MERGE = "net.sf.openfx.MergePlugin"
 REFORMAT = "net.sf.openfx.Reformat"
-for p in (NOOP, RECTANGLE, MERGE, REFORMAT):
-    require_plugin(p)
+require_plugin(NOOP, RECTANGLE, MERGE, REFORMAT)
 
 # what the callback saw at each call: (whether input 0 is connected, the parameter's value before it sets it)
 seen = []
@@ -110,6 +109,7 @@ def drag_input_to(node_path, input_nb, target, x1, y1):
 
 
 # a connection in the project's graph: one step on the project's stack
+give_graph_room(width_share=0.8)  # room for the nodes and the drags on a small screen
 source = dot("Source", 0, 0)
 target = callback_node("Target", 0, 200)
 wait_idle()

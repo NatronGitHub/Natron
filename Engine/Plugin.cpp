@@ -352,31 +352,6 @@ Plugin::setMultiThreadingEnabled(bool b)
     _multiThreadingEnabled = b;
 }
 
-bool
-Plugin::isOpenGLEnabled() const
-{
-    return isGPUApiEnabled(GPUApi::OpenGL);
-}
-
-void
-Plugin::setOpenGLEnabled(bool b)
-{
-    setGPUApiEnabled(GPUApi::OpenGL, b);
-}
-
-bool
-Plugin::isGPUApiEnabled(GPUApi api) const
-{
-    return _gpuApiEnabled[static_cast<int>(api)];
-}
-
-void
-Plugin::setGPUApiEnabled(GPUApi api,
-                         bool b)
-{
-    _gpuApiEnabled[static_cast<int>(api)] = b;
-}
-
 void
 Plugin::setGPUSupport(GPUApi api,
                       GPUSupport support)
@@ -414,6 +389,12 @@ Plugin::supportsAnyGPUApi() const
 }
 
 bool
+Plugin::canRenderOnCPU() const
+{
+    return _cpuRenderSupported && (_openglRenderSupport != ePluginOpenGLRenderSupportNeeded);
+}
+
+bool
 Plugin::declaresGPUApi(GPUApi api) const
 {
     if (api == GPUApi::OpenGL) {
@@ -423,15 +404,18 @@ Plugin::declaresGPUApi(GPUApi api) const
     return (_declaredGPUApis & gpuApiBit(api) ) != 0;
 }
 
+bool
+Plugin::declaresAnyGPUApi() const
+{
+    return std::any_of(gpuApis().begin(), gpuApis().end(), [this](GPUApi api) { return declaresGPUApi(api); });
+}
+
 void
 Plugin::restoreDefaultFlags()
 {
     _activated = !_isDeprecated;
     _renderScaleEnabled = true;
     _multiThreadingEnabled = true;
-    for (std::atomic<bool>& enabled : _gpuApiEnabled) {
-        enabled = true;
-    }
 }
 
 void

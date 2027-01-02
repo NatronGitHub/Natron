@@ -667,6 +667,12 @@ Node::Implementation::restoreUserKnobsRecursive(const std::list<KnobSerializatio
 
             knob->setIsPersistent( isRegular->isPersistent() );
             knob->setAnimationEnabled( isRegular->isAnimationEnabled() );
+            // the interpolation of the new keyframes of a copy of a param whose plug-in set kOfxParamInterpType
+            const ValueExtraData* valueData = dynamic_cast<const ValueExtraData*>( isRegular->getExtraData() );
+            if ( valueData && (valueData->keyFrameInterpolation >= 0) && (valueData->keyFrameInterpolation < eKeyframeTypeNone) &&
+                 KnobI::isDefaultKeyFrameInterpolation( static_cast<KeyframeTypeEnum>(valueData->keyFrameInterpolation) ) ) {
+                knob->setDefaultKeyFrameInterpolation( static_cast<KeyframeTypeEnum>(valueData->keyFrameInterpolation) );
+            }
             knob->dropKeyFramesIfNotAnimating();
             knob->setEvaluateOnChange( isRegular->getEvaluatesOnChange() );
             knob->setName( isRegular->getName() );
@@ -721,6 +727,8 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
     // a Roto node: the expressions restored on its parameters are not given to the selected shapes, which restore theirs
     const RotoContext::RestoringExpressions restoringRotoExpressions(_imp->rotoContext);
+    // indexed once for all the knobs (SavedKnobs)
+    const SavedKnobs saved(*this, knobsValues);
     ///try to find a serialized value for this knob
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
         KnobIPtr knob = getKnobByName( (*it)->getName() );
@@ -733,7 +741,7 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
         }
         if (!knob) {
             // a parameter renamed by letter case only, which loadKnob() loaded (#2935)
-            knob = getKnobOfSavedCaseVariant(*it, knobsValues);
+            knob = getKnobOfSavedCaseVariant(*it, saved);
         }
         if (!knob) {
             std::string savedChoiceName;

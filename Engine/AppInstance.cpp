@@ -387,14 +387,30 @@ RefreshPreviewsOfCreatedNodes_RAII::~RefreshPreviewsOfCreatedNodes_RAII()
     AppInstancePtr app = _app.lock();
     NodeCollectionPtr collection = _collection.lock();
 
-    if ( !app || !collection || app->isBackground() || app->isCreatingNodeTree() ) {
+    if (!app || !collection) {
         return;
     }
     std::set<NodePtr> nodesBefore( _nodesBefore.begin(), _nodesBefore.end() );
+    NodesList created;
+    const NodesList nodes = collection->getNodes();
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( *it && ( nodesBefore.find(*it) == nodesBefore.end() ) ) {
+            created.push_back(*it);
+        }
+    }
+    refreshPreviewsOfNodes(app, created);
+}
+
+void
+refreshPreviewsOfNodes(const AppInstancePtr& app,
+                       const NodesList& nodes)
+{
+    if ( !app || app->isBackground() || app->isCreatingNodeTree() ) {
+        return;
+    }
     const double time = app->getTimeLine()->currentFrame();
-    NodesList nodes = collection->getNodes();
-    for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        if ( !*it || ( nodesBefore.find(*it) != nodesBefore.end() ) ) {
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if (!*it) {
             continue;
         }
         // NodeGui::forceComputePreview() checks that the preview is enabled and the node is activated
@@ -469,7 +485,7 @@ getNodesBefore(const NodePtr& node)
     for (int i = 0; i < node->getNInputs(); ++i) {
         before.push_back( node->getInput(i) );
     }
-    if ( dynamic_cast<GroupInput*>( node->getEffectInstance().get() ) ) {
+    if ( dynamic_cast<GroupInput * >( node->getEffectInstance().get() ) ) {
         NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
         if (group) {
             std::vector<NodePtr> groupInputs;
@@ -511,7 +527,7 @@ appendUpstreamFirst(const NodePtr& root,
         std::size_t next; // the next node of before to append
     };
     std::vector<Frame> stack;
-    const auto enter = [app, visited, &stack](const NodePtr& node) {
+    const auto enter = [app, visited, &stack](const NodePtr & node) {
         if ( node && (node->getApp().get() == app) && visited->insert( node.get() ).second ) {
             stack.push_back( Frame{node, getNodesBefore(node), 0} );
         }
@@ -634,7 +650,7 @@ AppInstance::notifyInputsConnectedInNodeTree()
             pending.push_back(node);
         }
     }
-    notifyInputsRestored(pending, [](const NodePtr& node) {
+    notifyInputsRestored(pending, [](const NodePtr & node) {
         // the knob changed handlers are called (the project is not loading): a knob that affects the render gives
         // the node a new age, and its hash changes, which the render thread storage of its tree has
         KnobHolder::ValueChanges changes;
@@ -697,8 +713,8 @@ AppInstance::showNewVersionDialog(const VersionFeed& update) const
     if (snapshot && update.buildDate > 0) {
         latest += QChar::fromLatin1(' ') + QString::number(update.buildDate);
     }
-    // the weekly builds are on natron_testing under stable names (and dated on natron-weekly)
-    const QString site = snapshot ? QString::fromUtf8("github.com/NatronGitHub/Natron/releases/tag/natron_testing") :
+    // the page of natron-weekly starts with the links to the latest weekly build of each platform
+    const QString site = snapshot ? QString::fromUtf8("github.com/NatronGitHub/Natron/releases/tag/natron-weekly") :
                          QString::fromUtf8("natrongithub.github.io");
     const QString url = snapshot ? QString::fromUtf8("https://") + site :
                         QString::fromUtf8("https://natrongithub.github.io/#download");
@@ -706,25 +722,25 @@ AppInstance::showNewVersionDialog(const VersionFeed& update) const
     const QString popen = QString::fromUtf8("<p>");
     const QString pclose = QString::fromUtf8("</p>");
     QString text =  popen
-                   + tr("Updates for %1 are now available for download.")
-                   .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
-                   + pclose
-                   + popen
-                   + tr("You are currently using %1 version %2 - %3.")
-                   .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
-                   .arg( QString::fromUtf8(NATRON_VERSION_STRING) )
-                   .arg( QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) )
-                   + pclose
-                   + popen
-                   + tr("The latest version of %1 is version %4 - %5.")
-                   .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
-                   .arg(update.softwareVersion)
-                   .arg(latest)
-                   + pclose
-                   + popen
-                   + tr("You can download it from %1.")
-                   .arg(link)
-                   + pclose;
+                    + tr("Updates for %1 are now available for download.")
+                    .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
+                    + pclose
+                    + popen
+                    + tr("You are currently using %1 version %2 - %3.")
+                    .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
+                    .arg( QString::fromUtf8(NATRON_VERSION_STRING) )
+                    .arg( QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) )
+                    + pclose
+                    + popen
+                    + tr("The latest version of %1 is version %4 - %5.")
+                    .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
+                    .arg(update.softwareVersion)
+                    .arg(latest)
+                    + pclose
+                    + popen
+                    + tr("You can download it from %1.")
+                    .arg(link)
+                    + pclose;
     Dialogs::informationDialog( tr("New version").toStdString(), text.toStdString(), true );
 }
 
@@ -839,7 +855,7 @@ VersionFeed::parse(const QByteArray& bytes)
     QString data( QString::fromUtf8(bytes) );
     QTextStream ts(&data);
     // the value after the tag, up to the first space
-    auto extract = [](const QString& line, const QString& tag, QString* value) {
+    auto extract = [](const QString & line, const QString & tag, QString * value) {
         int i = tag.size();
         while ( i < line.size() && !line.at(i).isSpace() ) {
             value->push_back( line.at(i) );
@@ -1378,7 +1394,7 @@ public:
             }
             // each node in turn: one that throws doesn't keep the others from theirs
             try {
-                node->refreshStatesDerivedFromSelectors([&knobs](const KnobIPtr& knob) {
+                node->refreshStatesDerivedFromSelectors([&knobs](const KnobIPtr & knob) {
                     return knobs.count(knob) > 0;
                 });
             } catch (const std::exception& e) {
@@ -1748,7 +1764,7 @@ saveReadKnobsSetByScript(const NodesList& nodes,
                 const bool isSaved = (node == decoder) ? (*k)->isDeclaredByPlugin() : (*k == label);
                 const KnobsSetByScript::const_iterator found = knobsSetByScript.find(*k);
                 const bool setByScript = found != knobsSetByScript.end();
-                if ( isSaved && (*k)->getIsPersistent() && !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) &&
+                if ( isSaved && (*k)->getIsPersistent() && !dynamic_cast<KnobPage * >( k->get() ) && !dynamic_cast<KnobGroup * >( k->get() ) &&
                      ( setByScript || (savedProject && (node == decoder) ) ) ) {
                     const int all = AppInstance::eKnobSetByScriptValue | AppInstance::eKnobSetByScriptDefault | AppInstance::eKnobSetByScriptState;
                     int setBy = (savedProject && (node == decoder) ) ? all : found->second;
@@ -1813,7 +1829,7 @@ saveWriteKnobsSetByScript(const NodesList& nodes,
         for (KnobsVec::const_iterator k = encoderKnobs.begin(); k != encoderKnobs.end(); ++k) {
             const KnobsSetByScript::const_iterator found = knobsSetByScript.find(*k);
             if ( (found != knobsSetByScript.end() ) && (*k)->isDeclaredByPlugin() && (*k)->getIsPersistent() &&
-                 !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) ) {
+                 !dynamic_cast<KnobPage * >( k->get() ) && !dynamic_cast<KnobGroup * >( k->get() ) ) {
                 if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(*k) ) {
                     knobs.push_back( savedKnobOf(*k, copy, found->second & ~AppInstance::eKnobSetByScriptState) );
                 }
@@ -1850,7 +1866,7 @@ restoreSavedKnobs(const SavedKnobs& saved)
             if ( isChoice && (k->setByScript & AppInstance::eKnobSetByScriptValue) && !k->option.id.empty() ) {
                 const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
                 const std::vector<ChoiceOption>::const_iterator found =
-                    std::find_if( options.begin(), options.end(), [k](const ChoiceOption& o) { return o.id == k->option.id; } );
+                std::find_if( options.begin(), options.end(), [k](const ChoiceOption & o) { return o.id == k->option.id; } );
                 if ( found == options.end() ) {
                     // the option that the script set, which the menu doesn't have (e.g. the layer of WriteOIIO's
                     // outputChannels, before the menu gets its options): it stays the active entry, as after an
@@ -1901,7 +1917,7 @@ saveKnobsSetByScript(const NodePtr& node,
     for (KnobsVec::const_iterator k = nodeKnobs.begin(); k != nodeKnobs.end(); ++k) {
         const KnobsSetByScript::const_iterator found = knobsSetByScript.find(*k);
         if ( (found != knobsSetByScript.end() ) && (*k)->isDeclaredByPlugin() && (*k)->getIsPersistent() &&
-             !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) && ( !only || only(*k) ) ) {
+             !dynamic_cast<KnobPage * >( k->get() ) && !dynamic_cast<KnobGroup * >( k->get() ) && ( !only || only(*k) ) ) {
             // (none on an archive error: the knob keeps what the plug-in set)
             if ( const KnobSerializationPtr copy = makeDetachedKnobSerialization(*k) ) {
                 knobs.push_back( SavedKnob { *k, copy, found->second & ~AppInstance::eKnobSetByScriptState, activeOptionOf(*k) } );
@@ -1929,7 +1945,7 @@ notifyOcioKnobs(const NodePtr& ocioNode,
         if ( !name || !name->getIsPersistent() ) {
             continue;
         }
-        const SavedKnobs next = saveKnobsSetByScript(ocioNode, knobsSetByScript, [i](const KnobIPtr& knob) {
+        const SavedKnobs next = saveKnobsSetByScript(ocioNode, knobsSetByScript, [i](const KnobIPtr & knob) {
             for (std::size_t j = i + 1; j < std::size(kOcioNameParams); ++j) {
                 if (knob->getName() == kOcioNameParams[j][0]) {
                     return true;
@@ -1995,7 +2011,7 @@ sortKnobsAs(KnobHolder* holder,
     std::vector<KnobIPtr> sorted;
     for (const std::string& name : names) {
         const std::vector<KnobIPtr>::iterator found =
-            std::find_if( rest.begin(), rest.end(), [&name](const KnobIPtr& knob) { return knob->getName() == name; } );
+        std::find_if( rest.begin(), rest.end(), [&name](const KnobIPtr & knob) { return knob->getName() == name; } );
         if ( found != rest.end() ) {
             sorted.push_back(*found);
             rest.erase(found);
@@ -2111,6 +2127,60 @@ notifyOcioKnobsSetByScript(const NodePtr& ocioNode,
     }
 }
 
+namespace {
+// While a Python project's decoders and encoders read their files and get the values that the script set, none of the
+// project's nodes renders. A node that renders (EffectInstance::canSetValue()) queues the values set in a block of its
+// changes until one of its renders ends, also those set once the render has ended (KnobHolder::isSetValueCurrentlyPossible()
+// answers for the whole block as at its beginChanges()), and outside a block (restoreSavedKnobs()) while it renders.
+// The plug-in then reads the values from before, and the value that a decoder guesses from its file (e.g. its color
+// space) can come after the saved one in the queue and replace it. This waits for the renders of the nodes, which
+// start again only after it:
+// - the previews: forbidden until the end (Node::forbidPreviews_blocking()), which waits for the one being computed;
+// - the renders of the viewers, which also mark the nodes upstream: the newer ones aborted
+//   (abortRenderingNoRestart() keeps the oldest), all waited for. waitForAbortToComplete_enforce_blocking() can return
+//   while a current-frame render that has produced its frame still marks the nodes, for a moment: a render started
+//   before the load, which this doesn't cover.
+// A viewer render that a change asks for is posted to the event loop (RenderEngine::renderCurrentFrame()), which this
+// function doesn't run, unless something in it does (a progress or message dialog of a plug-in, a Python callback
+// that waits): then a viewer render can start in it. Once the project is loaded, Project::loadProject() renders the
+// viewers and the previews (NodeCollection::refreshViewersAndPreviews()).
+// The waits release the Python GIL if this thread holds it (a load from Python, app.loadProject()): a render that
+// evaluates an expression takes it, and would never end.
+class NoRenderOfNodes_RAII
+{
+    NodesList _nodes;
+
+public:
+    explicit NoRenderOfNodes_RAII(const NodesList& nodes)
+        : _nodes(nodes)
+    {
+        PythonGILUnlocker gilUnlocker; // if this thread holds the GIL
+
+        for (const NodePtr& node : _nodes) {
+            node->forbidPreviews_blocking();
+            if ( node->isEffectViewer() ) {
+                const OutputEffectInstancePtr viewer = std::dynamic_pointer_cast<OutputEffectInstance>( node->getEffectInstance() );
+                if (viewer) {
+                    const RenderEnginePtr engine = viewer->getRenderEngine();
+                    engine->abortRenderingNoRestart();
+                    engine->waitForAbortToComplete_enforce_blocking();
+                }
+            }
+        }
+    }
+
+    ~NoRenderOfNodes_RAII()
+    {
+        for (const NodePtr& node : _nodes) {
+            node->allowPreviews();
+        }
+    }
+
+    NoRenderOfNodes_RAII(const NoRenderOfNodes_RAII&) = delete;
+    NoRenderOfNodes_RAII& operator=(const NoRenderOfNodes_RAII&) = delete;
+};
+} // anonymous namespace
+
 bool
 AppInstance::runPythonProjectScript(const QString& filePath,
                                     std::string* error)
@@ -2182,6 +2252,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         getProject()->getFrameRange(&savedFirst, &savedLast);
         NodesList nodes;
         getProject()->getNodes_recursive(nodes, true);
+        const NoRenderOfNodes_RAII noRender(nodes);
         // A Read whose script set its file after creating it (app.createNode(), then its filename) still has the
         // placeholder decoder of a Read without a file, since the Read handled no change while the script ran: give
         // it the decoder of its file, as when the user sets the file (ReadNode::knobChanged()), which reads the file as
@@ -2220,7 +2291,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
                 continue;
             }
             const EffectInstancePtr effect = node->getEffectInstance();
-            if ( const ReadNode* isRead = dynamic_cast<const ReadNode*>( effect.get() ) ) {
+            if ( const ReadNode * isRead = dynamic_cast<const ReadNode * >( effect.get() ) ) {
                 const NodePtr decoder = isRead->getEmbeddedReader();
                 if ( !decoder || isRead->hasPlaceholderReader() ) {
                     continue; // no file
@@ -2328,9 +2399,9 @@ AppInstance::runPythonProjectScript(const QString& filePath,
                 KnobStringBase* sublabel = dynamic_cast<KnobStringBase*>( node->getKnobByName(kNatronOfxParamStringSublabelName).get() );
                 const std::string sublabelText = sublabel ? sublabel->getValue() : std::string();
                 const EffectInstancePtr effect = node->getEffectInstance();
-                if ( ReadNode* isRead = dynamic_cast<ReadNode*>( effect.get() ) ) {
+                if ( ReadNode * isRead = dynamic_cast<ReadNode * >( effect.get() ) ) {
                     isRead->recreateDecoderFromSerialization(state);
-                } else if ( WriteNode* isWrite = dynamic_cast<WriteNode*>( effect.get() ) ) {
+                } else if ( WriteNode * isWrite = dynamic_cast<WriteNode * >( effect.get() ) ) {
                     isWrite->recreateEncoderFromSerialization(state);
                 }
                 sortKnobsAs(effect.get(), order);
@@ -2365,8 +2436,8 @@ AppInstance::runPythonProjectScript(const QString& filePath,
                 // its values (not only its default or its state), not its file, which the decoder handled above
                 if ( knob && embeddedKnobs.count( knob.get() ) && (found != knobsSetByScript.end() ) &&
                      (found->second & eKnobSetByScriptValue) && knob->isDeclaredByPlugin() && knob->getIsPersistent() &&
-                     (knob->getName() != kOfxImageEffectFileParamName) && !dynamic_cast<KnobPage*>( knob.get() ) &&
-                     !dynamic_cast<KnobGroup*>( knob.get() ) ) {
+                     (knob->getName() != kOfxImageEffectFileParamName) && !dynamic_cast<KnobPage * >( knob.get() ) &&
+                     !dynamic_cast<KnobGroup * >( knob.get() ) ) {
                     knobs.push_back(knob);
                 }
             }
@@ -2390,7 +2461,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
                 continue;
             }
             const double time = getTimeLine()->currentFrame();
-            notifyOcioKnobsSetByScript( ocioNode, knobsSetByScript, [time](const KnobIPtr& knob) {
+            notifyOcioKnobsSetByScript( ocioNode, knobsSetByScript, [time](const KnobIPtr & knob) {
                 knob->evaluateValueChange(0, time, ViewSpec::all(), eValueChangedReasonPluginEdited);
             } );
         }
@@ -2400,7 +2471,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         // restoreSavedKnobs() kept (KnobChoice::choiceRestorationId(), setMissingOptionFromScript()) any more, as the
         // nodes of the tree forget theirs once it is connected (notifyInputsConnectedInNodeTree()). Kept, a
         // saved option would come back when the plug-in sets other options later (KnobChoice::restoreSavedOption()).
-        for (const SavedKnobs* saved : { &readKnobsSetByScript, &writeKnobsSetByScript }) {
+        for (const SavedKnobs * saved : { &readKnobsSetByScript, &writeKnobsSetByScript }) {
             for (SavedKnobs::const_iterator it = saved->begin(); it != saved->end(); ++it) {
                 it->first->forgetSavedChoiceOptions();
             }
@@ -2481,7 +2552,7 @@ notifyKnobsSetByPythonGroupScript(const std::vector<KnobIWPtr>& knobs)
     }
     for (const NodePtr& node : nodes) {
         const EffectInstancePtr effect = node->getEffectInstance();
-        if ( dynamic_cast<ReadNode*>( effect.get() ) || dynamic_cast<WriteNode*>( effect.get() ) ) {
+        if ( dynamic_cast<ReadNode * >( effect.get() ) || dynamic_cast<WriteNode * >( effect.get() ) ) {
             // (and the OpenColorIO knobs of the decoder as an OpenColorIO node, not as a user edit)
             node->notifyKnobChanges(knobsOfNode[node], NULL, true);
         } else {
@@ -2491,7 +2562,7 @@ notifyKnobsSetByPythonGroupScript(const std::vector<KnobIWPtr>& knobs)
                 knobsSetByScript[knob] = AppInstance::eKnobSetByScriptValue;
             }
             const double time = node->getApp()->getTimeLine()->currentFrame();
-            notifyOcioKnobsSetByScript( node, knobsSetByScript, [time](const KnobIPtr& knob) {
+            notifyOcioKnobsSetByScript( node, knobsSetByScript, [time](const KnobIPtr & knob) {
                 knob->evaluateValueChange(0, time, ViewSpec::all(), eValueChangedReasonPluginEdited);
             } );
         }
@@ -2593,7 +2664,7 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
         NodePtr containerNode;
         if (!istoolsetScript) {
             CreateNodeArgs groupArgs = args;
-            groupArgs.setProperty<std::string>(kCreateNodeArgsPropPluginID,PLUGINID_NATRON_GROUP);
+            groupArgs.setProperty<std::string>(kCreateNodeArgsPropPluginID, PLUGINID_NATRON_GROUP);
             groupArgs.setProperty<bool>(kCreateNodeArgsPropNodeGroupDisableCreateInitialNodes, true);
             containerNode = createNode(groupArgs);
             if (!containerNode) {
@@ -2898,7 +2969,7 @@ isEntitledForInspector(Plugin* plugin,
 
     const std::vector<OFX::Host::ImageEffect::ClipDescriptor*>& clips = ofxDesc->getClipsByOrder();
     int nInputs = 0;
-    for (std::vector<OFX::Host::ImageEffect::ClipDescriptor*>::const_iterator it = clips.begin(); it != clips.end(); ++it) {
+    for (std::vector<OFX::Host::ImageEffect::ClipDescriptor * >::const_iterator it = clips.begin(); it != clips.end(); ++it) {
         if ( !(*it)->isOutput() ) {
             ++nInputs;
             if (!baseInputNameSet) {
@@ -2978,7 +3049,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
             if ( !name.empty() && (scriptName != name) ) {
                 // Group.setViewerWithoutGui(name) will not find it
                 std::cerr << tr("Warning: the Viewer %1 is named %2: another node or Viewer has that name.")
-                             .arg( QString::fromUtf8( name.c_str() ), QString::fromUtf8( scriptName.c_str() ) ).toStdString() << std::endl;
+                          .arg( QString::fromUtf8( name.c_str() ), QString::fromUtf8( scriptName.c_str() ) ).toStdString() << std::endl;
             }
 
             return node;
@@ -2993,7 +3064,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
             args.addParamDefaultValue(kNatronReadNodeParamDecodingPluginID, argsPluginID.toStdString());
             if (versionMajor != -1) {
                 // the version is that of the decoder, not of the Read node (#1681)
-                args.addParamDefaultValueN<int>( kNatronReadNodeParamDecodingPluginVersion, std::vector<int>{versionMajor, versionMinor} );
+                args.addParamDefaultValueN<int>( kNatronReadNodeParamDecodingPluginVersion, std::vector<int> {versionMajor, versionMinor} );
                 versionMajor = versionMinor = -1;
             }
             findId = QString::fromUtf8(PLUGINID_NATRON_READ);
@@ -3001,7 +3072,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
             args.addParamDefaultValue(kNatronWriteNodeParamEncodingPluginID, argsPluginID.toStdString());
             if (versionMajor != -1) {
                 // the version is that of the encoder, not of the Write node (#1681)
-                args.addParamDefaultValueN<int>( kNatronWriteNodeParamEncodingPluginVersion, std::vector<int>{versionMajor, versionMinor} );
+                args.addParamDefaultValueN<int>( kNatronWriteNodeParamEncodingPluginVersion, std::vector<int> {versionMajor, versionMinor} );
                 versionMajor = versionMinor = -1;
             }
             findId = QString::fromUtf8(PLUGINID_NATRON_WRITE);
@@ -3021,7 +3092,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
         } catch (const std::exception& e2) {
             if (!isSilentCreation) {
                 Dialogs::errorDialog(tr("Plugin error").toStdString(),
-                                 tr("Cannot load plug-in executable.").toStdString() + ": " + e2.what(), false );
+                                     tr("Cannot load plug-in executable.").toStdString() + ": " + e2.what(), false );
             } else {
                 std::cerr << tr("Cannot load plug-in executable.").toStdString() + ": " + e2.what() << std::endl;
             }
@@ -3094,7 +3165,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
             } catch (const std::exception& e) {
                 if (!isSilentCreation) {
                     Dialogs::errorDialog(tr("Plugin error").toStdString(),
-                                     tr("Cannot create PyPlug:").toStdString() + e.what(), false );
+                                         tr("Cannot create PyPlug:").toStdString() + e.what(), false );
                 } else {
                     std::cerr << tr("Cannot create PyPlug").toStdString() + ": " + e.what() << std::endl;
                 }
@@ -3128,7 +3199,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
             } catch (const std::exception& e) {
                 if (!isSilentCreation) {
                     errorDialog(tr("Error while creating node").toStdString(), tr("Failed to create an instance of %1:").arg(argsPluginID).toStdString()
-                            + '\n' + e.what(), false);
+                                + '\n' + e.what(), false);
                 } else {
                     std::cerr << tr("Failed to create an instance of %1:").arg(argsPluginID).toStdString() + '\n' + e.what() << std::endl;
                     // e.g. a project load, which then says "see the error log" (PlaceholderNode::getMissingPluginReason())
@@ -3246,7 +3317,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 
     // a Read or Write node that a Python project's script creates itself (see ProjectScriptRecord)
     if ( _imp->projectScriptRecord && ( QThread::currentThread() == qApp->thread() ) &&
-         ( dynamic_cast<ReadNode*>( node->getEffectInstance().get() ) || dynamic_cast<WriteNode*>( node->getEffectInstance().get() ) ) ) {
+         ( dynamic_cast<ReadNode * >( node->getEffectInstance().get() ) || dynamic_cast<WriteNode * >( node->getEffectInstance().get() ) ) ) {
         QMutexLocker k(&_imp->creatingGroupMutex);
         if (_imp->creatingPythonModule == 0) {
             _imp->projectScriptRecord->ioNodes.push_back(node);
@@ -3480,11 +3551,11 @@ AppInstance::exportDocs(const QString path)
         nodesMD.append(toctree);
 
         DocumentationGroups docGroups;
-        Q_FOREACH(const QString &groupId, docGroups.getTopLevelGroupIds()) {
+        Q_FOREACH (const QString &groupId, docGroups.getTopLevelGroupIds()) {
             nodesMD.append( QString::fromUtf8("    _group") + groupId + QString::fromUtf8(".rst\n") );
         }
 
-        Q_FOREACH(const QString &groupId, docGroups.getGroupIds()) {
+        Q_FOREACH (const QString &groupId, docGroups.getGroupIds()) {
             const DocumentationGroups::Group* group = docGroups.getGroup(groupId);
             assert(group);
             QString groupLabel = DocumentationGroups::makeGroupLabel(group->path);
@@ -3501,7 +3572,7 @@ AppInstance::exportDocs(const QString path)
             plugMD.append( QLatin1Char(' ') + groupsHelp );
             plugMD.append( QString::fromUtf8("\n\n") );
             plugMD.append(toctree);
-            Q_FOREACH(const QString &subGroupId, group->subGroupIds) {
+            Q_FOREACH (const QString &subGroupId, group->subGroupIds) {
                 // short title in the toctree (sidebar and this page), the sub-group page keeps its full title
                 const DocumentationGroups::Group* subGroup = docGroups.getGroup(subGroupId);
                 assert(subGroup);
@@ -3698,7 +3769,7 @@ AppInstance::startWritersRenderingFromNames(bool enableRenderStats,
         // of the others (#817)
         QStringList writersWithNoInput;
 
-        for (std::list<OutputEffectInstance*>::const_iterator it2 = writers.begin(); it2 != writers.end(); ++it2) {
+        for (std::list<OutputEffectInstance * >::const_iterator it2 = writers.begin(); it2 != writers.end(); ++it2) {
             assert(*it2);
             if (*it2) {
 
@@ -3784,6 +3855,9 @@ AppInstance::startWritersRendering(bool doBlockingRender,
         item.writerAlive = std::dynamic_pointer_cast<OutputEffectInstance>( it->writer->shared_from_this() );
         if ( !_imp->validateRenderOptions(item.work, &item.work.firstFrame, &item.work.lastFrame, &item.work.frameStep) ) {
             continue;;
+        }
+        if ( QThread::currentThread() == qApp->thread() ) {
+            writerNode->clearErrorOfRenderToDisk(true);
         }
         _imp->getSequenceNameFromWriter(it->writer, item.work.mipMapLevel, &item.sequenceName);
         item.savePath = savePath;
@@ -4433,7 +4507,7 @@ AppInstance::getUndoGroupDepth() const
 void
 AppInstance::recordKnobForUndoGroup(const KnobIPtr& knob)
 {
-    if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
+    if ( PythonUndoGroupCommand * group = recordingUndoGroup(_imp->undoGroup) ) {
         group->recordKnob(knob, _imp->undoGroupLater);
     }
 }
@@ -4460,7 +4534,7 @@ void
 AppInstance::recordInputsForUndoGroup(const NodePtr& node,
                                       int inputNumber)
 {
-    if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
+    if ( PythonUndoGroupCommand * group = recordingUndoGroup(_imp->undoGroup) ) {
         group->recordInputs(node, _imp->undoGroupLater, inputNumber);
     }
 }
@@ -4468,7 +4542,7 @@ AppInstance::recordInputsForUndoGroup(const NodePtr& node,
 void
 AppInstance::recordNodeCreatedForUndoGroup(const NodePtr& node)
 {
-    if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
+    if ( PythonUndoGroupCommand * group = recordingUndoGroup(_imp->undoGroup) ) {
         group->recordNodeCreated(node);
     }
 }
@@ -4575,7 +4649,7 @@ AppInstance::declareCurrentAppVariable_Python()
     const KnobsVec& knobs = _imp->_currentProject->getKnobs();
     for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
         ss << "app" << _imp->_appID + 1 << "." << (*it)->getName() << " = app" << _imp->_appID + 1 << ".getProjectParam('" <<
-        (*it)->getName() << "')\n";
+           (*it)->getName() << "')\n";
     }
     std::string script = ss.str();
     std::string err;

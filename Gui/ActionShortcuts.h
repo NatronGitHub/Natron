@@ -337,6 +337,9 @@ CLANG_DIAG_ON(uninitialized)
 #define kShortcutIDMouseRectanglePick "rectanglePick"
 #define kShortcutDescMouseRectanglePick "Rectangle Color Picker"
 
+#define kShortcutIDMouseRectanglePickInput "rectanglePickInput"
+#define kShortcutDescMouseRectanglePickInput "Rectangle Color Picker from input of viewed node"
+
 #define kShortcutIDToggleWipe "toggleWipe"
 #define kShortcutDescToggleWipe "Toggle Wipe"
 
@@ -417,10 +420,19 @@ CLANG_DIAG_ON(uninitialized)
 #define kShortcutDescActionGraphNavigateDownstram "Navigate Tree Downward"
 
 #define kShortcutIDActionGraphSelectUp "selUp"
-#define kShortcutDescActionGraphSelectUp "Select Tree Upward"
+#define kShortcutDescActionGraphSelectUp "Extend Selection Upward"
 
 #define kShortcutIDActionGraphSelectDown "selDown"
-#define kShortcutDescActionGraphSelectDown "Select Tree Downward"
+#define kShortcutDescActionGraphSelectDown "Extend Selection Downward"
+
+#define kShortcutIDActionGraphSelectUpstream "selectUpstream"
+#define kShortcutDescActionGraphSelectUpstream "Select All Upstream Nodes"
+
+#define kShortcutIDActionGraphSelectDownstream "selectDownstream"
+#define kShortcutDescActionGraphSelectDownstream "Select All Downstream Nodes"
+
+#define kShortcutIDActionGraphSelectConnected "selectConnected"
+#define kShortcutDescActionGraphSelectConnected "Select Connected Nodes"
 
 #define kShortcutIDActionGraphSelectAll "selectAll"
 #define kShortcutDescActionGraphSelectAll "Select All Nodes"
@@ -430,6 +442,15 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kShortcutIDActionGraphSelectSimilar "selectSimilar"
 #define kShortcutDescActionGraphSelectSimilar "Select Similar Nodes"
+
+#define kShortcutIDActionGraphUpgradeNodes "upgradeNodes"
+#define kShortcutDescActionGraphUpgradeNodes "Upgrade to Latest Version"
+
+#define kShortcutIDActionGraphReplaceNode "replaceNode"
+#define kShortcutDescActionGraphReplaceNode "Replace With..."
+
+#define kShortcutIDActionGraphReadWrittenFiles "readWrittenFiles"
+#define kShortcutDescActionGraphReadWrittenFiles "Create Read Nodes from Write Nodes"
 
 #define kShortcutIDActionGraphAutoHideInputs "autoHideInputs"
 #define kShortcutDescActionGraphAutoHideInputs "Auto-Hide Optional Inputs"
@@ -692,9 +713,9 @@ public:
 class ActionWithShortcut
     : public QAction
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 private:
     QString _group;
@@ -738,9 +759,9 @@ public:
 class ToolTipActionShortcut
     : public ActionWithShortcut
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
     QWidget* _widget;
     QString _originalToolTip;
@@ -803,7 +824,7 @@ public:
 
     void updateActionsShortcut()
     {
-        for (std::list<ActionWithShortcut*>::iterator it = actions.begin(); it != actions.end(); ++it) {
+        for (std::list<ActionWithShortcut * >::iterator it = actions.begin(); it != actions.end(); ++it) {
             if ( !modifiers.empty() ) {
                 (*it)->setShortcutWrapper( actionID, makeKeySequence( modifiers.front(), currentShortcut.front() ) );
             }

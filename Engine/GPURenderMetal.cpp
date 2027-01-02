@@ -116,10 +116,9 @@ public:
                                                      OFX::Host::ImageEffect::Image* image,
                                                      const OfxRectI& renderWindow) OVERRIDE
     {
-        OFX::Host::ImageEffect::Image* ret = image ? _session->setOutput(clip, *image, renderWindow) : nullptr;
-        keepOutput(image, ret != nullptr);
-
-        return ret;
+        return setOutputKept(image, [&](OFX::Host::ImageEffect::Image & i) {
+            return _session->setOutput(clip, i, renderWindow);
+        });
     }
 
     virtual OFX::Host::ImageEffect::Image* getImage(OFX::Host::ImageEffect::ClipInstance& clip,
@@ -130,7 +129,7 @@ public:
 
     virtual bool readOutput() OVERRIDE { return _session->readOutput(); }
 
-    virtual bool failed() const OVERRIDE { return _session->failed(); }
+    virtual bool apiFailed() const OVERRIDE { return _session->failed(); }
 
     virtual OFX::Host::ImageEffect::GPURenderScope::API scopeApi() const OVERRIDE
     {

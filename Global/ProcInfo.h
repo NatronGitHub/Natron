@@ -66,7 +66,9 @@ bool checkIfProcessIsRunning(const char* processAbsoluteFilePath, long long pid)
 /*
  This function sets the value of the environment variable named
  varName. It will create the variable if it does not exist. It
- returns 0 if the variable could not be set.
+ returns false if the variable could not be set. On Windows, varName and
+ value are UTF-8, and are set in the wide (UTF-16) environment, and an
+ empty value removes the variable (elsewhere, it sets it to "").
 
  putenv_wrapper() was introduced because putenv() from the standard
  C library was deprecated in VC2005 (and later versions). qputenv()
@@ -78,7 +80,7 @@ bool putenv_wrapper(const char *varName, const std::string& value);
 
 /*
  Returns the value of the environment variable with name
- varName.
+ varName (on Windows, in UTF-8, from the wide environment).
 
  getenv_wrapper() was introduced because getenv() from the standard
  C library was deprecated in VC2005 (and later versions). qgetenv()

@@ -26,6 +26,7 @@
 #include "GuiApplicationManager.h"
 #include "GuiApplicationManagerPrivate.h"
 
+#include <cassert>
 #include <stdexcept>
 
 CLANG_DIAG_OFF(deprecated)
@@ -35,6 +36,8 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QSettings>
 #include <QPixmapCache>
 #include <QApplication>
+#include <QDialog>
+#include <QPointer>
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QtConcurrentRun> // QtConcurrent
@@ -82,12 +85,17 @@ GuiApplicationManager::GuiApplicationManager()
 
 GuiApplicationManager::~GuiApplicationManager()
 {
+    // no preview may be computed while the nodes are deleted (see quitWhenIdle())
+    _imp->previewRenderThread.quitThread(false);
+    _imp->previewRenderThread.waitForThreadToQuit_enforce_blocking();
+    // the windows left use the shortcuts
+    quitInstancesAtExit();
+
     for (AppShortcuts::iterator it = _imp->_actionShortcuts.begin(); it != _imp->_actionShortcuts.end(); ++it) {
         for (GroupShortcuts::iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
             delete it2->second;
         }
     }
-    _imp->previewRenderThread.quitThread(false);
 }
 
 void
@@ -1128,7 +1136,10 @@ GuiApplicationManager::onPluginLoaded(Plugin* plugin)
     const std::list<PluginActionShortcut>& shortcuts =  plugin->getShortcuts();
     std::string pluginShortcutGroup =  plugin->getPluginShortcutGroup().toStdString();
     for (std::list<PluginActionShortcut>::const_iterator it = shortcuts.begin(); it != shortcuts.end(); ++it) {
-        _imp->addKeybind( pluginShortcutGroup, it->actionID, it->actionLabel, QtEnumConvert::toQtModifiers(it->modifiers), QtEnumConvert::toQtKey(it->key) );
+        // a keypad symbol (e.g. kOfxKey_KP_5) is its key with the keypad modifier
+        Qt::KeyboardModifiers modifiers = QtEnumConvert::toQtModifiers(it->modifiers);
+        const Qt::Key key = QtEnumConvert::toQtKey(it->key, modifiers);
+        _imp->addKeybind(pluginShortcutGroup, it->actionID, it->actionLabel, modifiers, key);
     }
 } // GuiApplicationManager::onPluginLoaded
 
@@ -1183,6 +1194,38 @@ GuiApplicationManager::isGuiTestNoFocus()
     static const bool noFocus = !qEnvironmentVariableIsEmpty("NATRON_TEST_NO_FOCUS") && (qgetenv("NATRON_TEST_NO_FOCUS") != "0");
 
     return noFocus;
+}
+
+void
+GuiApplicationManager::activateWindowAfterModalDialog(QWidget* previous)
+{
+    if ( !previous || isGuiTestNoFocus() ) {
+        return;
+    }
+    if ( !qobject_cast<QDialog*>(previous) ) {
+        // (not a dialog under the one that closed, as Gui::onDoDialog() always did: Qt and the window system give the
+        // activation back to it)
+        previous->activateWindow();
+    }
+#ifdef Q_OS_DARWIN
+    // a dialog too: AppKit makes it the key window as it makes a main window, while Qt still blocks it for the
+    // modality of the dialog over it; the repair does nothing unless the window is AppKit's key window and not Qt's
+    // focus window
+    QtMac::updateKeyWindowAfterModalDialog(previous);
+#endif
+}
+
+int
+GuiApplicationManager::execModalDialog(QDialog* dialog)
+{
+    assert(dialog);
+    // (for a dialog not shown yet: the window that opens it; a QPointer, as the window may close during the dialog)
+    QPointer<QWidget> previous = QApplication::activeWindow();
+    const int ret = dialog->exec();
+
+    activateWindowAfterModalDialog(previous);
+
+    return ret;
 }
 
 void

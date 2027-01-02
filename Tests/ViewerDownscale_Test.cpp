@@ -310,7 +310,7 @@ renderViewerFrame(ViewerInstance* viewer,
     ViewerArgsPtr args[2];
 
     args[0] = std::make_shared<ViewerArgs>();
-    ViewerInstance::ViewerRenderRetCode status = viewer->getRenderViewerArgsAndCheckCache_public(time, isSequentialRender, ViewIdx(0), 0, viewerHash, true, NodePtr(), stats, args[0].get());
+    ViewerInstance::ViewerRenderRetCode status = viewer->getRenderViewerArgsAndCheckCache_public(time, isSequentialRender, ViewIdx(0), 0, viewerHash, viewer->createRenderRequest(0, true), NodePtr(), stats, args[0].get());
     if (mipmapLevel) {
         *mipmapLevel = args[0]->mipmapLevelWithDraft;
     }
@@ -415,55 +415,9 @@ renderNode(const NodePtr& node,
            double time,
            bool byPassCache)
 {
-    EffectInstancePtr effect = node->getEffectInstance();
-    const ViewIdx view(0);
-    const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
-    RectD rod;
-    bool isProjectFormat = false;
-
-    if ( (effect->getRegionOfDefinition_public(node->getHashValue(), time, scale, view, &rod, &isProjectFormat) == eStatusFailed) || rod.isNull() ) {
-        return ImagePtr();
-    }
-    RenderingFlagSetter flagIsRendering(node);
-    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
-    ParallelRenderArgsSetter frameRenderArgs( time, view,
-                                              true, // isRenderUserInteraction
-                                              false, // isSequential
-                                              abortInfo,
-                                              node, // tree root
-                                              0, // texture index
-                                              node->getApp()->getTimeLine().get(),
-                                              NodePtr(), // rotoPaint node
-                                              false, // isAnalysis
-                                              false, // isDraft
-                                              RenderStatsPtr() );
-    FrameRequestMap request;
-
-    if (EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request) == eStatusFailed) {
-        return ImagePtr();
-    }
-    frameRenderArgs.updateNodesRequest(request);
-    std::list<ImagePlaneDesc> planes;
-    {
-        ImagePlaneDesc plane, pairedPlane;
-        effect->getMetadataComponents(-1, &plane, &pairedPlane);
-        planes.push_back(plane);
-    }
-    const EffectInstance::RenderRoIArgs renderArgs( time, scale, mipmapLevel, view, byPassCache,
-                                                    rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) ), rod, planes,
-                                                    effect->getBitDepth(-1),
-                                                    false, // calledFromGetImage
-                                                    effect.get(),
-                                                    eStorageModeRAM, // returnStorage
-                                                    time ); // callerRenderTime
-    std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
-
-    if ( (effect->renderRoI(renderArgs, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
-        return ImagePtr();
-    }
-
-    return outputPlanes.begin()->second;
-} // renderNode
+    return NatronTestPlugin::renderFrame(node, time, true /*allowGPURendering*/, AbortableRenderInfoPtr(), nullptr /*window*/,
+                                         0 /*viewIndex*/, true /*requestPass*/, false /*isFrameRender*/, mipmapLevel, byPassCache);
+}
 
 // The largest difference between the RGBA float images a and b over rect (both must cover it), and the smallest
 // alpha of a there
@@ -1836,6 +1790,48 @@ private:
     const NodePtr _node;
 };
 } // anon namespace
+
+// RenderEngine::onCurrentFrameRenderRequestPosted() renders the posted requests of the current frame. A call nested in
+// one of these renders (a render on the main thread that serves the events, or RotoContext::evaluateNeatStrokeRender(),
+// which calls it from a pen-up) renders the requests left, and none is rendered twice. The request being rendered was
+// still in the queue: the nested call rendered it again and emptied the queue, and the outer call then popped an empty
+// list. Here the nested call comes from the stats of the first render, which multi-threading off reports on the main
+// thread, inside the outer call.
+TEST(ViewerPlayback, NestedCurrentFrameRequestsRenderEachRequestOnce)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NodePtr source = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(source) );
+    DestroyedAtEnd destroySource(source);
+    TestViewer viewer(app, source);
+    ASSERT_TRUE( viewer.isValid() );
+    RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    NumberOfThreads noMultiThreading(-1);
+
+    int statsRenders = 0; // the renders of the request with stats
+    bool nested = false;
+    NatronTest::ConnectionGuard c( QObject::connect( viewer.viewer(), &ViewerInstance::renderStatsAvailable, [&]() {
+        ++statsRenders;
+        if (!nested) {
+            nested = true;
+            engine->onCurrentFrameRenderRequestPosted();
+        }
+    } ) );
+    // two requests that are not merged: with stats, then without them
+    engine->renderCurrentFrame(true, true);
+    engine->renderCurrentFrame(false, false);
+    engine->onCurrentFrameRenderRequestPosted();
+    EXPECT_TRUE(nested) << "the request with stats reported none";
+    EXPECT_EQ(1, statsRenders) << "the request with stats was rendered again by the nested call";
+    // the posted signals find nothing left to render
+    QCoreApplication::processEvents();
+    EXPECT_EQ(1, statsRenders);
+}
 
 // With multi-threading off (-1 render threads in the preferences; 0 is the automatic number), the Viewer renders the
 // current frame on the main thread (ViewerCurrentFrameRequestScheduler::renderCurrentFrame()), which holds the Python

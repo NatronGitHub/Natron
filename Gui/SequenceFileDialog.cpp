@@ -63,6 +63,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include <QColor>
 #include <QAction>
 #include <QApplication>
+#include <QPointer>
 #include <QStylePainter>
 #include <QStyleOptionViewItem>
 #include <QStandardPaths>
@@ -112,7 +113,9 @@ CLANG_DIAG_ON(uninitialized)
 NATRON_NAMESPACE_ENTER
 
 static void removeTrailingSlash(QString& str) {
-    if ( (str.size() > 1) && ( str.endsWith( QLatin1Char('/') ) || str.endsWith( QLatin1Char('\\') ) ) ) {
+    // (as withoutTrailingSlash(), with the backslashes of Windows too)
+    if ( (str.size() > 1) && ( str.endsWith( QLatin1Char('/') ) || str.endsWith( QLatin1Char('\\') ) ) &&
+         (str[str.size() - 2] != QLatin1Char(':')) ) {
         str = str.remove(str.size() - 1, 1);
     }
 }
@@ -576,6 +579,8 @@ SequenceFileDialog::SequenceFileDialog( QWidget* parent, // necessary to transmi
 
 SequenceFileDialog::~SequenceFileDialog()
 {
+    // here, on the main thread: the listing of a directory holds the model, and would otherwise destroy it
+    _model->quitGatherer();
     _model->resetCompletly(false);
 
     // Scripts and tests (--no-dialogs), a GUI test (Natron --test), or a session with the default
@@ -648,12 +653,12 @@ SequenceFileDialog::restoreState(const QByteArray & state,
     QString relativeChoice;
     int sequenceMode_i;
     stream >> splitterState
-    >> bookmarks
-    >> history
-    >> currentDirectory
-    >> headerData
-    >> relativeChoice
-    >> sequenceMode_i;
+           >> bookmarks
+           >> history
+           >> currentDirectory
+           >> headerData
+           >> relativeChoice
+           >> sequenceMode_i;
     if ( !_centerSplitter->restoreState(splitterState) ) {
         return false;
     }
@@ -938,10 +943,10 @@ SequenceFileDialog::onSelectionChanged()
 void
 SequenceFileDialog::updateFileExtensionCombo(const QString& extension) {
     for (int i = 0; i < _fileExtensionCombo->count(); ++i) {
-      if (_fileExtensionCombo->itemText(i) == extension) {
-        _fileExtensionCombo->setCurrentIndex_no_emit(i);
-        break;
-      }
+        if (_fileExtensionCombo->itemText(i) == extension) {
+            _fileExtensionCombo->setCurrentIndex_no_emit(i);
+            break;
+        }
     }
 }
 
@@ -1223,7 +1228,7 @@ SequenceItemDelegate::paint(QPainter * painter,
     } else {
         QString filename = item->getUserFriendlyFilename();
         if (isDir) {
-           StrUtils::ensureLastPathSeparator(filename);
+            StrUtils::ensureLastPathSeparator(filename);
         }
         // FIXME: with the default delegate (QStyledItemDelegate), there is a margin
         // of a few more pixels between border and icon, and between icon and text, not with this one
@@ -1476,7 +1481,7 @@ SequenceFileDialog::openSelectedFiles()
                     ques.setDefaultButton(QMessageBox::Yes);
                     ques.setWindowFlags(ques.windowFlags() | Qt::WindowStaysOnTopHint);
                     QMessageBox::StandardButton ret = QMessageBox::No;
-                    if ( ques.exec() ) {
+                    if ( GuiApplicationManager::execModalDialog(&ques) ) {
                         ret = ques.standardButton( ques.clickedButton() );
                     }
 
@@ -1662,7 +1667,8 @@ SequenceFileDialog::getEnvironmentVariable(const QString &string)
     }
 #else
     if ( (string.size() > 2) && string.startsWith( QLatin1Char('%') ) && string.endsWith( QLatin1Char('%') ) ) {
-        return QString::fromLocal8Bit( qgetenv( string.mid(1, string.size() - 2).toStdString().c_str() ) );
+        // (from the wide environment: a path with a character that is not ASCII, e.g. %USERPROFILE%, keeps it)
+        return qEnvironmentVariable( string.mid(1, string.size() - 2).toStdString().c_str() );
     }
 #endif
 
@@ -1888,6 +1894,18 @@ SequenceFileDialog::currentDirectory() const
 }
 
 std::string
+SequenceFileDialog::withoutTrailingSlash(const std::string& path)
+{
+    const std::size_t n = path.size();
+
+    if ( (n > 1) && (path[n - 1] == '/') && (path[n - 2] != ':') ) {
+        return path.substr(0, n - 1);
+    }
+
+    return path;
+}
+
+std::string
 SequenceFileDialog::selectedDirectory() const
 {
     std::string path = _requestedDir.toStdString();
@@ -2106,10 +2124,12 @@ UrlModel::setUrl(const QModelIndex &index,
         }
 
         // Make sure that we have at least 32x32 images
-        const QSize size = newIcon.actualSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
-        if (size.width() != NATRON_MEDIUM_BUTTON_ICON_SIZE) {
-            QPixmap smallPixmap = newIcon.pixmap( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
-            newIcon.addPixmap( smallPixmap.scaledToWidth(NATRON_MEDIUM_BUTTON_ICON_SIZE, Qt::SmoothTransformation) );
+        // (at the size scaled to the screen, #770)
+        const int iconSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+        const QSize size = newIcon.actualSize( QSize(iconSize, iconSize) );
+        if (size.width() != iconSize) {
+            QPixmap smallPixmap = newIcon.pixmap( QSize(iconSize, iconSize) );
+            newIcon.addPixmap( smallPixmap.scaledToWidth(iconSize, Qt::SmoothTransformation) );
         }
         newName = mapPathToDisplayName(newName);
 
@@ -2945,6 +2965,17 @@ SequenceFileDialog::done(int r)
 {
     teardownPreview();
     QDialog::done(r);
+}
+
+int
+SequenceFileDialog::exec()
+{
+    QPointer<QWidget> previous = QApplication::activeWindow(); // (the dialog isn't shown yet)
+    const int ret = QDialog::exec();
+
+    GuiApplicationManager::activateWindowAfterModalDialog(previous);
+
+    return ret;
 }
 
 NATRON_NAMESPACE_EXIT

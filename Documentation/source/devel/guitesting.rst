@@ -87,6 +87,10 @@ Natron's sources have a longer version of this example, the GUI smoke test, and 
 Natron under lldb and prints the backtraces of all threads when it crashes: see :ref:`maint-gui-tests`
 in the Maintainers Guide. To catch a crash of your own test, run Natron under a debugger.
 
+The screenshots of this documentation are made the same way, by the ``shots_*.py`` scripts of
+``Documentation/source/screenshots/`` in Natron's sources (``docshots.py`` there says how to run
+them): run them again after a change to the part of the interface that they show.
+
 Tips
 ----
 
@@ -100,6 +104,10 @@ Tips
   ``QCoreApplication.processEvents()``, which Natron doesn't know about. For the same reason, a
   request to close the main window during such a loop is not deferred: wait with timers
   (``QTimer.singleShot()``), as in the example above, rather than with such loops.
+  Prefer ``natron.quit()`` to PySide's ``QApplication.quit()``, which quits without these
+  precautions and without asking to save the projects: the changes made since the last auto-save
+  are lost. Natron offers that auto-save when the project is opened again, or at the next start if
+  it was never saved.
 - In the GUI, the output of the script (``print``) goes to the Script Editor. To see it in the
   terminal, write to ``sys.__stderr__``.
 - A crash at exit, after the projects were closed, changes the exit status (139 for a
@@ -335,9 +343,12 @@ wrappers, so such a widget is missing from their list.
 
 A test reads the rows of a tree view (e.g. the dope sheet's ``Natron::HierarchyView``) with ``tree_rows()``
 and ``tree_children()`` of ``natrontest.py``, which go through the view's model (``QModelIndex`` values), not
-with ``topLevelItem()`` and ``child()``. PySide6 makes the wrapper that ``child()`` returns a child of the
-wrapper of its parent item: when the parent's wrapper is freed during a walk, its children's wrappers become
-invalid while their rows still exist ("Internal C++ object already deleted"). Use a ``QModelIndex`` before
+with ``topLevelItem()`` and ``child()``. PySide2 and PySide6 make the item wrapper that ``topLevelItem()``
+or ``child()`` returns a child of the wrapper it was called on, the tree or the parent item. When that wrapper
+is freed during a walk, the item wrappers under it become invalid while their rows still exist ("Internal C++
+object already deleted"). When it is kept, as ``find_widgets()`` keeps the tree's wrapper until the test
+ends, the item wrapper outlives its row, and an object made later at the same address, such as the node that
+``createNode()`` returns, comes back as that ``QTreeWidgetItem``. Use a ``QModelIndex`` before
 the rows change (e.g. ``visualRect(index)`` to click a row), and don't keep the wrappers of other objects that
 are not a ``QObject`` longer than needed.
 
@@ -359,15 +370,53 @@ that a viewer displays at a point (the alpha, when it shows the alpha channel).
 For the named controls of the viewer, ``natrontest.py`` has ``find_widget()``, ``click_widget()``,
 ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
 
+The CI runs the GUI tests on two screen sizes: 1280x1024 under Xvfb on Linux, and the macOS runner's
+1024x768, at a device pixel ratio of 1. In the default layout of a 1024x768 screen, the viewer is about 160 pixels
+high and the node graph shows a few nodes; a Retina screen, at 2x, shows neither case. Run a new test at both
+sizes, for example ``xvfb-run -a -s "-screen 0 1024x768x24" ctest -L gui -R <name>``. A test that needs a large
+viewer or node graph (shapes and handles a few hundred pixels apart, a long graph) first calls
+``give_viewer_room()`` or ``give_graph_room()`` of ``natrontest.py``, which give its pane most of the window, as a
+drag of the splitter's handle does. A test of the layout itself, or of a small viewer, keeps the default layout.
+A mouse position is that of a widget pixel, several image pixels in a viewer zoomed out to fit its image, so a test that
+picks the color of a precise pixel, or of a rectangle, calls ``align_viewer()``, which makes each widget pixel cover one
+pixel of the displayed mipmap level, and not ``fit_viewer()``.
+
+During a playback, which is never idle, ``process()`` processes the events for a given time without waiting until
+the GUI is idle, ``check_playback_runs()`` fails unless the current frame changes, and
+``check_playback_stopped()`` fails unless the GUI is idle and the frame stays the same. On X11, the ``XTest``
+class of ``natrontest.py`` makes real key presses (``keys()``, with "Mod+Key" names: X keysym names, or Latin-1
+characters), pointer motions (``move()``) and clicks (``click()``) through the X server, as a keyboard and a
+mouse do; its ``close()`` puts the pointer back where it was, since the next tests run in the same X server.
+With the real focus, ``park_pointer()`` puts the real pointer where no widget takes the focus from it (the main
+window's menu bar, or the system menu bar on macOS): inside Natron the focus follows the mouse, and a widget that
+appears under the real pointer, wherever an earlier test left it, would take the focus with a real Enter.
+
+``natroncontrast.py`` measures how readable the GUI is, on its rendered pixels: ``samples()`` grabs the widgets
+under the given windows and gives, for each piece of text, its colour, the colour under it and their contrast
+ratio (WCAG 2.x), ``graphics_samples()`` does the same for the text items of a graphics view (the labels of the
+nodes and links of the node graph; the text colour of a link's label is that of its item, since the link crosses
+its label and small glyphs never reach their full colour), and ``failures()`` keeps the samples below the ratio
+that WCAG asks for (4.5:1 for text, 3:1 for large text), leaving out texts shorter than three characters and the
+disabled controls, which WCAG 2.x exempts (an inactive part of the interface). Natron draws a disabled parameter
+as a read-only widget in the colour of disabled text; ``is_disabled()`` tells it from a linked parameter, also
+read-only, whose widgets have the ``linked`` property, and a choice from one with an expression (its ``animation``
+property is 3): their values are read-only content that WCAG doesn't exempt, and they are judged. The colour of a
+piece of text is that of the core of its glyphs, which subpixel antialiasing tints (a white text on a blue field
+reads light cyan): on Linux and BSD, ctest runs the GUI tests with ``FONTCONFIG_FILE`` set to
+``Tests/gui/fonts-grayscale.conf``, the system's fontconfig configuration with grayscale antialiasing.
+
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``NatronGuiTest`` is a test-only module: it exists only in Natron's test mode (:option:`--test`) and is
 not part of the Natron Python API, which keeps its backward compatibility commitment. It sends
 synthetic Qt events to the widgets; the real mouse cursor and the keyboard are not used. With the
-synthetic focus (``NATRON_TEST_NO_FOCUS``), the Enter and Leave events that the window system sends for
-the real mouse cursor are dropped, so that the panel under it never takes the undo stack or the focus
-during a test.
+synthetic focus (``NATRON_TEST_NO_FOCUS``), the events that the window system sends for the real mouse
+cursor (Enter and Leave, the mouse buttons, its moves and its wheel) are dropped, so that the panel under it
+never takes the undo stack or the focus during a test, and a click in another application doesn't close
+a popup of the test (on macOS, Qt gives such clicks to an open popup whose window is not active). Only
+their delivery is dropped: Qt's own record of the pointer, its position and its buttons
+(``QCursor::pos()``, ``QGuiApplication::mouseButtons()``) still follows the real mouse cursor.
 
 .. module:: NatronGuiTest
 
@@ -381,6 +430,13 @@ during a test.
 .. function:: isRendering()
 
    Return ``True`` if a render is running or queued.
+
+.. function:: neatRenderPending(nodeName)
+
+   Whether the neat render of the last paint stroke of the RotoPaint node *nodeName* (its fully qualified
+   name) is asked for or running: the render of the whole stroke that follows its pen-up. ``False`` once the
+   pen-up has returned: the pen-up waits for that render, and leaves none asked for when no visible viewer
+   renders the node.
 
 .. function:: restartRenderTask(nodeName)
 
@@ -400,7 +456,7 @@ during a test.
    Return the frames of the timeline's keyframe marks, as a list of integers: one per key of a parameter shown in
    an open settings panel, so that a frame where two parameters have a key is listed twice.
 
-.. function:: penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False)
+.. function:: penEvent(target, type, x, y, button='left', modifiers='', windowSystem=False, realPointer=False)
 
    Send a mouse event to *target*: a viewer (its node script name, e.g. ``"Viewer1"``), at the
    canvas coordinates (*x*, *y*) (the coordinates of the image and of the overlays); the node graph
@@ -425,11 +481,15 @@ during a test.
    widget to another. In test mode, the position of the last pen event is also the position of the
    cursor for the code that works at the cursor (a node created in the node graph, a zoom with the
    keyboard, a menu), which never reads the real cursor. Before the first pen event, that position is
-   the centre of the main window.
+   the centre of the main window. With the real focus, once the real pointer has moved since the last pen
+   event (by XTest, or ``QCursor.setPos()``), the real pointer's position is the cursor's.
    A press, and a key sent with :func:`sendKey`, first send *FocusOut* to the previous target and
    *FocusIn* to the new one, as a click or typing would: the window is not activated (no focus is
    taken from the user), but the widgets react as usual, e.g. the node graph becomes the last focused
-   graph, which pasting and rendering with *F7* use. An *Enter* that gives the focus (inside Natron, the
+   graph, which pasting and rendering with *F7* use. With the real focus (``NATRON_TEST_NO_FOCUS=0``), the
+   *FocusOut* goes to the previous target only if it still has Qt's focus (not if it lost it to a dialog
+   already), and a press with *windowSystem* ``True`` sends neither: Qt gives the focus of that press itself,
+   as for a real click. An *Enter* that gives the focus (inside Natron, the
    focus follows the mouse, unless a text field has it) moves the synthetic focus too, before the event
    itself, except in a window deactivated by :func:`setWindowActive`, whose widget then gets the focus
    when the window is activated again. A press in a window that is not active also sends
@@ -451,6 +511,8 @@ during a test.
    the menu opened. Qt also sends its own *Enter* and *Leave* events then. The press comes later than the
    double-click interval after the previous one, so Qt never makes it a double click, and *type* can't be
    ``"doubleclick"``; a drag started by the test takes no such events.
+   With *realPointer* ``True``, the event goes through ``QGuiApplication`` in the same way, but as one of the
+   real mouse cursor, which the synthetic focus drops: a test of that.
 
 .. function:: drag(target, x0, y0, x1, y1, steps=10, button='left', modifiers='')
 
@@ -464,6 +526,14 @@ during a test.
    text of ``QKeySequence``, e.g. ``"F"``, ``"Ctrl+Z"``, ``"Backspace"``, ``"Return"``, or several keys
    separated by commas. As for a real key press, a key that the target does not handle itself
    triggers the matching shortcut of the window's menus, e.g. *Edit > Undo*.
+
+.. function:: windowSystemKey(keys)
+
+   Type *keys* (as for :func:`sendKey`) as the window system delivers them: to the window that has the
+   keyboard focus, where Qt gives them to its focus widget, after the shortcuts. As with ``QTest``, the
+   modifier keys of a key (``Shift+E``) are pressed before it and released after it, as key events of their
+   own. Unlike :func:`sendKey`, it doesn't choose the widget: a key goes where a real key press would go. It
+   needs the real focus (``NATRON_TEST_NO_FOCUS=0``, which ctest sets for the interactive tests).
 
 .. function:: keyEvent(target, type, key, modifiers='')
 
@@ -628,6 +698,12 @@ during a test.
    that a test can check that something is shown: it is in the widget if ``0 <= wx < width`` and
    ``0 <= wy < height``.
 
+.. function:: cursorPos()
+
+   The global position ``(x, y)`` of the mouse cursor for Natron: that of the last pen event, or where Natron moved
+   the cursor since (a pan that reaches the edge of the screen). With the synthetic focus, the real cursor doesn't
+   move.
+
 .. function:: getTreeItemPosition(tree, path)
 
    Return the centre ``(x, y)`` of the visible item at *path* (the item texts separated by ``/``, e.g.
@@ -660,8 +736,9 @@ during a test.
    Return the flags of a plug-in that *Preferences > Plug-ins* edits, for the version that a new node of
    *majorVersion* gets (-1: the highest major version; an offered minor version first), as a dictionary:
    ``version`` (``"major.minor"``), ``activated`` (the *Enabled* column), ``renderScale`` (*R-S*), ``multiThreading``
-   (*M-T*), ``gpu`` (for each GPU API name, e.g. ``"OpenGL"``, whether it is enabled), ``gpuSupported``
-   (for each GPU API name, whether the plug-in supports it) and ``deprecated``.
+   (*M-T*), ``gpuAPIOrder`` (the GPU API order of the plug-in, e.g. ``"OpenCL,CPU,Metal,CUDA,OpenGL"``, ``""`` if it has
+   the one of the *GPU Rendering* page), ``gpuSupported`` (for each GPU API name, e.g. ``"OpenGL"``, whether the plug-in
+   supports it) and ``deprecated``.
 
 .. function:: getUndoStack(target)
 

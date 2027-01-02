@@ -73,6 +73,15 @@ CLANG_DIAG_ON(uninitialized)
 
 NATRON_NAMESPACE_ENTER
 
+// The size of the navigator in a node graph view of the given size: the thumbnail is drawn (NodeGraph::paintEvent()),
+// rendered (getFullSceneScreenShot()) and takes the clicks (isNearbyNavigator()) at this one size, rounded up
+inline QSize
+navigatorSize(const QSize& view)
+{
+    return QSize( static_cast<int>( std::ceil(view.width() * NATRON_NAVIGATOR_BASE_WIDTH) ),
+                  static_cast<int>( std::ceil(view.height() * NATRON_NAVIGATOR_BASE_HEIGHT) ) );
+}
+
 // The navigator shows sceneR (the nodes and the visible part of the graph) in a thumbnail of navWidth x navHeight
 // pixels, centred, with the aspect ratio of sceneR. Gives the scale from the scene to the thumbnail and the size of
 // sceneR in it, or false if there is nothing to show. The scene fits in the thumbnail, and its size is at least one
@@ -184,6 +193,10 @@ public:
 };
 
 
+/// The file name of a Write node, as typed (with its frame number and view patterns and its project variables), empty if
+/// it has none or if node is not a Write node
+std::string getWrittenFile(const NodePtr& node);
+
 class NodeGraphPrivate
 {
 public:
@@ -206,6 +219,7 @@ public:
     bool _nodeCreationShortcutEnabled;
     QString _lastNodeCreatedName;
     QPointF _createNodeDialogScenePos; ///< where the Tab dialog was opened: its node goes there
+    NodeWPtr _nodeToReplace; ///< the node that the dialog of replaceSelectedNode() was opened for
     QGraphicsItem* _root; ///< this is the parent of all items in the graph
     QGraphicsItem* _nodeRoot; ///< this is the parent of all nodes
     QGraphicsSimpleTextItem* _cacheSizeText;
@@ -233,6 +247,9 @@ public:
     NodeGuiPtr _backdropResized; //< the backdrop being resized
     int _backdropResizeDrag; //< the number of backdrop resize drags so far: the steps of one drag make one undo step
     NodesGuiList _selection;
+    // the selection before a left press on a node, which may replace it with the node: a Ctrl+Shift release adds to it
+    // or removes from it (NodeGraph::toggleNodeAndUpstream()); empty after the release
+    NodesGuiList _selectionBeforePress;
 
     //To avoid calling unsetCursor too much
     bool cursorSet;

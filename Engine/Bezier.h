@@ -376,6 +376,19 @@ public:
     void removeFeatherAtIndex(int index);
 
     /**
+     * @brief Moves each feather point to the other side of its control point, tangents included, at each of its
+     * keyframes, at the same distance from it: outward feather points become inward ones, and the reverse (#91). Does
+     * nothing for a feather point that is on its control point.
+     **/
+    void reverseFeather();
+
+    /**
+     * @brief Whether a feather point, or one of its tangents, is off its control point at one of its keyframes: without
+     * one, the feather of the shape comes from its Feather parameter only.
+     **/
+    bool hasFeatherPointsOffShape() const;
+
+    /**
      * @brief Expand the feather point in the direction of the feather distance by the given distance.
      **/
     //void expandFeatherAtIndex(int index,double distance);
@@ -396,12 +409,19 @@ public:
      **/
     void cuspPointAtIndex(int index, double time, const std::pair<double, double>& pixelScale);
 
-    void getMotionBlurSettings(const double time,
-                               double* startTime,
-                               double* endTime,
-                               double* timeStep) const;
+    /**
+     * @brief The times at which the shape is rendered for the frame time: time alone, or, if the shape is motion
+     * blurred (#2400), floor(20 x Samples) times evenly spaced over the shutter, the middle of each of as many equal
+     * parts of it (time alone if that is 0); the renders at those times are averaged. Paint strokes and the open
+     * shapes painted with the brush (the Natron 2.5 fall-off curve) are not motion blurred. Time alone in the node's
+     * Global mode, which renders the whole tree at the times of its own shutter (RotoContext::getGlobalMotionBlurSampleTimes()).
+     **/
+    std::vector<double> getMotionBlurSampleTimes(double time) const;
 
 private:
+
+    // the union of the bounding boxes of the shape at times
+    RectD getBoundingBoxAtTimes(const std::vector<double>& times) const;
 
     void smoothOrCuspPointAtIndex(bool isSmooth, int index, double time, const std::pair<double, double>& pixelScale);
 
@@ -598,6 +618,12 @@ public:
     virtual RectD getBoundingBox(double time) const OVERRIDE;
 
     /**
+     * @brief The bounding box of the shape at time alone, without the other times of its motion blur (#2400): where
+     * the shape is at that frame, e.g. to centre its transform there.
+     **/
+    RectD getBoundingBoxAtFrame(double time) const;
+
+    /**
      * @brief False if the transform of the shape at time (see getTransformAtTime()) doesn't send all its control
      * and feather points to finite points on the same side of the line at infinity, e.g. with a perspective
      * extra matrix. The shape then crosses the line at infinity and has no finite image: it is not rendered,
@@ -692,8 +718,8 @@ public:
      * the given feather distance.
      * In the case the control point and the feather point of the bezier are distinct, this function just makes use
      * of Thales theorem.
-       >     * If the feather point and the control point are equal then this function computes the left and right derivative
-     * of the bezier at that point to determine the direction in which the extent is.
+     * If the feather point and the control point are equal, within rounding, then this function computes the left and
+     * right derivative of the bezier at that point to determine the direction in which the extent is.
      * @returns The delta from the given feather point to apply to find out the extent position.
      *
      * Note that the delta will be applied to fp.
@@ -719,8 +745,11 @@ public:
     bool isFeatherPolygonClockwiseOriented(bool useGuiCurve, double time) const;
 
     /**
-     * @brief Refresh the polygon orientation for a specific keyframe or for all keyframes. Auto polygon orientation must be set to true
+     * @brief Refresh the polygon orientation for a specific keyframe or for all keyframes, after the points moved; at the
+     * other frames, it is computed again when it is asked for. Auto polygon orientation must be set to true
      * so make sure setAutoOrientationComputation(true) has been called before.
+     * With useGuiCurve, the orientation of the GUI curves, which the internal curves get at the end of the render;
+     * otherwise that of the internal curves and, for all keyframes, of both.
      **/
     void refreshPolygonOrientation(bool useGuiCurve, double time);
     void refreshPolygonOrientation(bool useGuiCurve);
@@ -789,6 +818,9 @@ public:
 
     int getKeyFrameIndex(double time) const;
 
+    /**
+     * @brief Set the interpolation of a keyframe, given by its index (getKeyFrameIndex()), of all the points.
+     **/
     void setKeyFrameInterpolation(KeyframeTypeEnum interp, int index);
 
 

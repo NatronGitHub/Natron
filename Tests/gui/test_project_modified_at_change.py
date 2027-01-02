@@ -12,6 +12,8 @@
 #   edit goes to the curve that the panel shows and reaches the parameter when the render ends, which then marks the
 #   project (the key edits of the Curve Editor and the Dope Sheet take the same path, useGuiCurveForKeyframeEdit(),
 #   which this test doesn't drive);
+# - a Save As in another folder while a node with a file in [Project] renders: the path, rewritten for the new folder,
+#   reaches the parameter when the render ends, which doesn't change the project;
 # - closing a saved project whose settings are not the defaults, which showed the new project as modified;
 # (A change in a project that loaded modified, which made the project count as saved: OfxProjectLoad_Test.cpp.)
 import os
@@ -132,6 +134,20 @@ try:
     wait_idle()
     check(par.getKeyIndex(10, 0) == -1, "the key at frame 10 is still there")
     check(window.isWindowModified(), "the window doesn't show the key deleted during a render")
+
+    # a Save As in another folder while the node renders: its file path is rewritten when the render ends, no change
+    image = gen.createFileParam("image", "Image")
+    image.set("[Project]/image.png")
+    save("a Save As during a render")
+    os.mkdir(os.path.join(root, "other"))
+    NatronGuiTest.holdRenderingOf(gen.getScriptName())
+    try:
+        check(app.saveProjectAs(os.path.join(root, "other", "comp.ntp")), "the Save As during a render failed")
+    finally:
+        NatronGuiTest.holdRenderingOfNewNodes(False)  # releases the hold
+    wait_idle()
+    check(image.get() == "[Project]/../image.png", "the file path after the Save As: %s" % image.get())
+    check(not window.isWindowModified(), "a Save As during a render left the project modified")
 
     # a save: no longer modified
     NatronGuiTest.sendKey("NodeGraph", "Ctrl+S")

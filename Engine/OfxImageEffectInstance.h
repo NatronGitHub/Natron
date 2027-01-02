@@ -210,6 +210,15 @@ public:
     // only sees its own scope on the calling thread, not the tiles and thread functions of the render.
     virtual bool isThumbnailRender() const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
+    // kOfxImageEffectPropBehaviourWhenUnlicensed in the inArgs of BeginSequenceRender and Render (OFX after 1.5.1),
+    // from Preferences > Rendering > Unlicensed plug-ins as the render of the frame read it when it started, once for
+    // the action (OfxEffectInstance::isUnlicensedRenderContinuedInAction()). By default kOfxUnlicensedContinue, so
+    // that an unlicensed plug-in renders (typically a watermarked or placeholder image) and
+    // returns kOfxStatUnlicensed, which OfxEffectInstance accepts as a render and remembers
+    // (Node::hasRenderedUnlicensed()): a render to disk then warns that its frames may be degraded or watermarked
+    // (DefaultScheduler::onRenderStopped()). With kOfxUnlicensedFail, kOfxStatUnlicensed fails the render.
+    virtual std::string getBehaviourWhenUnlicensed() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
     /// This is called whenever a param is changed by the plugin so that
     /// the recursive instanceChangedAction will be fed the correct frame
     virtual double getFrameRecursive() const OVERRIDE FINAL WARN_UNUSED_RETURN;

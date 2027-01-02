@@ -19,31 +19,26 @@ Upon importing an EXR file containing multiple views within the file, Natron wil
 .. image:: _images/multiview02.png
    :width: 60%
 
-If clicking yes,  Natron will create the missing views in the project:
+If you click Yes, Natron creates the missing views in the project, with the first letter of their names in uppercase:
 
 .. image:: _images/multiview08.png
-   :width: 40%
 
 
 You can remove the “Main” view if needed (in our case it does not make sense to leave it in the project). You can do so by clicking either Remove and selecting the “Main” view or clicking “Setup views for stereo”: 
 
 .. image:: _images/multiview09.png
-   :width: 40%
 
 The Read node will have a special “V” mark on its top-left corner, indicating that it has multiple views available. When hovering the “V” indicator with the mouse, more information is available regarding which views are present in this Read node
 
 .. image:: _images/multiview10.png
-   :width: 30%
 
 Hovering over an entry of the **Output Layer** menu shows in which views that layer is present:
 
 .. image:: _images/multiview11.png
-   :width: 30%
 
-If we take a look at our Read node's properties, you can see that we have 2 layers in this file: RGBA and depth. Layers may sometimes not be present in all views in the file, but the Read node will show the union of all layers available across all views:
+The **Output Layer** menu of the Read node lists the layers of all the views of the file. This file stores each view in its own parts, an RGBA part and a depth part per view. The parts of the same layer in the two views make one entry of the menu, which reads the part of the view being rendered: the color parts make ``Color.RGBA`` and the depth parts make ``depth.Z``, both present in both views.
 
 .. image:: _images/multiview04.png
-   :width: 40%
 
 
 Reading separate left and right files
@@ -73,7 +68,6 @@ When the project has more than one view, each Viewer has a menu to choose the
 view to display:
 
 .. image:: _images/multiview03.png
-   :width: 40%
 
 The **Display > Viewer(s) > View** menu does the same for all the Viewers at
 once. With two views, its entries are **Display Left View**
@@ -161,7 +155,6 @@ Writing to separate files
 To write each view to a separate file, add ``%v`` or ``%V`` to the output file name. ``%v`` expands to the first letter of the view name, in uppercase (for example ``L`` or ``R``), and ``%V`` to the view name as written in the project (for example ``Left`` or ``Right``):
 
 .. image:: _images/multiview13.png
-   :width: 30%
 
 The **Views** parameter is then hidden. Use this to write several views to a format other than EXR.
 
@@ -169,6 +162,5 @@ Formats other than EXR cannot store several views in one file: if the file name 
 To write one specific view, put a OneView node (**Views > OneView**) before the Write node, and choose the view in its **View** parameter:
 
 .. image:: _images/multiview14.png
-   :width: 40%
 
 

@@ -110,15 +110,15 @@ square(int size)
     return coords( RectD(0., 0., size, size) );
 }
 
+// the RoD of node for hash at kTime and view, whose action must succeed
 RectD
 regionOfDefinition(const NodePtr& node,
                    U64 hash,
                    int view)
 {
     RectD rod;
-    bool isProjectFormat = false;
 
-    EXPECT_EQ( eStatusOK, node->getEffectInstance()->getRegionOfDefinition_public(hash, kTime, RenderScale::identity, ViewIdx(view), &rod, &isProjectFormat) )
+    EXPECT_EQ( eStatusOK, NatronTestPlugin::regionOfDefinition(node, hash, kTime, view, &rod) )
         << node->getScriptName_mt_safe() << " view " << view;
 
     return rod;
@@ -202,12 +202,7 @@ TEST_F(OfxClipRoDView, JoinViewsRoDPerView)
     }
 
     // disconnect the input of the Right view
-    int rightInput = -1;
-    for (int inputNb = 0; inputNb < join->getNInputs(); ++inputNb) {
-        if (join->getInputLabel(inputNb) == "Right") {
-            rightInput = inputNb;
-        }
-    }
+    const int rightInput = NatronTest::inputNamed(join, "Right");
     ASSERT_GE(rightInput, 0);
     ASSERT_NE( -1, join->disconnectInput(rightInput) );
     EXPECT_TRUE( regionOfDefinition(join, join->getEffectInstance()->getRenderHash(), 1).isNull() );

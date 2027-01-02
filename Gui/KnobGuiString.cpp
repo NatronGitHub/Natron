@@ -95,6 +95,7 @@ AnimatingTextEdit::AnimatingTextEdit(const KnobGuiPtr& knob,
     : QTextEdit(parent)
     , animation(0)
     , readOnlyNatron(false)
+    , linked(false)
     , _hasChanged(false)
     , dirty(false)
     , _dnd( KnobWidgetDnD::create(knob, dimension, this) )
@@ -123,6 +124,17 @@ AnimatingTextEdit::setReadOnlyNatron(bool ro)
     QTextEdit::setReadOnly(ro);
     if (readOnlyNatron != ro) {
         readOnlyNatron = ro;
+        style()->unpolish(this);
+        style()->polish(this);
+        update();
+    }
+}
+
+void
+AnimatingTextEdit::setLinked(bool b)
+{
+    if (linked != b) {
+        linked = b;
         style()->unpolish(this);
         style()->polish(this);
         update();
@@ -185,18 +197,6 @@ AnimatingTextEdit::keyReleaseEvent(QKeyEvent* e)
 }
 
 void
-AnimatingTextEdit::paintEvent(QPaintEvent* e)
-{
-    QPalette p = this->palette();
-    QColor c(200, 200, 200, 255);
-
-    p.setColor( QPalette::Highlight, c );
-    //p.setColor( QPalette::HighlightedText, c );
-    this->setPalette( p );
-    QTextEdit::paintEvent(e);
-}
-
-void
 AnimatingTextEdit::mousePressEvent(QMouseEvent* e)
 {
     if ( !_dnd->mousePress(e) ) {
@@ -246,14 +246,14 @@ AnimatingTextEdit::dropEvent(QDropEvent* e)
 void
 AnimatingTextEdit::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     QTextEdit::focusInEvent(e);
 }
 
 void
 AnimatingTextEdit::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     if (_hasChanged) {
         _hasChanged = false;
         Q_EMIT editingFinished();
@@ -350,14 +350,14 @@ KnobLineEdit::dropEvent(QDropEvent* e)
 void
 KnobLineEdit::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     LineEdit::focusInEvent(e);
 }
 
 void
 KnobLineEdit::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     LineEdit::focusOutEvent(e);
 }
 
@@ -431,19 +431,21 @@ KnobGuiString::createWidget(QHBoxLayout* layout)
             _fontSizeSpinBox->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Font size."), NATRON_NAMESPACE::WhiteSpaceNormal) );
             _richTextOptionsLayout->addWidget(_fontSizeSpinBox);
 
+            // the icons made at their size, scaled to the screen (#770): QIcon never enlarges a smaller pixmap
+            const int iconSize = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
             QPixmap pixBoldChecked, pixBoldUnchecked, pixItalicChecked, pixItalicUnchecked;
-            appPTR->getIcon(NATRON_PIXMAP_BOLD_CHECKED, &pixBoldChecked);
-            appPTR->getIcon(NATRON_PIXMAP_BOLD_UNCHECKED, &pixBoldUnchecked);
-            appPTR->getIcon(NATRON_PIXMAP_ITALIC_CHECKED, &pixItalicChecked);
-            appPTR->getIcon(NATRON_PIXMAP_ITALIC_UNCHECKED, &pixItalicUnchecked);
+            appPTR->getIcon(NATRON_PIXMAP_BOLD_CHECKED, iconSize, &pixBoldChecked);
+            appPTR->getIcon(NATRON_PIXMAP_BOLD_UNCHECKED, iconSize, &pixBoldUnchecked);
+            appPTR->getIcon(NATRON_PIXMAP_ITALIC_CHECKED, iconSize, &pixItalicChecked);
+            appPTR->getIcon(NATRON_PIXMAP_ITALIC_UNCHECKED, iconSize, &pixItalicUnchecked);
             QIcon boldIcon;
             boldIcon.addPixmap(pixBoldChecked, QIcon::Normal, QIcon::On);
             boldIcon.addPixmap(pixBoldUnchecked, QIcon::Normal, QIcon::Off);
             _setBoldButton = new Button(boldIcon, QString(), _richTextOptions);
-            _setBoldButton->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+            _setBoldButton->setIconSize( QSize( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) ) );
             _setBoldButton->setCheckable(true);
             _setBoldButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Bold."), NATRON_NAMESPACE::WhiteSpaceNormal) );
-            _setBoldButton->setMaximumSize(18, 18);
+            _setBoldButton->setMaximumSize( TO_DPIX(18), TO_DPIY(18) );
             QObject::connect( _setBoldButton, SIGNAL(clicked(bool)), this, SLOT(boldChanged(bool)) );
             _richTextOptionsLayout->addWidget(_setBoldButton);
 
@@ -453,19 +455,18 @@ KnobGuiString::createWidget(QHBoxLayout* layout)
 
             _setItalicButton = new Button(italicIcon, QString(), _richTextOptions);
             _setItalicButton->setCheckable(true);
-            _setItalicButton->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+            _setItalicButton->setIconSize( QSize( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) ) );
             _setItalicButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Italic."), NATRON_NAMESPACE::WhiteSpaceNormal) );
-            _setItalicButton->setMaximumSize(18, 18);
+            _setItalicButton->setMaximumSize( TO_DPIX(18), TO_DPIY(18) );
             QObject::connect( _setItalicButton, SIGNAL(clicked(bool)), this, SLOT(italicChanged(bool)) );
             _richTextOptionsLayout->addWidget(_setItalicButton);
 
-            QPixmap pixBlack(15, 15);
-            pixBlack.fill(Qt::black);
-            _fontColorButton = new Button(QIcon(pixBlack), QString(), _richTextOptions);
+            _fontColorButton = new Button(QString(), _richTextOptions);
+            updateFontColorIcon(Qt::black); // the same swatch as after a colour change
             _fontColorButton->setCheckable(false);
-            _fontColorButton->setIconSize( QSize(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE) );
+            _fontColorButton->setIconSize( QSize( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) ) );
             _fontColorButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Font color."), NATRON_NAMESPACE::WhiteSpaceNormal) );
-            _fontColorButton->setMaximumSize(18, 18);
+            _fontColorButton->setMaximumSize( TO_DPIX(18), TO_DPIY(18) );
             QObject::connect( _fontColorButton, SIGNAL(clicked(bool)), this, SLOT(colorFontButtonClicked()) );
             _richTextOptionsLayout->addWidget(_fontColorButton);
 
@@ -947,7 +948,8 @@ KnobGuiString::parseFont(const QString & label,
 void
 KnobGuiString::updateFontColorIcon(const QColor & color)
 {
-    QPixmap p(18, 18);
+    // the icon size of the button, scaled to the screen (#770)
+    QPixmap p( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) );
 
     p.fill(color);
     _fontColorButton->setIcon( QIcon(p) );
@@ -1099,7 +1101,7 @@ KnobGuiString::colorFontButtonClicked()
     dialog.setOption(QColorDialog::DontUseNativeDialog);
     QObject::connect( &dialog, SIGNAL(currentColorChanged(QColor)), this, SLOT(updateFontColorIcon(QColor)) );
     dialog.setCurrentColor(_fontColor);
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         _fontColor = dialog.currentColor();
 
         QString text = QString::fromUtf8( knob->getValue(0).c_str() );
@@ -1341,17 +1343,30 @@ KnobGuiString::_show()
 }
 
 void
+KnobGuiString::setTextEditReadOnly(bool readOnly)
+{
+    _textEdit->setReadOnlyNatron(readOnly);
+    if (_richTextOptions) {
+        // the font, its size, its style and its colour are in the value too
+        _richTextOptions->setEnabled(!readOnly);
+    }
+}
+
+void
 KnobGuiString::setEnabled()
 {
     KnobStringPtr knob = _knob.lock();
     bool b = knob->isEnabled(0)  &&  knob->getExpression(0).empty();
+    // a linked parameter: readable, in italic (a disabled one keeps the disabled look)
+    const bool linked = knob->isSlave(0);
 
     if ( knob->isMultiLine() ) {
         assert(_textEdit);
         //_textEdit->setEnabled(b);
         //_textEdit->setReadOnly(!b);
         if ( !knob->isCustomHTMLText() ) {
-            _textEdit->setReadOnlyNatron(!b);
+            setTextEditReadOnly(!b);
+            _textEdit->setLinked(linked);
         }
     } else if ( knob->isLabel() ) {
         if (_label) {
@@ -1362,6 +1377,7 @@ KnobGuiString::setEnabled()
         //_lineEdit->setEnabled(b);
         if ( !knob->isCustomKnob() ) {
             _lineEdit->setReadOnly_NoFocusRect(!b);
+            _lineEdit->setLinked(linked);
         }
     }
 }
@@ -1408,13 +1424,15 @@ KnobGuiString::setReadOnly(bool readOnly,
     if (!knob) {
         return;
     }
+    // not editable under an expression
+    const bool editable = !readOnly && knob->getExpression(0).empty();
     if (_textEdit) {
         if ( !knob->isCustomHTMLText() ) {
-            _textEdit->setReadOnlyNatron(readOnly);
+            setTextEditReadOnly(!editable);
         }
     } else if (_lineEdit) {
         if ( !knob->isCustomKnob() ) {
-            _lineEdit->setReadOnly_NoFocusRect(readOnly);
+            _lineEdit->setReadOnly_NoFocusRect(!editable);
         }
     }
 }
@@ -1448,7 +1466,7 @@ KnobGuiString::reflectExpressionState(int /*dimension*/,
     if (_textEdit) {
         _textEdit->setAnimation(3);
         if ( !knob->isCustomHTMLText() ) {
-            _textEdit->setReadOnlyNatron(hasExpr || !isEnabled);
+            setTextEditReadOnly(hasExpr || !isEnabled);
         }
     } else if (_lineEdit) {
         _lineEdit->setAnimation(3);

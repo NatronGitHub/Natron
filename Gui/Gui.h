@@ -344,9 +344,6 @@ public:
     const std::list<ViewerTab*> & getViewersList() const;
     std::list<ViewerTab*> getViewersList_mt_safe() const;
 
-    void setMasterSyncViewer(ViewerTab* master);
-    ViewerTab* getMasterSyncViewer() const;
-
     void activateViewerTab(ViewerInstance* viewer);
 
     void deactivateViewerTab(ViewerInstance* viewer);
@@ -471,6 +468,10 @@ public:
     /// Renders the current frame of the visible viewers, except `except` (a viewer being removed) if given
     void renderAllViewers(bool canAbort, const ViewerTab* except = nullptr);
 
+    /// Whether the overlay drag of a viewer holds back the renders that a change of node asks for
+    /// (ViewerTab::holdRenders())
+    bool holdRenders(const NodePtr& node, bool isPainting);
+
     void abortAllViewers();
 
     void toggleAutoHideGraphInputs();
@@ -495,8 +496,12 @@ public:
     void setDopeSheetTreeWidth(int width);
     void setCurveEditorTreeWidth(int width);
 
+    // Gives the trees of the Curve Editor and of the Dope Sheet the same width, that of the Curve Editor's
+    // (fromCurveEditor) or of the Dope Sheet's, or of the other one if that editor has not been shown yet
+    void syncTreeWidgetWidths(bool fromCurveEditor);
 
-    void centerOpenedViewersOn(SequenceTime left, SequenceTime right);
+
+    void centerOpenedViewersOn(double left, double right);
 
     bool isAboutToClose() const;
 

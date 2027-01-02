@@ -26,18 +26,24 @@
 #include "ProjectSerialization.h"
 
 #include <cassert>
+#include <functional>
 #include <map>
+#include <sstream>
 #include <stdexcept>
+#include <vector>
 
+#include <QtCore/QDebug>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 
 #include "Global/GitVersion.h"
+#include "Global/StrUtils.h"
 
 #include "Engine/AppManager.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h" // createKnobCopy()
 #include "Engine/NodeSerialization.h"
+#include "Engine/PortableBinaryArchive.h"
 #include "Engine/SavedPaths.h"
 #include "Engine/Project.h"
 #include "Engine/RotoLayer.h"
@@ -58,17 +64,6 @@ ProjectSerialization::gitCommit()
 }
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
-
-// folder without its trailing separators ("/" stays)
-std::string
-withoutTrailingSeparators(std::string folder)
-{
-    while ( (folder.size() > 1) && ( (folder[folder.size() - 1] == '/') || (folder[folder.size() - 1] == '\\') ) ) {
-        folder.erase(folder.size() - 1);
-    }
-
-    return folder;
-}
 
 // path (not empty) as an absolute, clean path ("." and ".." resolved, "/" separators)
 QString
@@ -134,7 +129,7 @@ projectPathsOfFolder(const Project& project,
     const std::string current = paths->projectPaths[NATRON_PROJECT_ENV_VAR_NAME];
     if ( !projectFolder.empty() && ( current.empty() || !isSamePath(current, projectFolder) ) ) {
         // as ProjectPrivate::autoSetProjectDirectory() sets it
-        paths->savedProjectPaths[NATRON_PROJECT_ENV_VAR_NAME] = withoutTrailingSeparators(projectFolder);
+        paths->savedProjectPaths[NATRON_PROJECT_ENV_VAR_NAME] = StrUtils::withoutTrailingSeparators(projectFolder);
     }
     paths->projectFolder = projectFolder;
 }
@@ -152,7 +147,7 @@ folderToSaveThrough(const std::string& name,
          ( (name != NATRON_PROJECT_ENV_VAR_NAME) && !QFileInfo( QString::fromUtf8( folder.c_str() ) ).isAbsolute() ) ) {
         return std::string();
     }
-    const std::string result = withoutTrailingSeparators( absoluteCleanPath(folder).toStdString() );
+    const std::string result = StrUtils::withoutTrailingSeparators( absoluteCleanPath(folder).toStdString() );
 
     return (result == "/") ? std::string() : result;
 }
@@ -426,6 +421,71 @@ ProjectSerialization::initialize(const Project* project,
 
     _creationDate = project->getProjectCreationTime();
     _cacheIDTag = project->getCacheIDTag();
+
+    qint64 sourceDateEpoch;
+    if ( !withAutomaticPaths && Project::getSourceDateEpoch(&sourceDateEpoch) ) {
+        setReproducibleCacheKeys( project->getCacheIDPrefix() );
+    }
+}
+
+void
+ProjectSerialization::setReproducibleCacheKeys(const std::string& sessionPrefix)
+{
+    // every node, in the groups too
+    std::vector<NodeSerialization*> nodes;
+    std::function<void(const std::list<NodeSerializationPtr>&)> addNodes = [&](const std::list<NodeSerializationPtr>& list) {
+        for (const NodeSerializationPtr& node : list) {
+            if (node) {
+                nodes.push_back( node.get() );
+                addNodes( node->getNodesCollection() );
+            }
+        }
+    };
+    addNodes( _nodes.getNodesSerialization() );
+
+    // The tag: a digest of the project as the file saves it (its settings, its nodes, the file paths as saved, which
+    // don't depend on its folder), without the knobs ages, the cache IDs' prefixes and the tag, which are the
+    // session's: two projects that differ anywhere get different tags, so that their nodes have different hashes and
+    // cache IDs (#1124, #2173)
+    std::vector<U64> ages;
+    std::vector<std::string> cacheIDs;
+    ages.reserve( nodes.size() );
+    cacheIDs.reserve( nodes.size() );
+    for (NodeSerialization * node : nodes) {
+        ages.push_back( node->getKnobsAge() );
+        cacheIDs.push_back( node->getCacheID() );
+        node->setKnobsAge(0);
+        if ( cacheIDs.back().compare(0, sessionPrefix.size(), sessionPrefix) == 0 ) {
+            node->setCacheID( cacheIDs.back().substr( sessionPrefix.size() ) );
+        }
+    }
+    _cacheIDTag = 0;
+    std::ostringstream ss;
+    try {
+        PortableBinaryOArchive oArchive(ss);
+        oArchive << boost::serialization::make_nvp("Project", *this);
+    } catch (const std::exception& e) {
+        qDebug() << "ProjectSerialization::setReproducibleCacheKeys():" << e.what();
+    }
+    const U64 digest = digestOfArchiveBytes( ss.str() );
+    _cacheIDTag = static_cast<unsigned int>( digest ^ (digest >> 32) );
+
+    // the cache IDs that this project gave, with the saved tag (Project::isCacheIDOfProject() of the loaded project),
+    // others as they are (another project's, kept by Node::initNodeScriptName() only if no node has it)
+    const std::string savedPrefix = Project::cacheIDPrefix(_creationDate, _cacheIDTag);
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        nodes[i]->setKnobsAge(ages[i]);
+        if ( cacheIDs[i].compare(0, sessionPrefix.size(), sessionPrefix) == 0 ) {
+            nodes[i]->setCacheID( savedPrefix + cacheIDs[i].substr( sessionPrefix.size() ) );
+        }
+    }
+    // then the knobs ages of the nodes changed in the session, made from what the file saves of them, their cache
+    // IDs included (NodeSerialization::setKnobsAgesFromContents())
+    for (const NodeSerializationPtr& node : _nodes.getNodesSerialization()) {
+        if (node) {
+            node->setKnobsAgesFromContents();
+        }
+    }
 }
 
 NATRON_NAMESPACE_EXIT

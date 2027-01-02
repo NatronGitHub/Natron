@@ -34,6 +34,7 @@
 #include <string>
 #include <set>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <tuple> // tie
@@ -168,6 +169,15 @@ public:
                                  bool setKeyFrame)
     {
         Q_EMIT appendParamEditChange( (int)reason, v, view,  dim, time, createNewCommand, setKeyFrame );
+    }
+
+    void s_appendParamEditKeyDeleted(ViewSpec view,
+                                     int dim,
+                                     double time,
+                                     bool createNewCommand,
+                                     bool allKeys)
+    {
+        Q_EMIT appendParamEditKeyDeleted(view, dim, time, createNewCommand, allKeys);
     }
 
     void s_setDirty(bool b)
@@ -337,6 +347,10 @@ Q_SIGNALS:
     ///in a multiple edit undo/redo action
     void appendParamEditChange(int reason, Variant v, ViewSpec view, int dim, double time, bool createNewCommand, bool setKeyFrame);
 
+    ///Same as appendParamEditChange, for the deletion of the key at time by the plug-in (paramDeleteKey()), or of all
+    ///the keys of the dimension if allKeys (paramDeleteAllKeys(); time is then unused)
+    void appendParamEditKeyDeleted(ViewSpec view, int dim, double time, bool createNewCommand, bool allKeys);
+
     ///Emitted whenever the knob is dirty, @see KnobI::setDirty(bool)
     void dirty(bool);
 
@@ -367,6 +381,7 @@ struct KnobChange
     ViewSpec view;
     std::set<int> dimensionChanged;
     bool valueChangeBlocked;
+    bool unchangedValue = false; // the change leaves the project as it was (KnobHolder::UnchangedValuesScope)
 };
 
 typedef std::list<KnobChange> KnobChanges;
@@ -623,7 +638,7 @@ public:
      * some action" (ofxCore.h).
      **/
     virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) = 0;
-    void removeAnimationFromPlugin(ViewSpec view, int dimension);
+    virtual void removeAnimationFromPlugin(ViewSpec view, int dimension) = 0;
 
 
     /**
@@ -782,6 +797,22 @@ public:
     virtual bool setKeyFrame(const KeyFrame& key, ViewSpec view,  int dimension, Natron::ValueChangedReasonEnum reason) = 0;
 
     /**
+     * @brief The curve that setKeyFrame() and onKeyFrameSet() edit: during a render (or a render to disk that listens
+     * to this parameter), the GUI curve of a parameter that has a GUI, whose keyframes go to the internal curve when
+     * the render ends; else the internal curve. A command that sets keyframes reads there the keyframes that it
+     * replaces. Outside a render, it first sets the values queued during the last render
+     * (setQueuedValuesBeforeKeyframeEdit()), as setKeyFrame() does.
+     **/
+    virtual std::shared_ptr<Curve> getCurveForKeyFrameSet(ViewSpec view, int dimension) = 0;
+
+    /**
+     * @brief The keyframe that Set Key makes at time in dimension (onKeyFrameSet(), the menus' Set Key): the value
+     * at that time, with the interpolation and tangents that keyFrameForValue() gives on getCurveForKeyFrameSet()
+     * (which first sets the values queued during the last render, outside a render).
+     **/
+    virtual KeyFrame keyFrameForSetKey(double time, ViewSpec view, int dimension) = 0;
+
+    /**
      * @brief Called when the current time of the timeline changes.
      * It must get the value at the given time and notify  the gui it must
      * update the value displayed.
@@ -866,6 +897,48 @@ public:
      * true doesn't necessarily means that the knob is animated at all.
      **/
     virtual bool isAnimationEnabled() const = 0;
+
+    /**
+     * @brief Sets the interpolation of the keyframes added to this parameter from now on, by the user, a plug-in
+     * or Python: the value of the plug-in's kOfxParamInterpType. Each keyframe keeps its own interpolation, which
+     * the user can still change, and a project keeps it. Without it, new keyframes get Natron's default
+     * (getKeyFrameInterpolationForNewKey()).
+     **/
+    virtual void setDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum interp) = 0;
+
+    /**
+     * @brief Returns true and sets *interp if setDefaultKeyFrameInterpolation() was called; false otherwise.
+     **/
+    virtual bool getDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum* interp) const = 0;
+
+    /**
+     * @brief True for an interpolation that setDefaultKeyFrameInterpolation() takes: one that a keyframe can have
+     * without tangents of its own (not Free, Broken or None).
+     **/
+    static bool isDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum interp);
+
+    /**
+     * @brief Natron's interpolation of the keyframes added to a parameter without setDefaultKeyFrameInterpolation():
+     * Constant on an integer parameter, Smooth on the others.
+     **/
+    Natron::KeyframeTypeEnum getBaseKeyFrameInterpolation() const;
+
+    /**
+     * @brief The interpolation of a keyframe added to this parameter: the one setDefaultKeyFrameInterpolation() set,
+     * else getBaseKeyFrameInterpolation(). While the script of a PyPlug that Natron 2.5 or earlier exported runs
+     * (AppInstance::isCreatingPyPlugExportedBefore26()), always getBaseKeyFrameInterpolation(): its keyframes keep
+     * the interpolation that they had there. (Curve::addKeyFrame() makes the keyframes of a bool, string or choice
+     * parameter Constant.)
+     **/
+    Natron::KeyframeTypeEnum getKeyFrameInterpolationForNewKey() const;
+
+    /**
+     * @brief The keyframe that a value at time makes on curve (a curve of this parameter), whoever sets it: a value
+     * at a time, Set Key, Set key on all parameters. It keeps the interpolation and tangents of the keyframe that
+     * curve has at that time, which the user may have set in the Curve Editor; a new keyframe gets
+     * getKeyFrameInterpolationForNewKey() and flat tangents. The value is taken as it is.
+     **/
+    KeyFrame keyFrameForValue(const Curve& curve, double time, double value) const;
 
     /**
      * @brief Get the knob label, that is the label next to the knob on the user interface.
@@ -1237,6 +1310,12 @@ public:
     // Whether values set while they couldn't be (during a render) wait for dequeueValuesSet()
     virtual bool hasQueuedValues() const = 0;
 
+    // The curve of dimension as it will be once the render ends (Knob<T>::getCurveWithQueuedKeys())
+    virtual CurvePtr getCurveWithQueuedKeys(int dimension) const = 0;
+
+    // Forgets the keys queued at time on dimension during a render (Knob<T>::removeQueuedKeyFrames())
+    virtual void removeQueuedKeyFrames(int dimension, double time) = 0;
+
     /**
      * @brief Returns the current time if attached to a timeline or the time being rendered
      **/
@@ -1327,12 +1406,12 @@ private:
              const std::string& trackName_,
              const std::string& knobName_,
              int dimension_)
-        : slaveDimension(slaveDimension_)
-        , nodeNameFull(nodeNameFull_)
-        , nodeName(nodeName_)
-        , trackName(trackName_)
-        , knobName(knobName_)
-        , dimension(dimension_)
+            : slaveDimension(slaveDimension_)
+            , nodeNameFull(nodeNameFull_)
+            , nodeName(nodeName_)
+            , trackName(trackName_)
+            , knobName(knobName_)
+            , dimension(dimension_)
         {}
     };
 
@@ -1350,15 +1429,15 @@ public:
      * reported in the Script Editor and the error log), or if this type of parameter cannot be copied.
      **/
     virtual KnobIPtr createDuplicateOnHolder(KnobHolder* otherHolder,
-                                            const std::shared_ptr<KnobPage>& page,
-                                            const std::shared_ptr<KnobGroup>& group,
-                                            int indexInParent,
-                                            bool makeAlias,
-                                            const std::string& newScriptName,
-                                            const std::string& newLabel,
-                                            const std::string& newToolTip,
-                                            bool refreshParams,
-                                            bool isUserKnob) = 0;
+                                             const std::shared_ptr<KnobPage>& page,
+                                             const std::shared_ptr<KnobGroup>& group,
+                                             int indexInParent,
+                                             bool makeAlias,
+                                             const std::string& newScriptName,
+                                             const std::string& newLabel,
+                                             const std::string& newToolTip,
+                                             bool refreshParams,
+                                             bool isUserKnob) = 0;
 
     /**
      * @brief If a knob was created using createDuplicateOnHolder(effect,true), this function will return true
@@ -1494,7 +1573,7 @@ public:
     {
         KnobHelper* const _knob;
 
-public:
+    public:
         explicit MultiDimensionWriteScope(KnobHelper* knob)
             : _knob(knob)
         {
@@ -1648,8 +1727,12 @@ private:
 
 
     virtual void removeAnimationWithReason(ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason) OVERRIDE FINAL;
-    virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension,bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
+    virtual void deleteValueAtTime(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view,  int dimension, bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
     virtual void deleteValueAtTimeFromPlugin(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
+    virtual void removeAnimationFromPlugin(ViewSpec view, int dimension) OVERRIDE FINAL;
+    // In an edit block of the plug-in, on the main thread, with a GUI: hands the deletion of the key at time, or of all
+    // the keys of the dimension, to the GUI, which makes it a change of the block's undo command, and returns true
+    bool appendKeyDeletionToEditBlock(double time, ViewSpec view, int dimension, bool allKeys);
     void deleteValueAtTimeWithReason(Natron::CurveChangeReason curveChangeReason, double time, ViewSpec view, int dimension,
                                      bool copyCurveValueAtTimeToInternalValue, Natron::ValueChangedReasonEnum reason);
     virtual void deleteValuesAtTime(Natron::CurveChangeReason curveChangeReason, const std::list<double>& times, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) OVERRIDE FINAL;
@@ -1740,6 +1823,8 @@ public:
     virtual const std::vector<std::shared_ptr<Curve>  > & getCurves() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void setAnimationEnabled(bool val) OVERRIDE FINAL;
     virtual bool isAnimationEnabled() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual void setDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum interp) OVERRIDE FINAL;
+    virtual bool getDefaultKeyFrameInterpolation(Natron::KeyframeTypeEnum* interp) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual std::string  getLabel() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     void setLabel(const std::string& label) OVERRIDE FINAL;
     void setLabel(const QString & label) { setLabel( label.toStdString() ); }
@@ -1887,15 +1972,15 @@ public:
     virtual bool hasModificationsForSerialization() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void checkAnimationLevel(ViewSpec view, int dimension) OVERRIDE FINAL;
     virtual KnobIPtr createDuplicateOnHolder(KnobHolder* otherHolder,
-                                            const std::shared_ptr<KnobPage>& page,
-                                            const std::shared_ptr<KnobGroup>& group,
-                                            int indexInParent,
-                                            bool makeAlias,
-                                            const std::string& newScriptName,
-                                            const std::string& newLabel,
-                                            const std::string& newToolTip,
-                                            bool refreshParams,
-                                            bool isUserKnob) OVERRIDE FINAL WARN_UNUSED_RETURN;
+                                             const std::shared_ptr<KnobPage>& page,
+                                             const std::shared_ptr<KnobGroup>& group,
+                                             int indexInParent,
+                                             bool makeAlias,
+                                             const std::string& newScriptName,
+                                             const std::string& newLabel,
+                                             const std::string& newToolTip,
+                                             bool refreshParams,
+                                             bool isUserKnob) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobIPtr getAliasMaster() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual KnobIPtr getAliasedKnob() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool setKnobAsAliasOfThis(const KnobIPtr& master, bool doAlias) OVERRIDE FINAL;
@@ -2002,7 +2087,7 @@ public:
     {
         const KnobHelper* _k;
 
-public:
+    public:
 
         ExprRecursionLevel_RAII(const KnobHelper* k)
             : _k(k)
@@ -2122,6 +2207,10 @@ protected:
 
     void cloneGuiCurvesIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
 
+    // The GUI curve of dimension if it was edited during a render, which cloneGuiCurvesIfNeeded() copies to the internal
+    // curve when the render ends; else null
+    CurvePtr guiCurveEditedDuringRender(int dimension) const;
+
     void cloneInternalCurvesIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
 
     void setInternalCurveHasChanged(ViewSpec view, int dimension, bool changed);
@@ -2148,6 +2237,11 @@ protected:
      **/
     bool useGuiCurveForKeyFrameSet();
 
+public:
+    // public, as in KnobI
+    virtual std::shared_ptr<Curve> getCurveForKeyFrameSet(ViewSpec view, int dimension) OVERRIDE FINAL;
+
+protected:
     /**
      * @brief Sets the values queued during the last render (dequeueValuesSet()) before an edit of the internal curve,
      * when a set would set them: not during a render (a parameter without a GUI edits its internal curve then).
@@ -2467,6 +2561,38 @@ public:
     T getRawValue(int dimension) const WARN_UNUSED_RETURN;
 
     /**
+     * @brief The value that getValue() returns once the sets queued during a render (setValue()) are set, on any
+     * thread: the value of the last set queued for that dimension, if any, else getValue(), or, for an animated
+     * dimension whose keys the render's edits all removed, its value without animation (getRawValue(), clamped). On the
+     * main thread, getValue() reads the GUI value, which has the sets queued on the main thread but not those queued by
+     * another thread (a Python callback, a plug-in's render, a save from another thread). A project save writes it, in
+     * both formats, and computes from it the file paths that follow the project's folder
+     * (NodeCollection::fixRelativeFilePaths(), fixPathName()): the render to disk of a node, or a node that a Viewer
+     * renders, keeps their values queued while the save runs (#3143). Not for an animated dimension, nor one with an
+     * expression or a link, whose value is that of getValue(), except the one whose keys the render's edits all removed
+     * (getCurveWithQueuedKeys()).
+     **/
+    T getValueWithQueuedSets(int dimension) WARN_UNUSED_RETURN;
+
+    /**
+     * @brief The curve of the dimension (view 0, its own, not its master's) as it will be once the render that queued
+     * keys on it ends: a copy with the keys queued by setValueAtTime() and setKeyFrame() during the render (on any
+     * thread) and the edits of the GUI curve during the render (keys moved, removed, interpolations changed on the
+     * main thread, cloneGuiCurvesIfNeeded()); the curve itself if there are none. A project save writes it, in both
+     * formats.
+     **/
+    virtual CurvePtr getCurveWithQueuedKeys(int dimension) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    /**
+     * @brief Forgets the keys queued on the dimension at time (within NATRON_CURVE_X_SPACING_EPSILON) during a render
+     * (those of getCurveWithQueuedKeys()), but not those on the GUI curve, which a deletion edits during a render: a key
+     * deleted on the internal curve while the render runs (without a GUI, e.g. in NatronRenderer) doesn't come back
+     * when it ends. A deleted key that was only queued was never applied: its deletion changes no value, and the
+     * holder (the plug-in's instanceChanged) is not told of it.
+     **/
+    virtual void removeQueuedKeyFrames(int dimension, double time) OVERRIDE FINAL;
+
+    /**
      * @brief Get Default values
      **/
     std::vector<T> getDefaultValues_mt_safe() const WARN_UNUSED_RETURN;
@@ -2504,6 +2630,7 @@ public:
     ///Cannot be overloaded by KnobHelper as it requires setValueAtTime
     virtual bool onKeyFrameSet(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
     virtual bool onKeyFrameSet(double time, ViewSpec view, const KeyFrame& key, int dimension) OVERRIDE FINAL;
+    virtual KeyFrame keyFrameForSetKey(double time, ViewSpec view, int dimension) OVERRIDE FINAL;
 
     ///Cannot be overloaded by KnobHelper as it requires setValue
     virtual void onTimeChanged(bool isPlayback, double time) OVERRIDE FINAL;
@@ -2692,7 +2819,7 @@ public:
     {
         Knob<T>* const _knob;
 
-public:
+    public:
         explicit LoadedValuesScope(Knob<T>* knob)
             : _knob(knob)
         {
@@ -2712,7 +2839,7 @@ private:
     struct QueuedSetValuePrivate;
     class QueuedSetValue
     {
-public:
+    public:
         QueuedSetValue(ViewSpec view,
                        int dimension,
                        const T& value,
@@ -2755,7 +2882,11 @@ public:
         bool isLoadedValue() const;
         void setLoadedValue();
 
-private:
+        // set in a KnobHolder::UnchangedValuesScope
+        bool isUnchangedValue() const;
+        void setUnchangedValue();
+
+    private:
         std::unique_ptr<QueuedSetValuePrivate> _imp;
     };
 
@@ -2764,7 +2895,7 @@ private:
     class QueuedSetValueAtTime
         : public QueuedSetValue
     {
-public:
+    public:
         QueuedSetValueAtTime(double time,
                              ViewSpec view,
                              int dimension,
@@ -2783,7 +2914,7 @@ public:
 
         double time() const { return _time; };
 
-private:
+    private:
         double _time;
     };
 
@@ -2803,7 +2934,7 @@ private:
 
     struct DefaultValue
     {
-        T initialValue,value;
+        T initialValue, value;
         bool defaultValueSet;
     };
     std::vector<DefaultValue> _defaultValues;
@@ -2930,9 +3061,9 @@ private:
 class KnobHolder
     : public QObject
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
     friend class RecursionLevelRAII;
     struct KnobHolderPrivate;
@@ -3000,23 +3131,23 @@ public:
     template <typename TYPE>
     std::shared_ptr<TYPE> getKnobByNameAndType(const std::string & name) const
     {
-        const KnobsVec& knobs = getKnobs();
-
-        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-            if ( (*it)->getName() == name ) {
-                std::shared_ptr<TYPE> isType = std::dynamic_pointer_cast<TYPE>(*it);
-                if (isType) {
-                    return isType;
-                }
-                break;
-            }
-        }
-
-        return std::shared_ptr<TYPE>();
+        // the first knob of that name (getKnobByName(), which finds it without a pass over the knobs), if a TYPE
+        return std::dynamic_pointer_cast<TYPE>( getKnobByName(name) );
     }
 
     const std::vector<KnobIPtr> & getKnobs() const WARN_UNUSED_RETURN;
     std::vector<KnobIPtr>  getKnobs_mt_safe() const WARN_UNUSED_RETURN;
+    // The number of knobs that getKnobs_mt_safe() copied, in all the holders, since the start of the process
+    // (thread-safe): the tests check with it that an edit of a parameter doesn't copy all the knobs of its holder
+    static unsigned long long knobsCopied();
+    // The parametric knobs of the holder, and its knobs with a custom interact (KnobI::getCustomInteract()), in their
+    // order; found again only after the knobs or an interact changed (getKnobsWithCustomInteract(): main thread)
+    std::vector<KnobParametricPtr> getParametricKnobs() const WARN_UNUSED_RETURN;
+    KnobsVec getKnobsWithCustomInteract() const WARN_UNUSED_RETURN;
+    // A knob of the holder got a custom interact (KnobHelper::setCustomInteract() tells the knob's holder; the effect
+    // that creates the interact tells itself, if it lists the knob without holding it). The list may keep a knob whose
+    // interact was removed: its interact is read each time.
+    void onKnobCustomInteractChanged();
 
     void refreshAfterTimeChange(bool isPlayback, double time);
 
@@ -3129,19 +3260,21 @@ public:
     bool isDequeueingValuesSet() const;
 
     /**
-     * @brief While it exists, the changes of the knob are those of values that a render queued and that leave the
-     * project as it was (Knob<T>::dequeueValuesSet()): they are evaluated (the plug-in is told, the node hash changes)
-     * but don't mark the project modified (endChanges()). The changes of the other knobs, e.g. those that the
-     * plug-in or a Python callback makes in response, still do. Main thread only.
+     * @brief While it exists, the changes of the knob that this thread makes leave the project as it was: values that a
+     * render queued (Knob<T>::dequeueValuesSet()), or the project's folder and the file paths relative to it, which a
+     * save changes (ProjectPrivate::autoSetProjectDirectory()). They are evaluated (the plug-in is told, the node hash
+     * changes) but don't mark the project modified (endChanges()), also when they are handled later: made on another
+     * thread than the main one, or queued during a render. The changes of the other knobs, e.g. those that the plug-in
+     * or a Python callback makes in response, still do.
      **/
     class UnchangedValuesScope
     {
-        KnobHolder* const _holder;
-        const KnobI* const _knob;
-
-public:
-        UnchangedValuesScope(KnobHolder* holder, const KnobI* knob);
+    public:
+        explicit UnchangedValuesScope(const KnobI* knob);
         ~UnchangedValuesScope();
+
+        // whether this thread is in such a scope of the knob
+        static bool contains(const KnobI* knob);
 
         UnchangedValuesScope(const UnchangedValuesScope&) = delete;
         UnchangedValuesScope& operator=(const UnchangedValuesScope&) = delete;
@@ -3273,7 +3406,7 @@ public:
     static unsigned long long getExpressionDependenciesHoldersWalkedCount();
     static unsigned long long getExpressionDependenciesKnobsWalkedCount();
 
-    
+
 protected:
 
     //////////////////////////////////////////////////////////////////////////////////////////
@@ -3422,6 +3555,8 @@ public:
 
     void insertKnob(int idx, const KnobIPtr& k);
     void removeKnobFromList(const KnobI* knob);
+    // KnobHelper::setName() renamed knob, one of the knobs of the holder or not yet, from oldName
+    void onKnobRenamed(const KnobI* knob, const std::string& oldName);
 
     // Keeps knob alive until this holder is destroyed, after it was removed from another holder's list or deleted
     // (e.g. a parameter of a Read node's decoder, which the renders of the decoder read until they end). Main thread.
@@ -3461,7 +3596,7 @@ public:
      * @brief Return a list of all the internal pages which were created by the user
      **/
     void getUserPages(std::list<KnobPage*>& userPages) const;
-    
+
 protected:
 
 
@@ -3509,8 +3644,9 @@ protected:
     }
 
     // marksProjectModified: the change is one of the project (not only of values that leave it as it was, see
-    // UnchangedValuesScope, or of the knobs that follow a link or an expression, whose saved state is the link)
-    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* /*knob*/, bool /*marksProjectModified*/) {}
+    // UnchangedValuesScope, or of the knobs that follow a link or an expression, whose saved state is the link).
+    // hasNewValues: the same, but also true for the knobs that follow a link or an expression
+    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* /*knob*/, bool /*marksProjectModified*/, bool /*hasNewValues*/) {}
 
     /**
      * @brief Called when the knobHolder is made slave or unslaved.
@@ -3702,12 +3838,13 @@ public:
  * change, reported with them (an operation that sets values and keys, whose key functions take other reasons and views,
  * e.g. the undo of a value edit on an animated knob).
  * A change made while the knob's changes are reported (e.g. the plug-in corrects the value in its handler) is reported
- * at once. Inside another one for the same knob, it does nothing. As KnobChanges_RAII, it must be ended on the thread
- * that made it, and the reports run in the destructor (C.36, C.37). The collectors of a thread nest: they must end in
- * the reverse order of their construction (LIFO), as scoped objects do. The handlers must not throw, as for
- * KnobChanges_RAII. If one does in an explicit end(), the exception leaves the collector ended, with its knob's
- * recursion level restored (E.6); the changes not reported yet are lost, and the writer's own beginChanges() bracket
- * is not ended. A throw while the destructor reports terminates (the destructor is noexcept): the writers call end().
+ * at once. Inside another one for the same knob, it does nothing, except mark its own writes if that one has ended its
+ * writes (endWrites()). As KnobChanges_RAII, it must be ended on the thread that made it, and the reports run in the
+ * destructor (C.36, C.37). The collectors of a thread nest: they must end in the reverse order of their construction
+ * (LIFO), as scoped objects do. The handlers must not throw, as for KnobChanges_RAII. If one does in an explicit end(),
+ * the exception leaves the collector ended, with its knob's recursion level restored (E.6); the changes not reported
+ * yet are lost, and the writer's own beginChanges() bracket is not ended. A throw while the destructor reports
+ * terminates (the destructor is noexcept): the writers call end().
  * The changes are reported as Knob<T>::setValue() reports them: under the KnobHolder::ValueChangesRecorder that was
  * current when they were collected (a recorded change wins over one that setValue() does not record, e.g. the static
  * value of an animated dimension while a project loads), and, if a change was collected inside a setValue(), with the
@@ -3733,6 +3870,14 @@ public:
 
     void end();
 
+    // The knob's values are all set: its writes are no longer marked for readDimensionsAsOne(), so that another thread
+    // reads them at once, while the changes are still collected and reported at end(). A later write of the knob by
+    // this thread is still collected; one made through a KnobDimensionsChange_RAII of its own (Knob<T>::setValues(),
+    // e.g. by the handler of another knob's change reported before this one ends) is marked by that one. For a writer
+    // of many knobs that reports all their changes at its end, e.g. the undo of a plug-in's edit of many parameters,
+    // whose readers would otherwise wait for the whole writer.
+    void endWrites();
+
     // For KnobHelper and Knob<T>: collect the value change of a dimension (KnobHelper::evaluateValueChange()), or
     // the knobChanged handler call of a change queued while the holder can't take it (Knob<T>::setValue()), if a
     // KnobDimensionsChange_RAII of this thread collects the changes of the knob. They return false if the caller
@@ -3756,6 +3901,8 @@ private:
     void reportQueued();
 
     KnobHelper* _knob; // null once ended normally, or if another one collects the changes of the knob
+    // the knob whose writes it marks while another one, which has ended its writes (endWrites()), collects its changes
+    KnobHelper* _marksOnly;
     KnobDimensionsChange_RAII* _previous;
     bool _ended; // end() was called: the destructor does not call it again, also if it threw
     bool _reporting;
@@ -3773,6 +3920,47 @@ private:
     ViewSpec _queuedView;
     ValueChangedReasonEnum _queuedReason;
     KnobHolder::ValueChanges* _queuedRecording;
+};
+
+/**
+ * @brief The value changes of several knobs that a writer sets one after the other, e.g. the undo or the redo of an
+ * edit of many parameters: each knob's are one change (KnobDimensionsChange_RAII, with the time, view and reason given
+ * for it), and all are reported once all the knobs are set (end(), or at the latest the destructor), in the reverse
+ * order of the knobs. Each knob's collector is made at its own turn (Writes), and its writes are marked for the readers
+ * on other threads (KnobHelper::readDimensionsAsOne()) only while its own values are set: a reader of a knob waits
+ * neither for the knobs set before it nor for the reports at the end. Same thread rules as KnobDimensionsChange_RAII.
+ **/
+class KnobDimensionsChanges
+{
+public:
+    // In the writer's loop over the knobs: collects the changes of knob, whose values are set in its scope, and marks
+    // its writes until the end of the scope. Does nothing if changes is null.
+    class Writes
+    {
+    public:
+        Writes(KnobDimensionsChanges* changes, const KnobIPtr& knob, double time, ViewSpec view,
+               ValueChangedReasonEnum reason);
+        ~Writes();
+
+        Writes(const Writes&) = delete;
+        Writes& operator=(const Writes&) = delete;
+
+    private:
+        KnobDimensionsChange_RAII* const _collector;
+    };
+
+    KnobDimensionsChanges() = default;
+    ~KnobDimensionsChanges();
+
+    KnobDimensionsChanges(const KnobDimensionsChanges&) = delete;
+    KnobDimensionsChanges& operator=(const KnobDimensionsChanges&) = delete;
+
+    void end();
+
+private:
+    KnobDimensionsChange_RAII* add(const KnobIPtr& knob, double time, ViewSpec view, ValueChangedReasonEnum reason);
+
+    std::vector<std::unique_ptr<KnobDimensionsChange_RAII>> _changes;
 };
 
 class InitializeKnobsFlag_RAII
@@ -3805,7 +3993,7 @@ public:
     }
 
     NamedKnobHolder(const NamedKnobHolder& other)
-    : KnobHolder(other)
+        : KnobHolder(other)
     {
     }
 
@@ -3822,7 +4010,7 @@ public:
 
 template<typename K>
 std::shared_ptr<K> KnobHolder::createKnob(const std::string &label,
-                                            int dimension) const
+                                          int dimension) const
 {
     return AppManager::createKnob<K>(this, label, dimension);
 }

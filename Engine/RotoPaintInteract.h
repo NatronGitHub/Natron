@@ -192,6 +192,10 @@ NATRON_NAMESPACE_ENTER
 #define kRotoUIParamRightClickMenuActionRemoveItemsFeather "removeItemsFeatherAction"
 #define kRotoUIParamRightClickMenuActionRemoveItemsFeatherLabel "Remove Selected item(s) Feather"
 
+#define kRotoUIParamRightClickMenuActionReverseItemsFeather "reverseItemsFeatherAction"
+#define kRotoUIParamRightClickMenuActionReverseItemsFeatherLabel "Reverse Selected Item(s) Feather"
+#define kRotoUIParamRightClickMenuActionReverseItemsFeatherHint "Moves all the feather points of the selected shapes to the other side of the shape: a feather outside the shape goes inside, and the reverse. The Feather parameter of the shapes changes sign, at each of its keyframes, unless an expression or a link gives its value."
+
 #define kRotoUIParamRightClickMenuActionWidenRibbon "widenRibbonAction"
 #define kRotoUIParamRightClickMenuActionWidenRibbonLabel "Widen Ribbon at Selected Point(s)"
 #define kRotoUIParamRightClickMenuActionWidenRibbonHint "Multiplies the width of the ribbon of an open shape at the selected points by 1.25."
@@ -624,6 +628,7 @@ public:
     KnobButtonWPtr cuspItemMenuAction;
     KnobButtonWPtr smoothItemMenuAction;
     KnobButtonWPtr removeItemFeatherMenuAction;
+    KnobButtonWPtr reverseItemFeatherMenuAction;
     KnobButtonWPtr widenRibbonMenuAction, narrowRibbonMenuAction;
     KnobButtonWPtr nudgeLeftMenuAction, nudgeRightMenuAction, nudgeBottomMenuAction, nudgeTopMenuAction;
 
@@ -827,7 +832,13 @@ public:
     // multiplies the width of the ribbon at the selected points of open shapes by factor (an undo step); false if no
     // selected point is on an open shape
     bool scaleRibbonWidthOfSelectedPoints(double factor);
+    // the selected closed shapes (an open one has no feather points), or those of the selected points, each once, without
+    // the locked ones
+    std::list<BezierPtr> getSelectedUnlockedClosedCurves() const;
     bool removeFeatherForSelectedCurve();
+    // reverses the feather of the selected shapes, or of those of the selected points: their feather points and their
+    // Feather parameter (an undo step); false if that changes none of them
+    bool reverseFeatherOfSelectedCurves();
     bool lockSelectedCurves();
 
 

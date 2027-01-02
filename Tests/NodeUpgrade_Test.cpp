@@ -33,7 +33,10 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <list>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -88,6 +91,13 @@ doubleKnob(const NodePtr& node,
            const std::string& name)
 {
     return std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName(name) );
+}
+
+KnobBoolPtr
+boolKnob(const NodePtr& node,
+         const std::string& name)
+{
+    return std::dynamic_pointer_cast<KnobBool>( node->getKnobByName(name) );
 }
 
 bool
@@ -200,18 +210,48 @@ TEST(NodeUpgrade, UpgradesParamsLinksAndConnections)
     EXPECT_TRUE( result.linksNotRestored.empty() ) << join(result.linksNotRestored);
     // changedDefault has an expression: it is not at its default; slightlyChangedDefault is, and its defaults differ
     // past their sixth digit, so they are given with all their digits
-    EXPECT_EQ( (std::vector<std::string> { "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)" }), result.defaultsChanged );
+    EXPECT_EQ( (std::vector<std::string> { "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)",
+                                           "menuChangedDefault (a in version 1, b in version 2)"
+                                         }), result.defaultsChanged );
+    // it keeps the old default as its value, so that the node renders as before, and has the new default
+    const KnobDoublePtr slightlyChanged = doubleKnob(upgraded, "slightlyChangedDefault");
+    EXPECT_EQ( 0.5, slightlyChanged->getValue(0) );
+    EXPECT_EQ( 0.5000000001, slightlyChanged->getDefaultValue(0) );
+    EXPECT_TRUE( slightlyChanged->hasModifications() );
+    const KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( upgraded->getKnobByName("menuChangedDefault") );
+    ASSERT_TRUE( bool(menu) );
+    EXPECT_EQ( "a", menu->getActiveEntry().id );
+    EXPECT_EQ( 1, menu->getDefaultValue(0) );
+    // a menu whose old default option the new version lacks keeps the new default, as a value not carried over
+    const KnobChoicePtr lostDefault = std::dynamic_pointer_cast<KnobChoice>( upgraded->getKnobByName("menuLostDefault") );
+    ASSERT_TRUE( bool(lostDefault) );
+    EXPECT_EQ( "a", lostDefault->getActiveEntry().id );
+    EXPECT_FALSE( lostDefault->hasModifications() );
+    // a menu without options yet (filled from the inputs) keeps the old default option, until its plug-in adds it; it
+    // is not reported (the defaults changed above), since its new default is not known yet
+    const KnobChoicePtr filledLater = std::dynamic_pointer_cast<KnobChoice>( upgraded->getKnobByName("menuFilledLater") );
+    ASSERT_TRUE( bool(filledLater) );
+    EXPECT_EQ( "b", filledLater->getActiveEntry().id );
 
     // the report: the parameters not carried over (at their defaults or not), the new one
-    EXPECT_EQ( 3U, result.paramsNotCarriedOver.size() ) << join(result.paramsNotCarriedOver);
+    EXPECT_EQ( 4U, result.paramsNotCarriedOver.size() ) << join(result.paramsNotCarriedOver);
+    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "menuLostDefault (its default option c is not in version 2, at its default)") )
+            << join(result.paramsNotCarriedOver);
     EXPECT_TRUE( contains(result.paramsNotCarriedOver, "onlyInMajor1 (not in version 2)") ) << join(result.paramsNotCarriedOver);
-    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "typeChanged (type Double in version 2, Int in version 1)") ) << join(result.paramsNotCarriedOver);
-    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "dimensionsChanged (2 dimensions in version 2, 1 in version 1, at its default)") ) << join(result.paramsNotCarriedOver);
+    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "dimensionsChanged (1 in version 1, 2 dimensions in version 2, at its default)") ) << join(result.paramsNotCarriedOver);
+    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "stringToDouble (type String in version 1, Double in version 2: its values can't be converted, at its default)") )
+            << join(result.paramsNotCarriedOver);
+    // the integer of major 1 is a double in major 2 (NodeUpgrade.ConvertsValuesToNewTypes)
+    EXPECT_EQ( (std::vector<std::string> { "typeChanged (Int in version 1, Double in version 2)" }), result.paramsConverted );
+    EXPECT_EQ( 4., doubleKnob(upgraded, "typeChanged")->getValue(0) );
     EXPECT_EQ( (std::vector<std::string> { "newInMajor2" }), result.newParams );
     EXPECT_EQ( "old (Majors, net.natron.test.Majors): upgraded from version 1 to version 2.\n"
-               "    Parameters not carried over: onlyInMajor1 (not in version 2); typeChanged (type Double in version 2, Int in version 1); dimensionsChanged (2 dimensions in version 2, 1 in version 1, at its default)\n"
+               "    Parameters not carried over: onlyInMajor1 (not in version 2); dimensionsChanged (1 in version 1, 2 dimensions in version 2, at its default); "
+               "menuLostDefault (its default option c is not in version 2, at its default); "
+               "stringToDouble (type String in version 1, Double in version 2: its values can't be converted, at its default)\n"
+               "    Parameters converted to another type: typeChanged (Int in version 1, Double in version 2)\n"
                "    New parameters, at their defaults: newInMajor2\n"
-               "    Defaults changed: slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)\n"
+               "    Defaults changed, old values kept: slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2); menuChangedDefault (a in version 1, b in version 2)\n"
                "    Inputs not reconnected: Spare (src)",
                describeNodeUpgrade(result).toStdString() );
     EXPECT_TRUE( project->getNodesWithNewerMajors().empty() );
@@ -229,11 +269,220 @@ TEST(NodeUpgrade, UpgradesParamsLinksAndConnections)
     EXPECT_EQ( 2, loaded->getMajorVersion() );
     EXPECT_EQ( 8., doubleKnob(loaded, "shared")->getValueAtTime(11, 0) );
     EXPECT_EQ( 9., doubleKnob(loaded, "changedDefault")->getValueAtTime(11, 0) );
+    EXPECT_EQ( 0.5, doubleKnob(loaded, "slightlyChangedDefault")->getValue(0) );
+    EXPECT_EQ( 4., doubleKnob(loaded, "typeChanged")->getValue(0) );
+    EXPECT_EQ( "a", std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("menuChangedDefault") )->getActiveEntry().id );
+    EXPECT_EQ( "b", std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("menuFilledLater") )->getActiveEntry().id );
     const NodePtr loadedLinker = project->getNodeByName("linker");
     ASSERT_TRUE( bool(loadedLinker) );
     EXPECT_EQ( doubleKnob(loaded, "shared"), loadedLinker->getKnobByName("shared")->getMaster(0).second );
     EXPECT_EQ( 16., doubleKnob(loadedLinker, "changedDefault")->getValueAtTime(11, 0) );
     EXPECT_EQ( loaded, project->getNodeByName("down")->getInput(0) );
+}
+
+// The values of the parameters that change their types are converted: an integer to a double, with its animation and
+// its expression; a double to an integer, rounded; a checkbox to a menu of two options. A string can't become a double:
+// it is listed, with its value, which the new node doesn't have.
+TEST(NodeUpgrade, ConvertsValuesToNewTypes)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr animated = createNamed(kNatronTestPluginMajors, 1, project, "animated");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    ASSERT_TRUE(animated && old);
+    const KnobIntPtr typeChanged = std::dynamic_pointer_cast<KnobInt>( animated->getKnobByName("typeChanged") );
+    ASSERT_TRUE( bool(typeChanged) );
+    typeChanged->setValueAtTime(1, 2, ViewSpec::all(), 0);
+    typeChanged->setValueAtTime(11, 7, ViewSpec::all(), 0);
+    doubleKnob(animated, "doubleToInt")->setExpression(0, "animated.shared.get() + 2", false, true);
+    std::dynamic_pointer_cast<KnobInt>( old->getKnobByName("typeChanged") )->setValue(5);
+    doubleKnob(old, "doubleToInt")->setValue(2.6);
+    boolKnob(old, "checkboxToMenu")->setValue(true);
+    std::dynamic_pointer_cast<KnobString>( old->getKnobByName("stringToDouble") )->setValue("text");
+
+    const NodeUpgradeResult result = upgradeNodeToLatestMajor(old);
+    ASSERT_TRUE(result.upgraded) << describeNodeUpgrade(result).toStdString();
+    const NodePtr upgraded = result.node.lock();
+    ASSERT_TRUE( bool(upgraded) );
+    EXPECT_EQ( 5., doubleKnob(upgraded, "typeChanged")->getValue(0) );
+    const KnobIntPtr doubleToInt = std::dynamic_pointer_cast<KnobInt>( upgraded->getKnobByName("doubleToInt") );
+    ASSERT_TRUE( bool(doubleToInt) );
+    EXPECT_EQ( 3, doubleToInt->getValue(0) );
+    const KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( upgraded->getKnobByName("checkboxToMenu") );
+    ASSERT_TRUE( bool(menu) );
+    EXPECT_EQ( "on", menu->getActiveEntry().id );
+    EXPECT_EQ( 0., doubleKnob(upgraded, "stringToDouble")->getValue(0) );
+    EXPECT_EQ( (std::vector<std::string> { "typeChanged (Int in version 1, Double in version 2)",
+                                           "doubleToInt (Double in version 1, Int in version 2, rounded)",
+                                           "checkboxToMenu (Bool in version 1, Choice in version 2)"
+                                         }), result.paramsConverted );
+    EXPECT_TRUE( contains(result.paramsNotCarriedOver, "stringToDouble (type String in version 1, Double in version 2: its values can't be converted)") )
+            << join(result.paramsNotCarriedOver);
+    EXPECT_NE( std::string::npos, describeNodeUpgrade(result).toStdString().find("\n    Parameters converted to another type: typeChanged (Int in version 1, Double in version 2); ") )
+            << describeNodeUpgrade(result).toStdString();
+
+    // the animation, and the expression, which names the node
+    const NodeUpgradeResult animatedResult = upgradeNodeToLatestMajor(animated);
+    ASSERT_TRUE(animatedResult.upgraded) << describeNodeUpgrade(animatedResult).toStdString();
+    const NodePtr animatedUpgraded = animatedResult.node.lock();
+    ASSERT_TRUE( bool(animatedUpgraded) );
+    const KnobDoublePtr animatedTypeChanged = doubleKnob(animatedUpgraded, "typeChanged");
+    EXPECT_EQ( 2, animatedTypeChanged->getKeyFramesCount(ViewSpec::current(), 0) );
+    EXPECT_EQ( 2., animatedTypeChanged->getValueAtTime(1, 0) );
+    EXPECT_EQ( 7., animatedTypeChanged->getValueAtTime(11, 0) );
+    const KnobIntPtr animatedDoubleToInt = std::dynamic_pointer_cast<KnobInt>( animatedUpgraded->getKnobByName("doubleToInt") );
+    ASSERT_TRUE( bool(animatedDoubleToInt) );
+    EXPECT_EQ( "animated.shared.get() + 2", animatedDoubleToInt->getExpression(0) );
+    std::string error;
+    EXPECT_TRUE( animatedDoubleToInt->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 2, animatedDoubleToInt->getValue(0) );
+    EXPECT_TRUE( animatedResult.linksNotRestored.empty() ) << join(animatedResult.linksNotRestored);
+
+    // saved and loaded again
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("converted.ntp"), &savedPath, eProjectFileFormatText) );
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("converted.ntp") ) );
+    const NodePtr loaded = project->getNodeByName("old");
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( 5., doubleKnob(loaded, "typeChanged")->getValue(0) );
+    EXPECT_EQ( 3, std::dynamic_pointer_cast<KnobInt>( loaded->getKnobByName("doubleToInt") )->getValue(0) );
+    EXPECT_EQ( "on", std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("checkboxToMenu") )->getActiveEntry().id );
+    const NodePtr loadedAnimated = project->getNodeByName("animated");
+    ASSERT_TRUE( bool(loadedAnimated) );
+    EXPECT_EQ( 7., doubleKnob(loadedAnimated, "typeChanged")->getValueAtTime(11, 0) );
+}
+
+// The keyframes of a double that becomes an integer are rounded (and reported so); a NaN, which the old node reads as
+// the parameter's maximum (Knob::clampToMinMax()), converts as that value does, clamped to the integer range; a link
+// of the converted parameter to a parameter of the old type is restored (a number reads a number of another type), but
+// a link of another node's parameter to it is not, and is reported
+TEST(NodeUpgrade, ConvertsKeyframesNaNsAndOwnLinks)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr keys = createNamed(kNatronTestPluginMajors, 1, project, "keys");
+    const NodePtr nan = createNamed(kNatronTestPluginMajors, 1, project, "nan");
+    const NodePtr linked = createNamed(kNatronTestPluginMajors, 1, project, "linked");
+    const NodePtr src = createNamed(kNatronTestPluginMajors, 2, project, "src");
+    const NodePtr reader = createNamed(kNatronTestPluginMajors, 2, project, "reader");
+    ASSERT_TRUE(keys && nan && linked && src && reader);
+    const KnobDoublePtr keyed = doubleKnob(keys, "doubleToInt");
+    keyed->setValueAtTime(1, 2.4, ViewSpec::all(), 0);
+    keyed->setValueAtTime(5, 3.5, ViewSpec::all(), 0);
+    doubleKnob(nan, "doubleToInt")->setValue( std::numeric_limits<double>::quiet_NaN() );
+    const double nanRead = doubleKnob(nan, "doubleToInt")->getValue(0);
+    ASSERT_TRUE( std::isfinite(nanRead) ) << nanRead;
+    const int nanConverted = static_cast<int>( std::round( std::max( std::min( nanRead, static_cast<double>( std::numeric_limits<int>::max() ) ),
+                                                                     static_cast<double>( std::numeric_limits<int>::min() ) ) ) );
+    ASSERT_TRUE( doubleKnob(linked, "doubleToInt")->slaveTo(0, doubleKnob(src, "shared"), 0) );
+    ASSERT_TRUE( doubleKnob(reader, "shared")->slaveTo(0, doubleKnob(linked, "doubleToInt"), 0) );
+
+    const NodeUpgradeResult keysResult = upgradeNodeToLatestMajor(keys);
+    ASSERT_TRUE(keysResult.upgraded) << describeNodeUpgrade(keysResult).toStdString();
+    const KnobIntPtr keyedInt = std::dynamic_pointer_cast<KnobInt>( keysResult.node.lock()->getKnobByName("doubleToInt") );
+    ASSERT_TRUE( bool(keyedInt) );
+    EXPECT_EQ( 2, keyedInt->getKeyFramesCount(ViewSpec::current(), 0) );
+    EXPECT_EQ( 2, keyedInt->getValueAtTime(1, 0) );
+    EXPECT_EQ( 4, keyedInt->getValueAtTime(5, 0) );
+    EXPECT_EQ( (std::vector<std::string> { "doubleToInt (Double in version 1, Int in version 2, rounded)" }), keysResult.paramsConverted );
+
+    const NodeUpgradeResult nanResult = upgradeNodeToLatestMajor(nan);
+    ASSERT_TRUE(nanResult.upgraded) << describeNodeUpgrade(nanResult).toStdString();
+    EXPECT_EQ( nanConverted, std::dynamic_pointer_cast<KnobInt>( nanResult.node.lock()->getKnobByName("doubleToInt") )->getValue(0) );
+    EXPECT_EQ( (std::vector<std::string> { (nanConverted == nanRead) ? "doubleToInt (Double in version 1, Int in version 2)"
+                                           : "doubleToInt (Double in version 1, Int in version 2, rounded)"
+                                         }), nanResult.paramsConverted );
+
+    const NodeUpgradeResult linkedResult = upgradeNodeToLatestMajor(linked);
+    ASSERT_TRUE(linkedResult.upgraded) << describeNodeUpgrade(linkedResult).toStdString();
+    const NodePtr linkedUpgraded = linkedResult.node.lock();
+    const KnobIntPtr linkedInt = std::dynamic_pointer_cast<KnobInt>( linkedUpgraded->getKnobByName("doubleToInt") );
+    ASSERT_TRUE( bool(linkedInt) );
+    EXPECT_EQ( doubleKnob(src, "shared"), linkedInt->getMaster(0).second );
+    EXPECT_FALSE( doubleKnob(reader, "shared")->getMaster(0).second );
+    EXPECT_EQ( (std::vector<std::string> { "reader.shared: its link to linked.doubleToInt doesn't match it in version 2" }),
+               linkedResult.linksNotRestored );
+}
+
+// The upgrade connects the new node, and connects the nodes downstream to it, as a paste does: their plug-ins are told
+// of their inputs as after a project load, not as of inputs that the user connects, where a plug-in sets parameters
+// from its input (major 2 sets centre, as Transform centres itself on its input) and replaced the values carried over;
+// premult, left at its default with premultChanged unset, as a project of Natron 2.0 has (Un)premult of Grade, is kept
+// too, where major 2 sets it from the input as the colour plug-ins of SupportExt do
+TEST(NodeUpgrade, ReconnectionKeepsTheValuesCarriedOver)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr src = createNamed(kNatronTestPluginMajors, 2, project, "src");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    const NodePtr down = createNamed(kNatronTestPluginMajors, 2, project, "down");
+    ASSERT_TRUE(src && old && down);
+    ASSERT_TRUE( old->connectInput(src, 0) );
+    ASSERT_TRUE( down->connectInput(old, 0) );
+    // what the user's connection does
+    EXPECT_EQ( 100., doubleKnob(down, "centre")->getValue(0) );
+    EXPECT_TRUE( boolKnob(down, "premult")->getValue(0) );
+    EXPECT_FALSE( boolKnob(old, "premult")->getValue(0) );
+    doubleKnob(old, "centre")->setValue(5.);
+    doubleKnob(down, "centre")->setValue(7.);
+
+    const NodeUpgradeResult result = upgradeNodeToLatestMajor(old);
+    ASSERT_TRUE(result.upgraded) << describeNodeUpgrade(result).toStdString();
+    const NodePtr upgraded = result.node.lock();
+    ASSERT_TRUE( bool(upgraded) );
+    EXPECT_EQ( src, upgraded->getInput(0) );
+    EXPECT_EQ( upgraded, down->getInput(0) );
+    EXPECT_EQ( 5., doubleKnob(upgraded, "centre")->getValue(0) );
+    EXPECT_FALSE( boolKnob(upgraded, "premult")->getValue(0) );
+    EXPECT_EQ( 7., doubleKnob(down, "centre")->getValue(0) );
+
+    // and so does an upgrade of all the nodes
+    const NodePtr other = createNamed(kNatronTestPluginMajors, 1, project, "other");
+    ASSERT_TRUE(other);
+    ASSERT_TRUE( other->connectInput(src, 0) );
+    doubleKnob(other, "centre")->setValue(3.);
+    const std::list<NodeUpgradeResult> results = upgradeNodesToLatestMajors(project);
+    ASSERT_EQ( 1U, results.size() );
+    ASSERT_TRUE( results.front().upgraded ) << describeNodeUpgrade( results.front() ).toStdString();
+    EXPECT_EQ( 3., doubleKnob(project->getNodeByName("other"), "centre")->getValue(0) );
+    EXPECT_FALSE( boolKnob(project->getNodeByName("other"), "premult")->getValue(0) );
+
+    // and so does an upgrade inside an enclosing node tree creation (a Python project's script that upgrades nodes),
+    // which tells the nodes once it ends
+    const NodePtr nested = createNamed(kNatronTestPluginMajors, 1, project, "nested");
+    ASSERT_TRUE(nested);
+    ASSERT_TRUE( nested->connectInput(src, 0) );
+    doubleKnob(nested, "centre")->setValue(4.);
+    const AppInstancePtr app = appPTR->getTopLevelInstance();
+    {
+        InputsConnectedInNodeTree_RAII inputsConnected( app.get() );
+        {
+            const CreatingNodeTreeFlag_RAII createNodeTree(app);
+            const NodeUpgradeResult nestedResult = upgradeNodeToLatestMajor(nested);
+            ASSERT_TRUE(nestedResult.upgraded) << describeNodeUpgrade(nestedResult).toStdString();
+            EXPECT_TRUE( app->isCreatingNodeTree() );
+        }
+        inputsConnected.keep();
+        project->forceComputeInputDependentDataOnAllTrees();
+    }
+    EXPECT_EQ( 4., doubleKnob(project->getNodeByName("nested"), "centre")->getValue(0) );
+    EXPECT_FALSE( boolKnob(project->getNodeByName("nested"), "premult")->getValue(0) );
 }
 
 // The nodes of the project and of its Groups whose plug-in has a newer major are upgraded, each reported; a node of
@@ -262,16 +511,19 @@ TEST(NodeUpgrade, AllNodesInGroups)
     }
     std::sort( names.begin(), names.end() );
     EXPECT_EQ( (std::vector<std::string> { "group.inner", "top" }), names );
-    // left at its default, changedDefault gets that of major 2, which the report gives with that of major 1
+    // left at its default, changedDefault keeps that of major 1 as its value, and the report gives both defaults
     const std::vector<std::string> expectedDefaults = {
         "changedDefault (1 in version 1, 2 in version 2)",
-        "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)"
+        "slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)",
+        "menuChangedDefault (a in version 1, b in version 2)"
     };
     EXPECT_EQ(expectedDefaults, results.front().defaultsChanged);
-    EXPECT_NE( std::string::npos, describeNodeUpgrade( results.front() ).toStdString().find("\n    Defaults changed: changedDefault (1 in version 1, 2 in version 2)") )
+    EXPECT_NE( std::string::npos, describeNodeUpgrade( results.front() ).toStdString().find("\n    Defaults changed, old values kept: changedDefault (1 in version 1, 2 in version 2)") )
             << describeNodeUpgrade( results.front() ).toStdString();
     const NodePtr inner = collection->getNodeByName("inner");
     ASSERT_TRUE( bool(inner) );
+    EXPECT_EQ( 1., doubleKnob(inner, "changedDefault")->getValue(0) );
+    EXPECT_EQ( 2., doubleKnob(inner, "changedDefault")->getDefaultValue(0) );
     EXPECT_EQ( 2, inner->getMajorVersion() );
     EXPECT_EQ( collection, inner->getGroup() );
     EXPECT_TRUE( project->getNodesWithNewerMajors().empty() );
@@ -376,6 +628,7 @@ TEST(NodeUpgrade, PythonAPI)
         "a = " + app_ + ".createNode('" kNatronTestPluginMajors "', 1)\n"
         "a.setScriptName('a')\n"
         "a.getParam('shared').setValue(5.)\n"
+        "a.getParam('typeChanged').setValue(6)\n"
         "a.createDoubleParam('userParam', 'User param').setValue(4.)\n"
         "assert a.getPluginMajorVersion() == 1\n"
         "report = a.upgradeToLatestVersion()\n"
@@ -387,13 +640,17 @@ TEST(NodeUpgrade, PythonAPI)
         "assert report.getNewParams() == ['newInMajor2'], report.getNewParams()\n"
         "assert 'onlyInMajor1 (not in version 2, at its default)' in report.getParamsNotCarriedOver(), report.getParamsNotCarriedOver()\n"
         "assert report.getDefaultsChanged() == ['changedDefault (1 in version 1, 2 in version 2)',\n"
-        "                                     'slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)'], report.getDefaultsChanged()\n"
+        "                                     'slightlyChangedDefault (0.5 in version 1, 0.5000000001 in version 2)',\n"
+        "                                     'menuChangedDefault (a in version 1, b in version 2)'], report.getDefaultsChanged()\n"
+        "assert report.getParamsConverted() == ['typeChanged (Int in version 1, Double in version 2)'], report.getParamsConverted()\n"
         "assert report.getLinksNotRestored() == []\n"
         "assert report.getInputsNotReconnected() == []\n"
         "new = report.getNode()\n"
         "assert new == " + app_ + ".getNode('a')\n"
         "assert new.getPluginMajorVersion() == 2\n"
         "assert new.getParam('shared').getValue() == 5.\n"
+        "assert new.getParam('changedDefault').getValue() == 1.\n"
+        "assert new.getParam('typeChanged').getValue() == 6.\n"
         "assert new.getParam('userParam').getValue() == 4.\n"
         "again = new.upgradeToLatestVersion()\n"
         "assert not again.isUpgraded() and again.getReason() == '' and again.getNode() == new\n"
@@ -671,7 +928,7 @@ TEST(NodeUpgrade, AliasesFollowTheNewNode)
 // Tracker.
 TEST(NodeUpgrade, TrackerWithDeferredDestroy)
 {
-    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN }, "openfx-misc") ) {
+    if ( !NatronTest::requireTrackerPlugins() ) {
         return;
     }
     const NatronTest::ProjectResetScope reset;
@@ -724,4 +981,671 @@ TEST(NodeUpgrade, TrackerWithDeferredDestroy)
         const EffectInstance* holder = master ? dynamic_cast<const EffectInstance*>( master->getHolder() ) : 0;
         EXPECT_FALSE( holder && (holder->getNode() == upgraded) ) << knob->getName() << " is an alias of the new Tracker";
     }
+}
+
+// The undo of an upgrade (NodeUpgradeUndo, the GUI's command, #2994): the old node itself comes back, with its name,
+// its values, its inputs and outputs, and the link and the expression of another node that read it, and the new node
+// leaves the graph; a redo puts the new node back. When the undo record goes, it destroys the node out of the graph.
+TEST(NodeUpgrade, UndoPutsTheOldNodeBack)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr src = createNamed(kNatronTestPluginMajors, 2, project, "src");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    const NodePtr down = createNamed(kNatronTestPluginMajors, 2, project, "down");
+    const NodePtr linker = createNamed(kNatronTestPluginMajors, 2, project, "linker");
+    ASSERT_TRUE(src && old && down && linker);
+    ASSERT_TRUE( old->connectInput( src, old->getInputNumberFromLabel("Source") ) );
+    ASSERT_TRUE( down->connectInput(old, 0) );
+    const KnobDoublePtr shared = doubleKnob(old, "shared");
+    ASSERT_TRUE( bool(shared) );
+    shared->setValue(3.);
+    doubleKnob(old, "onlyInMajor1")->setValue(5.);
+    ASSERT_TRUE( linker->getKnobByName("shared")->slaveTo(0, shared, 0) );
+    doubleKnob(linker, "changedDefault")->setExpression(0, "old.shared.get() * 2", false, true);
+    const std::size_t nodeCount = project->getNodes().size();
+
+    EXPECT_TRUE( isNodeUpgradable(old) );
+    EXPECT_FALSE( isNodeUpgradable(down) );
+    EXPECT_TRUE( hasUpgradableNodes(project) );
+    NodePtr upgraded;
+    {
+        NodeUpgradeUndo undo;
+        EXPECT_TRUE( undo.empty() );
+        const NodeUpgradeResult result = upgradeNodeToLatestMajor(old, &undo);
+        ASSERT_TRUE(result.upgraded) << result.reason.toStdString();
+        EXPECT_FALSE( undo.empty() );
+        EXPECT_FALSE( undo.isUndone() );
+        upgraded = result.node.lock();
+        ASSERT_TRUE( upgraded && (upgraded != old) );
+        // as without an undo record, except that the old node is kept out of the graph
+        EXPECT_FALSE( old->isActivated() );
+        EXPECT_EQ( upgraded, project->getNodeByName("old") );
+        EXPECT_EQ( upgraded, down->getInput(0) );
+        EXPECT_EQ( doubleKnob(upgraded, "shared"), linker->getKnobByName("shared")->getMaster(0).second );
+        EXPECT_FALSE( hasUpgradableNodes(project) );
+
+        undo.undo();
+        EXPECT_TRUE( undo.isUndone() );
+        EXPECT_TRUE( old->isActivated() );
+        EXPECT_FALSE( upgraded->isActivated() );
+        EXPECT_EQ( old, project->getNodeByName("old") );
+        EXPECT_EQ( "old", old->getScriptName() );
+        EXPECT_EQ( 1, old->getMajorVersion() );
+        EXPECT_EQ( src, old->getInput( old->getInputNumberFromLabel("Source") ) );
+        EXPECT_EQ( old, down->getInput(0) );
+        // the parameter that version 2 lacks keeps its value
+        EXPECT_EQ( 5., doubleKnob(old, "onlyInMajor1")->getValue() );
+        // the link and the expression of the other node read the old node again
+        EXPECT_EQ( shared, linker->getKnobByName("shared")->getMaster(0).second );
+        const KnobDoublePtr linkerExpression = doubleKnob(linker, "changedDefault");
+        std::string error;
+        EXPECT_TRUE( linkerExpression->isExpressionValid(0, &error) ) << error;
+        shared->setValue(4.);
+        EXPECT_EQ( 8., linkerExpression->getValue() );
+        EXPECT_EQ( 4., doubleKnob(linker, "shared")->getValue() );
+        EXPECT_TRUE( isNodeUpgradable(old) );
+
+        undo.redo();
+        EXPECT_FALSE( undo.isUndone() );
+        EXPECT_FALSE( old->isActivated() );
+        EXPECT_TRUE( upgraded->isActivated() );
+        EXPECT_EQ( upgraded, project->getNodeByName("old") );
+        EXPECT_EQ( src, upgraded->getInput( upgraded->getInputNumberFromLabel("Source") ) );
+        EXPECT_EQ( upgraded, down->getInput(0) );
+        EXPECT_EQ( doubleKnob(upgraded, "shared"), linker->getKnobByName("shared")->getMaster(0).second );
+        EXPECT_TRUE( linkerExpression->isExpressionValid(0, &error) ) << error;
+        doubleKnob(upgraded, "shared")->setValue(6.);
+        EXPECT_EQ( 12., linkerExpression->getValue() );
+        // both nodes are in the project, one in the graph
+        EXPECT_EQ( nodeCount + 1, project->getNodes().size() );
+    }
+    // the old node, out of the graph, is destroyed with the undo record
+    EXPECT_EQ( nodeCount, project->getNodes().size() );
+    EXPECT_TRUE( upgraded->isActivated() );
+    EXPECT_EQ( upgraded, project->getNodeByName("old") );
+}
+
+// An expression that reads a node through its inputs fails once the node between them is replaced with one that has no
+// input. The undo of the replacement makes it valid again at once, as the connection of an input does, not only at its
+// next evaluation: until then its parameter is shown as invalid.
+TEST(NodeUpgrade, UndoOfAReplacementMakesAnExpressionThroughTheInputsValid)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr top = createNamed(kNatronTestPluginMajors, 2, project, "top");
+    const NodePtr middle = createNamed(PLUGINID_NATRON_DOT, -1, project, "middle");
+    const NodePtr reader = createNamed(kNatronTestPluginMajors, 2, project, "reader");
+    ASSERT_TRUE(top && middle && reader);
+    ASSERT_TRUE( middle->connectInput(top, 0) && reader->connectInput(middle, 0) );
+    doubleKnob(top, "shared")->setValue(3.);
+    const KnobDoublePtr knob = doubleKnob(reader, "changedDefault");
+    knob->setExpression(0, "thisNode.getInput(0).getInput(0).getParam('shared').get()", false, true);
+    std::string error;
+    ASSERT_TRUE( knob->isExpressionValid(0, &error) ) << error;
+    ASSERT_EQ( 3., knob->getValueAtTime(1.) );
+
+    NodeUpgradeUndo undo;
+    QString reason;
+    const NodePtr replaced = replaceNode(middle, kNatronTestPluginGenerator, -1, &undo, &reason);
+    ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+    ASSERT_EQ( replaced, reader->getInput(0) );
+    ignore_result( knob->getValueAtTime(2.) );
+    EXPECT_FALSE( knob->isExpressionValid(0, &error) );
+
+    undo.undo();
+    ASSERT_EQ( middle, reader->getInput(0) );
+    EXPECT_TRUE( knob->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 3., knob->getValueAtTime(4.) );
+}
+
+// The undo of an upgrade can't connect a reader of the new node to the old one if that closes a cycle: X, the input of
+// the old node, which the new node no longer reads, now reads the new node. X is then disconnected, not left connected
+// to the new node, which leaves the graph.
+TEST(NodeUpgrade, UndoDisconnectsAReaderThatWouldCloseACycle)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr x = createNamed(PLUGINID_NATRON_DOT, -1, project, "x");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    ASSERT_TRUE(x && old);
+    ASSERT_TRUE( old->connectInput(x, 0) );
+
+    NodeUpgradeUndo undo;
+    const NodePtr upgraded = upgradeNodeToLatestMajor(old, &undo).node.lock();
+    ASSERT_TRUE( bool(upgraded) );
+    ASSERT_EQ( 0, upgraded->disconnectInput(0) );
+    ASSERT_TRUE( x->connectInput(upgraded, 0) );
+
+    undo.undo();
+    EXPECT_TRUE( old->isActivated() );
+    EXPECT_EQ( x, old->getInput(0) );
+    EXPECT_FALSE( x->getInput(0) );
+    EXPECT_FALSE( x->getGuiInput(0) );
+    EXPECT_TRUE( upgraded->getGuiOutputs().empty() );
+}
+
+// The undo of the upgrades of a whole project (the "Upgrade All Nodes" button of the report of a load, #2994), a node
+// inside a Group included: the undo puts every old node back, and its destruction after an undo destroys the new ones
+TEST(NodeUpgrade, UndoOfAllUpgrades)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr first = createNamed(kNatronTestPluginMajors, 1, project, "first");
+    const NodePtr second = createNamed(kNatronTestPluginMajors, 1, project, "second");
+    const NodePtr groupNode = createNamed(PLUGINID_NATRON_GROUP, -1, project, "group");
+    ASSERT_TRUE(first && second && groupNode);
+    const NodeCollectionPtr group = std::dynamic_pointer_cast<NodeCollection>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    const NodePtr inner = createNamed(kNatronTestPluginMajors, 1, group, "inner");
+    ASSERT_TRUE(inner);
+    ASSERT_TRUE( second->connectInput(first, 0) );
+    EXPECT_TRUE( hasUpgradableNodes(group) );
+    const std::size_t nodeCount = project->getNodes().size();
+    const std::size_t innerCount = group->getNodes().size();
+
+    std::list<NodeUpgradeResult> results;
+    {
+        NodeUpgradeUndo undo;
+        results = upgradeNodesToLatestMajors(project, &undo);
+        ASSERT_EQ( 3U, results.size() );
+        for (const NodeUpgradeResult& result : results) {
+            EXPECT_TRUE(result.upgraded) << result.nodeName << ": " << result.reason.toStdString();
+        }
+        EXPECT_FALSE( hasUpgradableNodes(project) );
+        EXPECT_EQ( 2, project->getNodeByName("first")->getMajorVersion() );
+        EXPECT_EQ( project->getNodeByName("first"), project->getNodeByName("second")->getInput(0) );
+        EXPECT_EQ( 2, group->getNodeByName("inner")->getMajorVersion() );
+
+        undo.undo();
+        EXPECT_EQ( first, project->getNodeByName("first") );
+        EXPECT_EQ( second, project->getNodeByName("second") );
+        EXPECT_EQ( inner, group->getNodeByName("inner") );
+        EXPECT_EQ( first, second->getInput(0) );
+        EXPECT_TRUE( first->isActivated() && second->isActivated() && inner->isActivated() );
+        EXPECT_TRUE( hasUpgradableNodes(project) );
+
+        // the redo puts every new node back, then the undo the old ones again
+        undo.redo();
+        for (const NodeUpgradeResult& result : results) {
+            const NodePtr node = result.node.lock();
+            ASSERT_TRUE( bool(node) ) << result.nodeName;
+            EXPECT_TRUE( node->isActivated() ) << result.nodeName;
+            EXPECT_EQ( 2, node->getMajorVersion() ) << result.nodeName;
+        }
+        EXPECT_FALSE( first->isActivated() || second->isActivated() || inner->isActivated() );
+        EXPECT_EQ( project->getNodeByName("first"), project->getNodeByName("second")->getInput(0) );
+        EXPECT_EQ( 2, group->getNodeByName("inner")->getMajorVersion() );
+        EXPECT_FALSE( hasUpgradableNodes(project) );
+        undo.undo();
+        EXPECT_EQ( first, project->getNodeByName("first") );
+        EXPECT_EQ( inner, group->getNodeByName("inner") );
+        EXPECT_EQ( first, second->getInput(0) );
+    }
+    // the new nodes, out of the graph, are destroyed with the undo record
+    EXPECT_EQ( nodeCount, project->getNodes().size() );
+    EXPECT_EQ( innerCount, group->getNodes().size() );
+    for (const NodeUpgradeResult& result : results) {
+        const NodePtr node = result.node.lock();
+        EXPECT_TRUE( !node || !node->isActivated() ) << result.nodeName;
+    }
+    EXPECT_EQ( 1, first->getMajorVersion() );
+}
+
+// The links and expressions of the other nodes that read the new node, made, changed or removed after the upgrade (from
+// their settings panels, whose undo history is their own, or from Python), follow the undo and the redo: a link made
+// to the new node, also to a parameter that the old node doesn't have, a link removed since, an expression edited or
+// cleared since, and a link of one dimension made, since, to a knob that was an alias of a parameter of the other node
+TEST(NodeUpgrade, UndoKeepsTheLinksAndExpressionsMadeSince)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    const NodePtr linker = createNamed(kNatronTestPluginMajors, 2, project, "linker");
+    const NodePtr late = createNamed(kNatronTestPluginMajors, 2, project, "late");
+    const NodePtr aliaser = createNamed(kNatronTestPluginMajors, 2, project, "aliaser");
+    const NodePtr plainAliaser = createNamed(kNatronTestPluginMajors, 2, project, "plainAliaser");
+    ASSERT_TRUE(old && linker && late && aliaser && plainAliaser);
+    const KnobDoublePtr shared = doubleKnob(old, "shared");
+    shared->setValue(3.);
+    const KnobDoublePtr edited = doubleKnob(linker, "changedDefault");
+    const KnobDoublePtr cleared = doubleKnob(linker, "slightlyChangedDefault");
+    edited->setExpression(0, "old.shared.get() * 2", false, true);
+    cleared->setExpression(0, "old.shared.get() + 1", false, true);
+    const KnobIPtr unlinked = linker->getKnobByName("centre");
+    ASSERT_TRUE( unlinked->slaveTo(0, old->getKnobByName("centre"), 0) );
+
+    NodeUpgradeUndo undo;
+    const NodeUpgradeResult result = upgradeNodeToLatestMajor(old, &undo);
+    ASSERT_TRUE(result.upgraded) << result.reason.toStdString();
+    const NodePtr upgraded = result.node.lock();
+    ASSERT_TRUE( bool(upgraded) );
+    // after the upgrade: two links to the new node, one to a parameter that only it has, and the expressions changed
+    const KnobIPtr lateShared = late->getKnobByName("shared");
+    const KnobIPtr lateNew = late->getKnobByName("newInMajor2");
+    ASSERT_TRUE( lateShared->slaveTo(0, upgraded->getKnobByName("shared"), 0) );
+    ASSERT_TRUE( lateNew->slaveTo(0, upgraded->getKnobByName("newInMajor2"), 0) );
+    edited->setExpression(0, "old.shared.get() * 3", false, true);
+    cleared->clearExpression(0, true);
+    ASSERT_EQ( upgraded->getKnobByName("centre"), unlinked->getMaster(0).second );
+    unlinked->unSlave(0, true);
+    // an alias of a parameter that only the new node has
+    const KnobIPtr alias = aliaser->getKnobByName("newInMajor2");
+    ASSERT_TRUE( alias->setKnobAsAliasOfThis(upgraded->getKnobByName("newInMajor2"), true) );
+    const KnobIPtr plainAlias = plainAliaser->getKnobByName("newInMajor2");
+    ASSERT_TRUE( plainAlias->setKnobAsAliasOfThis(upgraded->getKnobByName("newInMajor2"), true) );
+
+    undo.undo();
+    EXPECT_EQ( shared, lateShared->getMaster(0).second );
+    // (the old node doesn't have it)
+    EXPECT_FALSE( lateNew->getMaster(0).second );
+    EXPECT_EQ( "old.shared.get() * 3", edited->getExpression(0) );
+    std::string error;
+    EXPECT_TRUE( edited->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 9., edited->getValue() );
+    EXPECT_EQ( "", cleared->getExpression(0) );
+    // the link removed after the upgrade stays removed
+    EXPECT_FALSE( unlinked->getMaster(0).second );
+    // the alias is gone with the parameter; its dimension is then linked to another node
+    EXPECT_FALSE( alias->getAliasMaster() );
+    ASSERT_TRUE( alias->slaveTo(0, linker->getKnobByName("newInMajor2"), 0) );
+    EXPECT_FALSE( plainAlias->getAliasMaster() );
+
+    undo.redo();
+    EXPECT_FALSE( unlinked->getMaster(0).second );
+    // the link made since wins over the alias, which would have replaced it
+    EXPECT_EQ( linker->getKnobByName("newInMajor2"), alias->getMaster(0).second );
+    EXPECT_FALSE( alias->getAliasMaster() );
+    // an alias left alone since comes back with the parameter
+    EXPECT_EQ( upgraded->getKnobByName("newInMajor2"), plainAlias->getAliasMaster() );
+    EXPECT_EQ( upgraded->getKnobByName("shared"), lateShared->getMaster(0).second );
+    EXPECT_EQ( upgraded->getKnobByName("newInMajor2"), lateNew->getMaster(0).second );
+    EXPECT_EQ( "old.shared.get() * 3", edited->getExpression(0) );
+    EXPECT_TRUE( edited->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( "", cleared->getExpression(0) );
+
+    // and the link made while the old node was back follows the next redo
+    undo.undo();
+    const KnobIPtr lateCentre = late->getKnobByName("centre");
+    ASSERT_TRUE( lateCentre->slaveTo(0, old->getKnobByName("centre"), 0) );
+    undo.redo();
+    EXPECT_EQ( upgraded->getKnobByName("centre"), lateCentre->getMaster(0).second );
+}
+
+// A node that doesn't support multi-resolution refuses an input of another size than its other inputs. The node that
+// the new one replaces isn't one of them: a replacement by a node of another size is accepted, and so is its undo when
+// the size changed since.
+TEST(NodeUpgrade, ReplacementOfAnotherSizeKeepsAReaderWithoutMultiResolution)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+    const NodePtr large = createNamed(kNatronTestPluginParamRoD, -1, project, "large");
+    const NodePtr old = createNamed(PLUGINID_NATRON_DOT, -1, project, "old");
+    const NodePtr reader = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "reader");
+    ASSERT_TRUE(small && large && old && reader);
+    doubleKnob(large, "size")->setValue(32.);
+    ASSERT_TRUE( old->connectInput(small, 0) && reader->connectInput(old, 0) );
+    ASSERT_TRUE( reader->replaceInput(large, 0) ) << "the only input";
+    ASSERT_TRUE( reader->replaceInput(old, 0) );
+
+    // the size of the new node changes after the replacement
+    {
+        NodeUpgradeUndo undo;
+        QString reason;
+        const NodePtr replaced = replaceNode(old, kNatronTestPluginMajors, -1, &undo, &reason);
+        ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+        ASSERT_EQ( replaced, reader->getInput(0) );
+        ASSERT_TRUE( replaced->replaceInput( large, replaced->getInputNumberFromLabel("Source") ) );
+        undo.undo();
+        EXPECT_EQ( old, reader->getInput(0) );
+    }
+
+    // the new node has another size than the old one
+    NodeUpgradeUndo undo;
+    QString reason;
+    const NodePtr replaced = replaceNode(small, kNatronTestPluginGenerator, -1, &undo, &reason);
+    ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+    EXPECT_EQ( replaced, old->getInput(0) );
+    const NodePtr direct = replaceNode(old, kNatronTestPluginParamRoD, -1, &undo, &reason);
+    ASSERT_TRUE( bool(direct) ) << reason.toStdString();
+    EXPECT_EQ( direct, reader->getInput(0) );
+
+    // another input of another size is still refused
+    EXPECT_FALSE( reader->connectInput(large, 1) );
+}
+
+// The same where the reader reads the node on both inputs: each input is compared with the other, which still reads the old
+// node when the first one moves. Both move, or none.
+TEST(NodeUpgrade, ReplacementOfAnotherSizeKeepsBothInputsOfAReader)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+    const NodePtr large = createNamed(kNatronTestPluginParamRoD, -1, project, "large");
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    const NodePtr reader = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "reader");
+    ASSERT_TRUE(small && large && old && reader);
+    doubleKnob(large, "size")->setValue(32.);
+    doubleKnob(old, "shared")->setValue(32.); // 32x32 once upgraded
+    const auto bothRead = [&reader](const NodePtr& node) {
+        return (reader->getInput(0) == node) && (reader->getInput(1) == node);
+    };
+    ASSERT_TRUE( old->connectInput(small, old->getInputNumberFromLabel("Source")) );
+    ASSERT_TRUE( reader->connectInput(old, 0) && reader->connectInput(old, 1) );
+    // one of the two inputs only: refused, the other one keeps its size
+    ASSERT_FALSE( reader->replaceInput(large, 0) );
+    ASSERT_TRUE( bothRead(old) );
+
+    {
+        SCOPED_TRACE("an upgrade that changes the size, its undo and its redo");
+        NodeUpgradeUndo undo;
+        const NodeUpgradeResult result = upgradeNodeToLatestMajor(old, &undo);
+        ASSERT_TRUE(result.upgraded) << result.reason.toStdString();
+        EXPECT_TRUE( bothRead( result.node.lock() ) );
+        undo.undo();
+        EXPECT_TRUE( bothRead(old) );
+        undo.redo();
+        EXPECT_TRUE( bothRead( result.node.lock() ) );
+        undo.undo();
+    }
+    for (int i = 0; i < 2; ++i) { // (whatever the checks above found)
+        ignore_result( reader->disconnectInput(i) );
+    }
+    ASSERT_TRUE( reader->connectInput(old, 0) && reader->connectInput(old, 1) );
+    {
+        SCOPED_TRACE("the size of the new node changes after the replacement");
+        NodeUpgradeUndo undo;
+        QString reason;
+        const NodePtr replaced = replaceNode(old, PLUGINID_NATRON_DOT, -1, &undo, &reason);
+        ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+        ASSERT_TRUE( bothRead(replaced) );
+        ASSERT_TRUE( replaced->replaceInput(large, 0) );
+        undo.undo();
+        EXPECT_TRUE( bothRead(old) );
+    }
+    for (int i = 0; i < 2; ++i) {
+        ignore_result( reader->disconnectInput(i) );
+    }
+    ASSERT_TRUE( reader->connectInput(old, 0) && reader->connectInput(old, 1) );
+    {
+        SCOPED_TRACE("a new node of another size");
+        NodeUpgradeUndo undo;
+        QString reason;
+        const NodePtr replaced = replaceNode(old, kNatronTestPluginGenerator, -1, &undo, &reason);
+        EXPECT_TRUE( bool(replaced) ) << reason.toStdString();
+        if (replaced) {
+            EXPECT_TRUE( bothRead(replaced) );
+            undo.undo();
+        }
+        EXPECT_TRUE( bothRead(old) );
+    }
+    {
+        SCOPED_TRACE("a refused replacement of a node that the reader wouldn't accept again");
+        doubleKnob(small, "left")->setValue(4.); // an image that doesn't start at 0, for old and for the new node
+        NodeUpgradeUndo undo;
+        QString reason;
+        EXPECT_FALSE( bool( replaceNode(old, PLUGINID_NATRON_DOT, -1, &undo, &reason) ) );
+        EXPECT_TRUE( bothRead(old) );
+        // the new node only is accepted, and the undo gives the old one back
+        const NodePtr replaced = replaceNode(old, kNatronTestPluginGenerator, -1, &undo, &reason);
+        ASSERT_TRUE( bool(replaced) ) << reason.toStdString();
+        EXPECT_TRUE( bothRead(replaced) );
+        undo.undo();
+        EXPECT_TRUE( bothRead(old) );
+    }
+}
+
+// The same where the reader reads the node, and a Dot that reads the node too. The reader comes first among the outputs of
+// the node, so that the Dot still has the old size when the new node is compared with it.
+TEST(NodeUpgrade, ReplacementOfAnotherSizeKeepsAReaderAndTheDotThatItReads)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    for (bool upgrade : { false, true }) {
+        SCOPED_TRACE( ::testing::Message() << "upgrade " << upgrade );
+        const NatronTest::ProjectResetScope reset;
+        const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        project->resetProject();
+        const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+        const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+        const NodePtr dot = createNamed(PLUGINID_NATRON_DOT, -1, project, "dot");
+        const NodePtr reader = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "reader");
+        ASSERT_TRUE(small && old && dot && reader);
+        doubleKnob(old, "shared")->setValue(32.); // 32x32 once upgraded
+        ASSERT_TRUE( old->connectInput(small, old->getInputNumberFromLabel("Source")) );
+        ASSERT_TRUE( dot->connectInput(small, 0) && reader->connectInput(old, 0) && reader->connectInput(dot, 1) );
+        ASSERT_TRUE( dot->replaceInput(old, 0) );
+        ASSERT_EQ( reader, old->getGuiOutputLinks().front().first );
+        const auto read = [&](const NodePtr& node) {
+            return (reader->getInput(0) == node) && (reader->getInput(1) == dot) && (dot->getInput(0) == node);
+        };
+
+        NodeUpgradeUndo undo;
+        QString reason;
+        NodePtr newNode;
+        if (upgrade) {
+            newNode = upgradeNodeToLatestMajor(old, &undo).node.lock();
+        } else {
+            newNode = replaceNode(old, kNatronTestPluginGenerator, -1, &undo, &reason);
+        }
+        EXPECT_TRUE( bool(newNode) ) << reason.toStdString();
+        if (!newNode) {
+            continue;
+        }
+        EXPECT_TRUE( read(newNode) );
+        undo.undo();
+        EXPECT_TRUE( read(old) );
+        undo.redo();
+        EXPECT_TRUE( read(newNode) );
+    }
+}
+
+// An upgrade that changes the size disconnects a reader without multi-resolution whose other input keeps its size, and
+// reports it; the undo connects it again, and the redo disconnects it again.
+TEST(NodeUpgrade, UpgradeOfAnotherSizeReportsTheReaderThatRefusesIt)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    for (bool all : { false, true }) {
+        SCOPED_TRACE( ::testing::Message() << "all " << all );
+        const NatronTest::ProjectResetScope reset;
+        const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        project->resetProject();
+        const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+        const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+        const NodePtr reader = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "reader");
+        ASSERT_TRUE(small && old && reader);
+        doubleKnob(old, "shared")->setValue(32.); // 32x32 once upgraded
+        ASSERT_TRUE( old->connectInput(small, old->getInputNumberFromLabel("Source")) );
+        ASSERT_TRUE( reader->connectInput(old, 0) && reader->connectInput(small, 1) );
+
+        NodeUpgradeUndo undo;
+        const NodeUpgradeResult result = all ? upgradeNodesToLatestMajors(project, &undo).front() : upgradeNodeToLatestMajor(old, &undo);
+        ASSERT_TRUE(result.upgraded) << result.reason.toStdString();
+        EXPECT_FALSE( reader->getInput(0) );
+        EXPECT_EQ( (std::vector<std::string> { "reader.Source (old)" }), result.inputsNotReconnected );
+        for (int i = 0; i < 2; ++i) {
+            undo.undo();
+            EXPECT_EQ( old, reader->getInput(0) );
+            undo.redo();
+            EXPECT_FALSE( reader->getInput(0) );
+            EXPECT_EQ( small, reader->getInput(1) );
+        }
+    }
+}
+
+// The upgrade of all the nodes, two of which change to the same size: the readers without multi-resolution of both (one
+// reads the second through a Dot) refuse the first while the second is still small, and read both in the end.
+TEST(NodeUpgrade, UpgradeOfAllNodesKeepsTheReadersOfTwoNodesOfAnotherSize)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr small = createNamed(kNatronTestPluginParamRoD, -1, project, "small");
+    const NodePtr first = createNamed(kNatronTestPluginMajors, 1, project, "first");
+    const NodePtr second = createNamed(kNatronTestPluginMajors, 1, project, "second");
+    const NodePtr dot = createNamed(PLUGINID_NATRON_DOT, -1, project, "dot");
+    const NodePtr direct = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "direct");
+    const NodePtr throughDot = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "throughDot");
+    ASSERT_TRUE(small && first && second && dot && direct && throughDot);
+    for (const NodePtr& node : { first, second }) {
+        doubleKnob(node, "shared")->setValue(32.); // 32x32 once upgraded
+        ASSERT_TRUE( node->connectInput(small, node->getInputNumberFromLabel("Source")) );
+    }
+    ASSERT_TRUE( dot->connectInput(second, 0) );
+    ASSERT_TRUE( direct->connectInput(first, 0) && direct->connectInput(second, 1) );
+    ASSERT_TRUE( throughDot->connectInput(first, 0) && throughDot->connectInput(dot, 1) );
+    const auto read = [&](const NodePtr& one, const NodePtr& two) {
+        return (direct->getInput(0) == one) && (direct->getInput(1) == two) && (throughDot->getInput(0) == one) &&
+               (throughDot->getInput(1) == dot) && (dot->getInput(0) == two);
+    };
+
+    NodeUpgradeUndo undo;
+    const std::list<NodeUpgradeResult> results = upgradeNodesToLatestMajors(project, &undo);
+    ASSERT_EQ( 2u, results.size() );
+    const NodePtr newFirst = results.front().node.lock();
+    const NodePtr newSecond = results.back().node.lock();
+    EXPECT_TRUE( read(newFirst, newSecond) );
+    for (const NodeUpgradeResult& result : results) {
+        EXPECT_TRUE( result.inputsNotReconnected.empty() ) << describeNodeUpgrade(result).toStdString();
+    }
+    undo.undo();
+    EXPECT_TRUE( read(first, second) );
+    undo.redo();
+    EXPECT_TRUE( read(newFirst, newSecond) );
+}
+
+// "Replace With..." refused by one reader, once another one has accepted the new node: that one reads the old node again,
+// even if it would refuse it now.
+TEST(NodeUpgrade, RefusedReplacementLeavesTheOtherReaders)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr old = createNamed(kNatronTestPluginParamRoD, -1, project, "old");
+    const NodePtr other = createNamed(kNatronTestPluginParamRoD, -1, project, "other");
+    const NodePtr accepts = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "accepts");
+    const NodePtr refuses = createNamed(kNatronTestPluginPairFetcherNoMultiResolution, -1, project, "refuses");
+    ASSERT_TRUE(old && other && accepts && refuses);
+    ASSERT_TRUE( accepts->connectInput(old, 0) && refuses->connectInput(old, 0) && refuses->connectInput(other, 1) );
+    doubleKnob(old, "left")->setValue(4.); // its image doesn't start at 0 any more
+
+    NodeUpgradeUndo undo;
+    QString reason;
+    EXPECT_FALSE( bool( replaceNode(old, kNatronTestPluginGenerator, -1, &undo, &reason) ) );
+    EXPECT_EQ( old, accepts->getInput(0) );
+    EXPECT_EQ( old, refuses->getInput(0) );
+    EXPECT_EQ( other, refuses->getInput(1) );
+}
+
+// An upgrade inside a Group, by the upgrade of the whole project (one undo record, in the history of the main graph):
+// the new node is deleted in the graph of the Group (in its own history), then the upgrades are undone. That upgrade is
+// left as it is, the old node out of the graph: when the deletion is undone, one node has the name. The record doesn't
+// destroy a deleted node, which the deletion's undo keeps, but its old node.
+TEST(NodeUpgrade, UndoLeavesANodeDeletedOutsideTheRecord)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr top = createNamed(kNatronTestPluginMajors, 1, project, "top");
+    const NodePtr groupNode = createNamed(PLUGINID_NATRON_GROUP, -1, project, "group");
+    ASSERT_TRUE(top && groupNode);
+    const NodeCollectionPtr group = std::dynamic_pointer_cast<NodeCollection>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    const NodePtr inner = createNamed(kNatronTestPluginMajors, 1, group, "inner");
+    ASSERT_TRUE(inner);
+
+    NodePtr newInner;
+    {
+        NodeUpgradeUndo undo;
+        ASSERT_EQ( 2U, upgradeNodesToLatestMajors(project, &undo).size() );
+        newInner = group->getNodeByName("inner");
+        ASSERT_TRUE( newInner && (newInner != inner) );
+        // deleted in the graph of the Group, as its Delete does
+        newInner->deactivate(NodesList(), true, false, true, false);
+        EXPECT_FALSE( group->getNodeByName("inner") );
+
+        undo.undo();
+        EXPECT_EQ( top, project->getNodeByName("top") );
+        EXPECT_FALSE( inner->isActivated() );
+        EXPECT_FALSE( group->getNodeByName("inner") );
+        // the deletion undone
+        newInner->activate(NodesList(), true, false);
+        EXPECT_EQ( newInner, group->getNodeByName("inner") );
+        EXPECT_FALSE( inner->isActivated() );
+
+        undo.redo();
+        EXPECT_EQ( 2, project->getNodeByName("top")->getMajorVersion() );
+        EXPECT_EQ( newInner, group->getNodeByName("inner") );
+        EXPECT_FALSE( inner->isActivated() );
+
+        // deleted again, and the record goes with the deleted node still out of the graph
+        newInner->deactivate(NodesList(), true, false, true, false);
+    }
+    EXPECT_EQ( 2, project->getNodeByName("top")->getMajorVersion() );
+    const NodesList innerNodes = group->getNodes();
+    EXPECT_NE( innerNodes.end(), std::find(innerNodes.begin(), innerNodes.end(), newInner) )
+            << "the record destroyed the node that a deletion took out";
+    EXPECT_EQ( innerNodes.end(), std::find(innerNodes.begin(), innerNodes.end(), inner) )
+            << "the record kept the old node";
+}
+
+// A record held across a project reset (in the GUI, the nodes are destroyed before the undo history is cleared): its
+// destruction then has nothing to do
+TEST(NodeUpgrade, UndoRecordOutlivesAProjectReset)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope reset;
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    const NodePtr old = createNamed(kNatronTestPluginMajors, 1, project, "old");
+    ASSERT_TRUE(old);
+    std::unique_ptr<NodeUpgradeUndo> undo = std::make_unique<NodeUpgradeUndo>();
+    ASSERT_TRUE( upgradeNodeToLatestMajor(old, undo.get()).upgraded );
+    project->resetProject();
+    EXPECT_TRUE( project->getNodes().empty() );
+    undo.reset();
+    EXPECT_TRUE( project->getNodes().empty() );
 }

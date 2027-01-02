@@ -222,6 +222,7 @@ void
 ViewerTab::onFullFrameButtonToggle(bool b)
 {
     _imp->fullFrameProcessingButton->setDown(b);
+    _imp->fullFrameProcessingButton->setChecked(b);
     _imp->viewerNode->setFullFrameProcessingEnabled(b);
 
 }
@@ -230,6 +231,7 @@ void
 ViewerTab::onClipToProjectButtonToggle(bool b)
 {
     _imp->clipToProjectFormatButton->setDown(b);
+    _imp->clipToProjectFormatButton->setChecked(b);
     _imp->viewer->setClipToFormat(b);
 }
 
@@ -247,13 +249,13 @@ ViewerTab::updateZoomComboBox(int value)
 void
 ViewerTab::toggleStartForward()
 {
-    startPause( !_imp->play_Forward_Button->isDown() );
+    startPause( !_imp->play_Forward_Button->isChecked() );
 }
 
 void
 ViewerTab::toggleStartBackward()
 {
-    startBackward( !_imp->play_Backward_Button->isDown() );
+    startBackward( !_imp->play_Backward_Button->isChecked() );
 }
 
 /*In case they're several viewer around, we need to reset the dag and tell it
@@ -691,8 +693,10 @@ ViewerTab::keyPressEvent(QKeyEvent* e)
     // the overlays may change their cursor on a key event, even when they don't catch it.
     // A key repeat that no overlay catches is also sent as a key down, as in Natron 2.5: the overlays that only
     // handle key downs (e.g. RotoPaint, Tracker) still act on a held key (#1595).
+    _imp->viewer->setHandlingKeyRepeat( e->isAutoRepeat() );
     bool overlaysCaught = ( e->isAutoRepeat() && notifyOverlaysKeyRepeat(RenderScale::fromMipmapLevel(mipmapLevel), e) ) ||
                           notifyOverlaysKeyDown(RenderScale::fromMipmapLevel(mipmapLevel), e);
+    _imp->viewer->setHandlingKeyRepeat(false);
     _imp->viewer->updateOverlayCursor();
     if (overlaysCaught) {
         update();
@@ -834,13 +838,13 @@ ViewerTab::keyPressEvent(QKeyEvent* e)
     } else if ( isKeybind(kShortcutGroupViewer, kShortcutIDActionFitViewer, modifiers, key) ) {
         centerViewer();
     } else if ( isKeybind(kShortcutGroupViewer, kShortcutIDActionClipEnabled, modifiers, key) ) {
-        onClipToProjectButtonToggle( !_imp->clipToProjectFormatButton->isDown() );
+        onClipToProjectButtonToggle( !_imp->clipToProjectFormatButton->isChecked() );
     } else if ( isKeybind(kShortcutGroupViewer, kShortcutIDActionRefresh, modifiers, key) ) {
         refresh(false);
     } else if ( isKeybind(kShortcutGroupViewer, kShortcutIDActionRefreshWithStats, modifiers, key) ) {
         refresh(true);
     } else if ( isKeybind(kShortcutGroupViewer, kShortcutIDActionROIEnabled, modifiers, key) ) {
-        onEnableViewerRoIButtonToggle( !_imp->enableViewerRoI->isDown() );
+        onEnableViewerRoIButtonToggle( !_imp->enableViewerRoI->isChecked() );
     } else if ( isKeybind(kShortcutGroupViewer, kShortcutIDActionNewROI, modifiers, key) ) {
         onCreateNewRoIPressed();
     } else if ( isKeybind(kShortcutGroupViewer, kShortcutIDActionProxyEnabled, modifiers, key) ) {

@@ -48,6 +48,7 @@ CLANG_DIAG_ON(deprecated)
 #include "Engine/CacheEntryHolder.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
+#include "Engine/GPUApiOrder.h"
 #include "Engine/Markdown.h"
 
 #define NATRON_PARAMETER_PAGE_NAME_EXTRA "Node"
@@ -57,6 +58,10 @@ CLANG_DIAG_ON(deprecated)
 #define kDisableNodeKnobName "disableNode"
 #define kLifeTimeNodeKnobName "nodeLifeTime"
 #define kEnableLifeTimeNodeKnobName "enableNodeLifeTime"
+// the GPU API order (GPURender.h), a parameter of the nodes and of the Preferences
+#define kGPUApiOrderKnobName "gpuAPIOrder"
+// those of the plug-ins, a parameter of the Preferences
+#define kPluginGPUApiOrderKnobName "pluginGPUAPIOrder"
 #define kUserLabelKnobName "userTextArea"
 #define kEnableMaskKnobName "enableMask"
 #define kEnableInputKnobName "enableInput"
@@ -84,9 +89,9 @@ class Node
     , public std::enable_shared_from_this<Node>
     , public CacheEntryHolder
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -208,6 +213,15 @@ public:
                   int pluginMajorVersion,
                   int pluginMinorVersion);
 
+    // The saved knobs of a node, indexed by the names of the knobs that they load (NodePrivate.h)
+    class SavedKnobs;
+
+    // the same, from the index of the knobs of a serialization, which a caller that loads several knobs builds once
+    bool loadKnob(const KnobIPtr & knob,
+                  const SavedKnobs& saved,
+                  int pluginMajorVersion,
+                  int pluginMinorVersion);
+
     ///Set values for Knobs given their serialization
     void setValuesFromSerialization(const CreateNodeArgs& args);
 
@@ -224,8 +238,8 @@ public:
     ///function called by EffectInstance to create a knob
     template <class K>
     std::shared_ptr<K> createKnob(const std::string &description,
-                                    int dimension = 1,
-                                    bool declaredByPlugin = true)
+                                  int dimension = 1,
+                                  bool declaredByPlugin = true)
     {
         return appPTR->getKnobFactory().createKnob<K>(getEffectInstance(), description, dimension, declaredByPlugin);
     }
@@ -278,11 +292,10 @@ private:
     // parameter that its plug-in renamed so (#2935). Null if a saved knob has the name of knob (exactly or through
     // filterKnobNameCompat()), if another saved knob differs from it by case only, if another knob of the node has
     // the saved name up to case, or if filterKnobNameCompat() renames the saved knob.
-    KnobSerializationPtr getSavedCaseVariant(const KnobIPtr& knob, const std::list<KnobSerializationPtr>& knobsValues) const;
+    KnobSerializationPtr getSavedCaseVariant(const KnobIPtr& knob, const SavedKnobs& knobsValues) const;
 
     // The knob of the node that saved, one of knobsValues, is the case variant of (getSavedCaseVariant()), or null
-    KnobIPtr getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved,
-                                       const std::list<KnobSerializationPtr>& knobsValues) const;
+    KnobIPtr getKnobOfSavedCaseVariant(const KnobSerializationPtr& saved, const SavedKnobs& knobsValues) const;
 
     // A colorspace parameter (ocioInputSpace, ocioOutputSpace) of an OpenFX plug-in, not animated, that a project saves
     bool isOfxOcioColorSpaceKnob(const KnobString& knob) const;
@@ -483,8 +496,8 @@ public:
      **/
     ImagePlaneDesc findClosestSupportedComponents(int inputNb, const ImagePlaneDesc& comp) const;
     static ImagePlaneDesc findClosestInList(const ImagePlaneDesc& comp,
-                                             const std::list<ImagePlaneDesc> &components,
-                                             bool multiPlanar);
+                                            const std::list<ImagePlaneDesc> &components,
+                                            bool multiPlanar);
 
     ImageBitDepthEnum getBestSupportedBitDepth() const;
     bool isSupportedBitDepth(ImageBitDepthEnum depth) const;
@@ -511,6 +524,10 @@ public:
      * @brief Returns whether masking is enabled or not
      **/
     bool isMaskEnabled(int inputNb) const;
+
+    // A mask clip of an OpenFX effect that is not optional (kOfxImageClipPropIsMask without kOfxImageClipPropOptional):
+    // always enabled, with no checkbox, and required for a render
+    bool isRequiredMask(int inputNb) const;
 
     /**
      * @brief Returns a pointer to the input Node at index 'index'
@@ -562,8 +579,8 @@ public:
     std::vector<NodeWPtr> getInputs_copy() const WARN_UNUSED_RETURN;
 
     /**
-     * @brief Returns the input index of the node n if it exists,
-     * -1 otherwise.
+     * @brief Returns the input that the node n is connected to in the graph (getGuiInputs()), for an edit of it,
+     * -1 if none.
      **/
     int inputIndex(const NodePtr& n) const;
 
@@ -602,7 +619,8 @@ public:
      * on which input it should connect a new node.
      * It returns the first non optional empty input or the first optional
      * empty input if they are all optionals, or -1 if nothing matches the 2 first conditions..
-     * if all inputs are connected.
+     * if all inputs are connected (in the graph: getGuiInputs()). getPreferredInput(), which renders call, returns a
+     * connected input of the render.
      **/
     virtual int getPreferredInputForConnection()  const;
     virtual int getPreferredInput() const;
@@ -623,8 +641,16 @@ public:
 
     void setCurrentOpenGLRenderSupport(PluginOpenGLRenderSupport support);
 
-    /// enableGPURendering and the node's checkbox of api allow it (GPURender.h)
-    bool isGPUApiAllowedByNode(GPUApi api) const;
+    /// enableGPURendering allows the GPU APIs
+    bool isGPURenderingAllowedByNode() const;
+    /// The GPU API order of this node, as a list (GPUApiList): its own, else its plug-in's in the Preferences, else the
+    /// Preferences'. *level (if not null): which one. inherited: without its own, what an empty one gives.
+    std::string getGPUApiOrderList(GPUApiOrderLevel* level = nullptr, bool inherited = false) const;
+    /// that list as the APIs that this node may render with: it depends on whether its plug-in can render on the CPU
+    GPUApiOrder getGPUApiOrder() const;
+    /// Why the node can't render, if its plug-in can't render on the CPU and its GPU API order names none of the GPU APIs
+    /// that the plug-in supports (a list set by a script); "" otherwise
+    QString getGPUApisNotInOrderMessage() const;
     /// what allows api for a render of this node, the device excepted (chooseGPUApi())
     GPUApiLevels getGPUApiLevels(GPUApi api) const;
     PluginOpenGLRenderSupport getCurrentOpenGLRenderSupport() const;
@@ -638,6 +664,20 @@ public:
     // returns true if it was not set before
     bool setOpenGLContextAttachFailed();
     bool hasOpenGLContextAttachFailed() const;
+
+    /**
+     * @brief The plug-in of the node returned kOfxStatUnlicensed from kOfxImageEffectActionBeginSequenceRender or
+     * kOfxImageEffectActionRender, which Natron calls with kOfxImageEffectPropBehaviourWhenUnlicensed set to
+     * kOfxUnlicensedContinue: it rendered, "typically watermarked or a placeholder" (ofxImageEffect.h, OFX after
+     * 1.5.1). Kept while its images may stay in the cache: a render to disk of a node downstream warns that its frames
+     * may be degraded or watermarked (DefaultScheduler::onRenderStopped()). Reset when every cache is cleared
+     * (AppManager::clearAllCaches()), not when only this node's images are removed (removeAllImagesFromCache()): the
+     * images of the nodes downstream may keep its watermark. The next unlicensed render sets it again. Not saved: images
+     * of a DiskCache node restored in a later session don't warn. Thread-safe.
+     **/
+    void setRenderedUnlicensed();
+    void resetRenderedUnlicensed();
+    bool hasRenderedUnlicensed() const;
 
     /**
      * @brief If the plug-in, or its instance (CPU "false" with OpenGL "true"), needs OpenGL rendering and this
@@ -678,9 +718,9 @@ public:
                                   std::list<std::list<std::pair<Point, double> > >* strokes,
                                   int* strokeIndex) const;
     ImagePtr getOrRenderLastStrokeImage(unsigned int mipmapLevel,
-                                                        double par,
-                                                        const ImagePlaneDesc& components,
-                                                        ImageBitDepthEnum depth) const;
+                                        double par,
+                                        const ImagePlaneDesc& components,
+                                        ImageBitDepthEnum depth) const;
 
     void setWhileCreatingPaintStroke(bool creating);
     bool isDuringPaintStrokeCreation() const;
@@ -702,6 +742,12 @@ public:
      * through several of its inputs appears once per input (#1168).
      **/
     void getOutputsConnectedToThisNode(std::list<std::pair<NodePtr, int> >* outputs);
+
+    /**
+     * @brief The same for the links that the graph shows, which differ from those of the render while a change made
+     * during a render waits for its end (dequeueActions()): an edit of the graph uses these. Main thread only.
+     **/
+    std::vector<std::pair<NodePtr, int> > getGuiOutputLinks() const;
 
     const NodesWList & getOutputs() const;
     const NodesWList & getGuiOutputs() const;
@@ -782,6 +828,12 @@ public:
      **/
     bool replaceInput(const NodePtr& input, int inputNumber);
 
+    /**
+     * @brief replaceInput() for a connection that the graph already had (an undo, a change that is taken back): a node
+     * that doesn't support multi-resolution doesn't check the size of input again, which may have changed since.
+     **/
+    bool restoreInput(const NodePtr& input, int inputNumber);
+
     void setNodeGuiPointer(const NodeGuiIPtr& gui);
 
     NodeGuiIPtr getNodeGui() const;
@@ -794,9 +846,11 @@ public:
 
 private:
 
-    bool replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiValues);
+    bool replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiValues, bool checkSize = true);
 
     int disconnectInputInternal(Node* input, bool useGuiInputs);
+
+    void disconnectInputInternal(int inputNumber, bool useGuiInputs);
 
 
     bool isSettingsPanelVisibleInternal(std::set<const Node*>& recursionList) const;
@@ -1104,6 +1158,11 @@ public:
      **/
     bool isRenderingPreview() const;
 
+    // No preview of this node starts until the matching allowPreviews() (the calls nest): this waits for the preview
+    // being computed, if any, to end (previews are not interrupted)
+    void forbidPreviews_blocking();
+    void allowPreviews();
+
 
     /**
      * @brief Returns true if the node is active for use in the graph editor. MT-safe
@@ -1208,11 +1267,39 @@ public:
      **/
     void clearPersistentMessage(bool recurse);
 
+    /**
+     * @brief The error of a render to disk tells why it failed: it stays until a parameter or a connection of the node
+     * changes, or the next render to disk starts. clearErrorOfRenderToDisk() clears only such an error, and
+     * clearMessageBeforePreview() any other message. clearMessageOfPlugin(), for a plug-in that clears its message, does the
+     * same in a render (each render of a reader does, and another frame may be fine), but clears any message when the
+     * plug-in is told of a change of its parameters.
+     **/
+    void clearErrorOfRenderToDisk(bool recurse);
+    void clearMessageOfPlugin();
+    void clearMessageBeforePreview();
+
 private:
 
-    void clearPersistentMessageUpstream();
+    enum MessageOriginEnum
+    {
+        eMessageOriginShown, // a viewer, a preview, or what the application asks, e.g. the region of definition
+        eMessageOriginParamChange, // the action that tells the plug-in of a change of its parameters
+        eMessageOriginRenderToDisk,
+    };
 
-    void clearPersistentMessageInternal();
+    MessageOriginEnum getMessageOrigin() const; // of a message that this thread sets
+    void setPersistentMessageFrom(MessageOriginEnum origin, MessageTypeEnum type, const std::string & content);
+
+    enum ClearedMessageEnum
+    {
+        eClearedMessageAny,
+        eClearedMessageErrorOfRenderToDisk, // only such an error
+        eClearedMessageOther, // any message but such an error
+    };
+
+    void clearPersistentMessageUpstream(ClearedMessageEnum which);
+
+    void clearPersistentMessageInternal(ClearedMessageEnum which);
 
 public:
 
@@ -1257,6 +1344,8 @@ public:
 
 
     U64 getKnobsAge() const;
+    // and whether it was drawn in this session (a change of the node since its creation or its load, #1124)
+    U64 getKnobsAge(bool* uniqueToSession) const;
 
     /**
      * @brief Gives this node the keys of its images in the caches that a project saved (its cache ID and its knobs
@@ -1269,6 +1358,14 @@ public:
      * (Project::noteCacheKeysOfPythonProject()). Main thread only.
      **/
     void setCacheKeys(const std::string& cacheID, U64 knobsAge, U64 valuesDigest);
+
+private:
+
+    // Gives this node the cache ID that a project saved, unless another node has it or another project gave it (see
+    // setCacheKeys()); the images cached under its current ID are removed. Main thread only.
+    void adoptSavedCacheID(const std::string& cacheID);
+
+public:
 
     /**
      * @brief A digest of the values of the node, as a Python project writes them (exportAllNodeKnobs()), without the
@@ -1324,7 +1421,13 @@ public:
 
     void endInputEdition(bool triggerRender);
 
-    void onInputChanged(int inputNb, bool isInputA = true);
+    /**
+     * @param isInputA Whether a Viewer shows the input as A, or as B.
+     * @param byUser Whether the user connected the input: otherwise a node tree creation did, while the node was being
+     * rendered (see dequeueActions()), and as in a node tree creation, the plug-in is told of its inputs as after a
+     * project load, and a Viewer still shows the inputs that it showed.
+     **/
+    void onInputChanged(int inputNb, bool isInputA = true, bool byUser = true);
 
     /**
      * @brief Called once on each node of a project that was just loaded, when all its nodes, links and input
@@ -1557,6 +1660,8 @@ public:
      **/
     bool isNodeRendering() const;
 
+    // (in a render to disk, only true for an error of a render to disk: Natron sets the error of a render only if the node
+    // has no message, and the other messages don't say why this render failed. hasAnyPersistentMessage() is for any message)
     bool hasPersistentMessage() const;
 
     // Persistent messages are stamped in the order they are set: nextPersistentMessageStamp() gives a stamp later than
@@ -2096,7 +2201,7 @@ Q_SIGNALS:
 
     void mustDequeueActions();
 
-protected:
+public:
 
     /**
      * @brief Recompute the hash value of this node and notify all the clone effects that the values they store in their
@@ -2140,9 +2245,9 @@ private:
 class InspectorNode
     : public Node
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -2168,6 +2273,11 @@ public:
     void setInputB(int inputNb);
 
     void getActiveInputs(int & a, int &b) const;
+
+    /**
+     * @brief Shows the inputs a and b (-1: none) again, as getActiveInputs() gave them before the inputs changed.
+     **/
+    void setActiveInputs(int a, int b);
 
     void setActiveInputAndRefresh(int inputNb, bool isASide);
 

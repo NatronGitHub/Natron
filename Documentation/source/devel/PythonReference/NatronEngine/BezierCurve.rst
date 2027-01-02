@@ -122,6 +122,17 @@ Each of them is a regular :class:`Param<NatronEngine.Param>` that you can access
 or query its properties.
 All parameters can be retrieved with their *script-name* with the function :func:`getParam(scriptName)<NatronEngine.ItemBase.getParam>`.
 
+The motion blur of a shape has no function of its own: its parameters are ``motionBlurOn`` (off by default),
+``motionBlur`` (the samples: the shape is rendered floor(20 × samples) times over the shutter, 1 by default; below
+0.05, once at the current frame, without blur),
+``motionBlurShutter`` (in frames, 0.5 by default), ``motionBlurShutterOffset`` (a choice: Centered, the
+default, Start, End or Custom, as in the Shutter Offset of the transform plug-ins) and ``motionBlurCustomShutterOffset``
+(in frames from the current frame, for Custom). For example::
+
+    shape.getParam("motionBlurOn").set(True)
+    shape.getParam("motionBlurShutter").set(1.)
+    shape.getParam("motionBlurShutterOffset").set(1)  # Start: from the frame to the frame + 1
+
 The functions that edit the items raise :class:`RuntimeError` off the main thread: see :ref:`here<roto.mainThread>`.
 
 Member functions description

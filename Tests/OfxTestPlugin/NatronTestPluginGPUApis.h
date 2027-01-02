@@ -38,6 +38,9 @@
 #define kNatronTestGPUApisMetalTextures 0.625f
 #define kNatronTestGPUApisCUDA 0.75f
 
+// The width of the image with the parameter "wide": more than the largest texture of any OpenGL renderer
+#define kNatronTestGPUApisWide 70000.
+
 // The images of a GPU render action, RGBA float: data is the API's (a cl_mem, an id<MTLBuffer> or id<MTLTexture>, a
 // CUDA device pointer), rowBytes as the image's kOfxImagePropRowBytes. in.data is null when Source isn't connected.
 struct NatronTestGPUApisImage
@@ -73,8 +76,8 @@ OfxStatus natronTestGPUApisFillOpenCLOutput(const OfxPropertySuiteV1* propSuite,
 extern OfxStatus (*natronTestGPUApisMetal)(const NatronTestGPUApisRender& render, bool textures);
 // set by the CUDA part (NatronTestPluginGPUApisCUDA.cpp, Linux and Windows)
 extern NatronTestGPUApisRenderFn natronTestGPUApisCUDA;
-// called first on the thread of the multi-thread suite that fetches Source (threadedFetch), if set (by the CUDA part:
-// it records the device whose context is current on that thread)
+// called first on the thread of the multi-thread suite that fetches Source (threadedFetch) in a GPU render action, if
+// set (by the CUDA part: it records the device whose context is current on that thread; a CPU render has none)
 extern void (*natronTestGPUApisOnFetchThread)();
 // set by NatronTestPluginGPUApisMetal.mm (macOS): autoreleases an object on the calling thread, outside any pool of the
 // plug-in (counters "GPUApis.autoreleased" and "GPUApis.autoreleaseDrained"); called at the start of each GPU render

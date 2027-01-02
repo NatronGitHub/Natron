@@ -86,7 +86,7 @@ public:
 
     ///Used to serialize
     explicit NodeSerialization(const NodePtr & n,
-                      bool serializeInputs = true);
+                               bool serializeInputs = true);
 
     ////Used to deserialize
     NodeSerialization()
@@ -94,6 +94,7 @@ public:
         , _nbKnobs(0)
         , _knobsValues()
         , _knobsAge(0)
+        , _knobsAgeIsUniqueToSession(false)
         , _nodeLabel()
         , _nodeScriptName()
         , _cacheID()
@@ -149,13 +150,33 @@ public:
     // of the plug-in declares with another type: Engine/NodeUpgrade.cpp)
     void removeKnobValues(const std::string& name)
     {
-        _knobsValues.remove_if([&name](const KnobSerializationPtr& knob) { return knob->getName() == name; });
+        _knobsValues.remove_if([&name](const KnobSerializationPtr & knob) { return knob->getName() == name; });
         _nbKnobs = (int)_knobsValues.size();
     }
 
     // The values, the user pages and the child nodes become copies (KnobSerialization::clone()), which can be changed
     // without changing the serialization this one was copied from (see PlaceholderNode::refreshLinksAndExpressions())
     void copyKnobSerializations();
+
+    // While SOURCE_DATE_EPOCH is set (Project::getSourceDateEpoch()), the knobs age that a project file saves for a
+    // node that changed in this session, whose age is random (#1124): a digest of what the file saves of the node, its
+    // child nodes first, which have theirs, so that the same project saved twice, in two sessions, gives the same file
+    // (#3111). A node that the project loaded and that didn't change keeps the saved age.
+    // The values are those of the knobs when the node was serialized, the save's (Node::serialize()): a value that a
+    // render queues after that moment (from another thread) is in neither the age nor the file
+    void setKnobsAgesFromContents();
+
+    // The knobs age and the cache ID that a project file saves (ProjectSerialization::initialize(), while
+    // SOURCE_DATE_EPOCH is set)
+    void setKnobsAge(U64 age)
+    {
+        _knobsAge = age;
+    }
+
+    void setCacheID(const std::string& cacheID)
+    {
+        _cacheID = cacheID;
+    }
 
     // Whether a value of the knob was saved. A knob that has no modifications is not saved, nor
     // knobs that did not exist in the Natron version that saved the project.
@@ -345,6 +366,7 @@ private:
     int _nbKnobs;
     KnobValues _knobsValues;
     U64 _knobsAge;
+    bool _knobsAgeIsUniqueToSession; // the age was drawn in this session (Node::getKnobsAge()); not saved
     std::string _nodeLabel, _nodeScriptName, _cacheID;
     std::string _pluginID;
     int _pluginMajorVersion;
@@ -545,7 +567,7 @@ private:
                     ar & ::boost::serialization::make_nvp("name", name);
                     _pagesIndexes.push_back(name);
                 }
-            } 
+            }
         }
 
         if (version >= NODE_SERIALIZATION_INTRODUCES_GROUPS) {
@@ -601,6 +623,11 @@ std::string knobStateString(const KnobIPtr& knob);
 // expression or a link that varies with time is compared at that time only. Knobs of other types (parametric) compare
 // by their whole state (knobStateString()).
 std::string pluginVisibleValues(const KnobIPtr& knob, double time);
+
+// A digest of bytes that an archive wrote (a portable binary archive gives the same bytes on every system), the same
+// on every system: the knobs age of a node (NodeSerialization::setKnobsAgesFromContents()), the cache ID tag of a
+// project (ProjectSerialization::initialize()) that a save gives while SOURCE_DATE_EPOCH is set
+U64 digestOfArchiveBytes(const std::string& bytes);
 
 NATRON_NAMESPACE_EXIT
 

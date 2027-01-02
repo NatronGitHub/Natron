@@ -55,6 +55,7 @@
 #include "Gui/DopeSheetEditor.h"
 #include "Gui/DopeSheet.h"
 #include "Gui/DopeSheetView.h"
+#include "Gui/KnobGuiContainerHelper.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -437,12 +438,15 @@ DSMoveKeysAndNodesCommand::DSMoveKeysAndNodesCommand(const DopeSheetKeyPtrList &
 void
 DSMoveKeysAndNodesCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     moveSelection(-_dt);
 }
 
 void
 DSMoveKeysAndNodesCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     moveSelection(_dt);
 }
 
@@ -625,6 +629,7 @@ DSTransformKeysCommand::DSTransformKeysCommand(const DopeSheetKeyPtrList &keys,
 void
 DSTransformKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     /*
        The view is going to get MANY update() calls since every knob change will trigger a computeNodeRange() in DopeSheetView
        We explicitly disable update on the dopesheet view and re-enable it afterwards.
@@ -665,6 +670,7 @@ DSTransformKeysCommand::undo()
 void
 DSTransformKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_firstRedoCalled);
     /*
        The view is going to get MANY update() calls since every knob change will trigger a computeNodeRange() in DopeSheetView
        We explicitly disable update on the dopesheet view and re-enable it afterwards.
@@ -809,12 +815,15 @@ DSLeftTrimReaderCommand::DSLeftTrimReaderCommand(const DSNodePtr &reader,
 void
 DSLeftTrimReaderCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     trimLeft(_oldTime);
 }
 
 void
 DSLeftTrimReaderCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     trimLeft(_newTime);
 }
 
@@ -905,12 +914,15 @@ DSRightTrimReaderCommand::DSRightTrimReaderCommand(const DSNodePtr &reader,
 void
 DSRightTrimReaderCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     trimRight(_oldTime);
 }
 
 void
 DSRightTrimReaderCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     trimRight(_newTime);
 }
 
@@ -1000,12 +1012,15 @@ DSSlipReaderCommand::DSSlipReaderCommand(const DSNodePtr &dsNodeReader,
 void
 DSSlipReaderCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     slipReader(-_dt);
 }
 
 void
 DSSlipReaderCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     slipReader(_dt);
 }
 
@@ -1131,6 +1146,7 @@ DSRemoveKeysCommand::DSRemoveKeysCommand(const std::vector<DopeSheetKey> &keys,
 void
 DSRemoveKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     addOrRemoveKeyframe(true);
     // the keyframes get back the missing options that they kept
     _options.restore();
@@ -1139,6 +1155,8 @@ DSRemoveKeysCommand::undo()
 void
 DSRemoveKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     for (std::vector<DopeSheetKey>::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
         const DSKnobPtr knobContext = it->context.lock();
         if (knobContext) {
@@ -1208,12 +1226,15 @@ DSSetSelectedKeysInterpolationCommand::DSSetSelectedKeysInterpolationCommand(con
 void
 DSSetSelectedKeysInterpolationCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     setInterpolation(true);
 }
 
 void
 DSSetSelectedKeysInterpolationCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     setInterpolation(false);
 }
 
@@ -1319,13 +1340,96 @@ DSPasteKeysCommand::DSPasteKeysCommand(const std::vector<DopeSheetKey> &keys,
 void
 DSPasteKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     addOrRemoveKeyframe(false);
+    // the keyframes that were at the times of the pasted ones come back, with their values and interpolations
+    restoreReplacedKeys();
 }
 
 void
 DSPasteKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
+    recordReplacedKeys();
     addOrRemoveKeyframe(true);
+}
+
+bool
+DSPasteKeysCommand::pastesTo(const KnobIPtr& knob,
+                             std::size_t i) const
+{
+    // The value of a string keyframe references a string (see StringAnimationManager): string keyframes
+    // can only be pasted to string parameters, and other keyframes cannot be pasted to string parameters.
+    // (DopeSheet::pasteKeys() warns about them)
+    return _setValuesFromDestination ||
+           ( _keys[i].isString == ( dynamic_cast<AnimatingKnobStringHelper*>( knob.get() ) != NULL ) );
+}
+
+double
+DSPasteKeysCommand::pasteTime(std::size_t i) const
+{
+    const double keyTime = _keys[i].key.getTime();
+
+    return _pasteRelativeToRefTime ? keyTime - _keys[_refKeyindex].key.getTime() + _refTime : keyTime;
+}
+
+void
+DSPasteKeysCommand::recordReplacedKeys()
+{
+    _replaced.clear();
+    _replacedOptions = ChoiceKeyframeOptionStates();
+    for (std::list<DSKnobWPtr>::const_iterator it = _dstKnobs.begin(); it != _dstKnobs.end(); ++it) {
+        const DSKnobPtr knobContext = it->lock();
+        if (!knobContext) {
+            continue;
+        }
+        const int dim = knobContext->getDimension();
+        const KnobIPtr knob = knobContext->getInternalKnob();
+        _replacedOptions.record(knob);
+        for (std::size_t i = 0; i < _keys.size(); ++i) {
+            if ( !pastesTo(knob, i) ) {
+                continue;
+            }
+            const double setTime = pasteTime(i);
+            for (int j = 0; j < knob->getDimension(); ++j) {
+                if ( (dim != -1) && (j != dim) ) {
+                    continue;
+                }
+                // the curve that the keyframes are set on: during a render, the GUI curve, which has the edits made
+                // during it
+                const CurvePtr curve = knob->getCurveForKeyFrameSet(ViewIdx(0), j);
+                ReplacedKey r;
+                if ( !curve || !curve->getKeyFrameWithTime(setTime, &r.key) ) {
+                    continue;
+                }
+                bool recorded = false; // two pasted keyframes at the same time replace one keyframe
+                for (std::size_t k = 0; k < _replaced.size() && !recorded; ++k) {
+                    recorded = (_replaced[k].knob.lock() == knob) && (_replaced[k].dimension == j) &&
+                               (_replaced[k].key.getTime() == setTime);
+                }
+                if (!recorded) {
+                    r.knob = knob;
+                    r.dimension = j;
+                    _replaced.push_back(r);
+                }
+            }
+        }
+    }
+}
+
+void
+DSPasteKeysCommand::restoreReplacedKeys()
+{
+    for (std::size_t i = 0; i < _replaced.size(); ++i) {
+        const KnobIPtr knob = _replaced[i].knob.lock();
+        if (knob) {
+            const KnobChanges_RAII changes( knob->getHolder() );
+            knob->setKeyFrame(_replaced[i].key, ViewSpec::all(), _replaced[i].dimension, eValueChangedReasonNatronGuiEdited);
+        }
+    }
+    _replacedOptions.restore();
+    _model->refreshSelectionBboxAndRedrawView();
 }
 
 void
@@ -1344,16 +1448,10 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
             KnobIPtr knob = knobContext->getInternalKnob();
             const KnobChanges_RAII changes( knob->getHolder() );
 
-            // The value of a string keyframe references a string (see StringAnimationManager): string keyframes
-            // can only be pasted to string parameters, and other keyframes cannot be pasted to string parameters.
-            // (DopeSheet::pasteKeys() warns about them)
-            if ( !_setValuesFromDestination &&
-                 ( _keys[i].isString != ( dynamic_cast<AnimatingKnobStringHelper*>( knob.get() ) != NULL ) ) ) {
+            if ( !pastesTo(knob, i) ) {
                 continue;
             }
-
-            double keyTime = _keys[i].key.getTime();
-            double setTime = _pasteRelativeToRefTime ? keyTime - _keys[_refKeyindex].key.getTime() + _refTime : keyTime;
+            const double setTime = pasteTime(i);
 
             if (add) {
 

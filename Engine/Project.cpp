@@ -58,7 +58,9 @@
 
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QTimer>
+#include <QTimeZone>
 #include <QThread>
 #include <QDir>
 #include <QDirIterator>
@@ -358,7 +360,7 @@ Project::findAutoSaveSuffix(const QString& fileName,
         { ntpExt, kAutoSaveSuffixBinary }, { ntpExt, kAutoSaveSuffixText }, { pyExt, kAutoSaveSuffixBinary }
     };
 
-    for (const std::pair<QString, const char*>& pattern : patterns) {
+    for (const std::pair<QString, const char * >& pattern : patterns) {
         const QString& ext = pattern.first;
         const QString suffixStr = QString::fromUtf8(pattern.second);
         int pos = fileName.indexOf(ext + suffixStr);
@@ -743,7 +745,7 @@ Project::loadProjectImpl(const QString & pathArg,
                 if ( (ret == eStandardButtonNo) || (ret == eStandardButtonEscape) ) {
                     QFile::remove(realPath + autosaveFileName);
                     // also an older auto-save in the other format (by 2.5, or by 2.6), more recent than the project
-                    Q_FOREACH(const QString& other, otherAutoSaves) {
+                    Q_FOREACH (const QString& other, otherAutoSaves) {
                         QFile::remove(realPath + other);
                     }
                 } else {
@@ -1150,7 +1152,7 @@ appendSavedGroupPyPlugVersions(const NodeCollection& collection,
                 versions.push_back(version);
             }
         }
-        if ( const NodeGroup* group = node->isEffectGroup() ) {
+        if ( const NodeGroup * group = node->isEffectGroup() ) {
             appendSavedGroupPyPlugVersions(*group, versions);
         }
     }
@@ -1411,7 +1413,8 @@ Project::saveProject_imp(const QString & pathArg,
                          bool updateProjectProperties,
                          QString* newFilePath,
                          QString* errorMessage,
-                         ProjectFileFormatEnum format)
+                         ProjectFileFormatEnum format,
+                         bool onlyIfModified)
 {
     // A background auto-save (see autoSave()) may be dropped: the project will be saved again later.
     // Any other save (user save, Save As, saveTemp, render save) must not be dropped silently (#825).
@@ -1439,11 +1442,8 @@ Project::saveProject_imp(const QString & pathArg,
         }
     }
 
-    if (!autoS && updateProjectProperties && isMainThread) {
-        // We are saving the project, do not auto-save (QTimer can only be stopped from its thread).
-        // A copy (saveTemp()) doesn't save the project's changes: their auto-save stays scheduled.
-        _imp->autoSaveTimer->stop();
-    }
+    // A scheduled auto-save stays scheduled: it is needed if this save fails or is a copy (saveTemp()), and does nothing
+    // if the project has no change since it was saved (onlyIfModified, see autoSave()).
 
     bool aborted = false;
     {
@@ -1481,8 +1481,9 @@ Project::saveProject_imp(const QString & pathArg,
                 aborted = true;
             }
         } else if (_imp->isSavingProject) {
-            // A background auto-save while another save is running (that save is at least as
-            // recent), or a save from within a save on the same thread (e.g. from the beforeProjectSave callback).
+            // A background auto-save while another save is running, which started since onAutoSaveTimerTriggered()
+            // tested for one: if that save fails or is a copy, the changes are auto-saved only after the next change.
+            // Or a save from within a save on the same thread (e.g. from the beforeProjectSave callback).
             l.unlock();
             QString message = tr("The project cannot be saved while it is being saved.");
             if (!autoS) {
@@ -1507,6 +1508,12 @@ Project::saveProject_imp(const QString & pathArg,
         if (errorMessage) {
             *errorMessage = message;
         }
+
+        return false;
+    }
+
+    if ( onlyIfModified && isSaveUpToDate() ) {
+        SavingProjectFlagResetter savingFlagResetter( _imp.get() );
 
         return false;
     }
@@ -1670,7 +1677,7 @@ nextBackup(const QString & filePath)
     QRegularExpressionMatch match = rx.match(filePath);
     if ( match.hasMatch() ) {
         int i = match.captured(1).toInt();
-        return filePath.left( match.capturedStart() ) + QString::fromUtf8(".~%1~").arg(i+1);
+        return filePath.left( match.capturedStart() ) + QString::fromUtf8(".~%1~").arg(i + 1);
     } else {
         return filePath + QString::fromUtf8(".~1~");
     }
@@ -1781,7 +1788,7 @@ Project::saveProjectInternal(const QString & path,
             if (appendTimeHash) {
                 Hash64 timeHash;
 
-                Q_FOREACH(QChar ch, timeStr) {
+                Q_FOREACH (QChar ch, timeStr) {
                     timeHash.append<unsigned short>( ch.unicode() );
                 }
                 timeHash.computeHash();
@@ -1860,9 +1867,20 @@ Project::saveProjectInternal(const QString & path,
     const std::string savedProjectFolder = QFileInfo(filePath).absolutePath().toStdString();
     if (!autoSave && updateProjectProperties) {
         _imp->autoSetProjectDirectory(path);
-        _imp->saveDate->setValue( timeStr.toStdString() );
+        // the time of SOURCE_DATE_EPOCH, if set, in UTC (getSourceDateEpoch())
+        qint64 sourceDateEpoch;
+        const QString saveDate = getSourceDateEpoch(&sourceDateEpoch) ?
+                                 QDateTime::fromSecsSinceEpoch( sourceDateEpoch, QTimeZone::utc() ).toString() : timeStr;
+        _imp->saveDate->setValue( saveDate.toStdString() );
         _imp->lastAuthorName->setValue( generateGUIUserName() );
         _imp->natronVersion->setValue( generateUserFriendlyNatronVersionName() );
+    }
+
+    // A change of the project from now on may not be in the file
+    unsigned int savedChangesCount;
+    {
+        QMutexLocker l(&_imp->projectLock);
+        savedChangesCount = _imp->changesCount;
     }
 
     // Same contents for both formats (see loadProjectInternal())
@@ -2040,8 +2058,17 @@ Project::saveProjectInternal(const QString & path,
             _imp->ageSinceLastSave = time;
             // a project saved by the user keeps its format, also if it came from the preference
             _imp->fileFormat = projectFormat;
+            if (_imp->resetCount == resetCount) {
+                // Modified if it changed while another thread saved it. The main thread handles the changes: those that
+                // it handles during its own save are of the save itself (e.g. the private data of a plug-in).
+                const bool changed = ( QThread::currentThread() != qApp->thread() ) && (_imp->changesCount != savedChangesCount);
+                _imp->lastAutoSave = changed ? QDateTime() : time;
+            }
         }
-        Q_EMIT projectNameChanged(path + name, false); //< notify the gui so it can update the title
+        // notify the gui so it can update the title; on the main thread, which may mark a change before it gets there
+        QMetaObject::invokeMethod(this, [this, path, name]() {
+            Q_EMIT projectNameChanged( path + name, !isSaveUpToDate() );
+        });
 
         //Create the lock file corresponding to the project
         createLockFile();
@@ -2058,8 +2085,6 @@ Project::saveProjectInternal(const QString & path,
             QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
             Q_EMIT projectNameChanged(projectPath + projectFilename, true);
         }
-    }
-    if (updateProjectProperties) {
         // (the auto-save runs in another thread, and the main thread marks changes: ProjectPrivate::markModified());
         // not if the project was reset since the save started: the auto-save was of the closed project, and the
         // stamp would make the new project count as modified
@@ -2089,7 +2114,8 @@ Project::autoSave()
 
     QString path = QString::fromUtf8( _imp->getProjectPath().c_str() );
     QString name = QString::fromUtf8( _imp->getProjectFilename().c_str() );
-    saveProject_imp(path, name, true, true, 0);
+    // not if the project was saved since the auto-save was scheduled: it would mark the saved project as modified
+    saveProject_imp(path, name, true, true, 0, 0, eProjectFileFormatNone, true /*onlyIfModified*/);
 }
 
 void
@@ -2137,14 +2163,14 @@ Project::onAutoSaveTimerTriggered()
     if ( !getApp() ) {
         return;
     }
-    // no auto-save of a project being closed (see autoSave())
-    if ( _imp->resetting || isProjectClosing() ) {
+    // no auto-save of a project being closed, or without changes since its last save (see autoSave())
+    if ( _imp->resetting || isProjectClosing() || isSaveUpToDate() ) {
         return;
     }
 
-    ///check that all schedulers are not working.
+    ///check that all schedulers are not working, and that no save is running, which may fail.
     ///If so launch an auto-save, otherwise, restart the timer.
-    bool canAutoSave = !hasNodeRendering() && !getApp()->isShowingDialog();
+    bool canAutoSave = !hasNodeRendering() && !getApp()->isShowingDialog() && !isSaveInProgress();
 
     if (canAutoSave) {
         // "SyncPrivateData ... generally occurs when an effect is about to be saved or copied"
@@ -2157,7 +2183,7 @@ Project::onAutoSaveTimerTriggered()
         watcher->setFuture( QtConcurrent::run( [this]() { autoSave(); } ) );
         _imp->autoSaveFutures.push_back(watcher);
     } else {
-        ///If the auto-save failed because a render is in progress, try every 2 seconds to auto-save.
+        ///If the auto-save failed because a render or a save is in progress, try every 2 seconds to auto-save.
         ///We don't use the user-provided timeout interval here because it could be an inapropriate value.
         _imp->autoSaveTimer->start(2000);
     }
@@ -2219,7 +2245,7 @@ Project::findAutoSaveForProject(const QString& projectPath,
     QDateTime bestTime;
     QStringList candidates;
 
-    Q_FOREACH(const QString &entry, entries) {
+    Q_FOREACH (const QString &entry, entries) {
         int projectNameSize;
         if ( (findAutoSaveSuffix(entry, 0, &projectNameSize) == -1) || entry.contains( QString::fromUtf8("RENDER_SAVE") ) ) {
             continue;
@@ -2369,9 +2395,9 @@ Project::initializeKnobs()
     _imp->gpuSupport->setName("gpuRendering");
     {
         std::vector<ChoiceOption> entries;
-        entries.push_back(ChoiceOption("Enabled","",tr("Enable GPU rendering if required resources are available and the plugin supports it.").toStdString()));
+        entries.push_back(ChoiceOption("Enabled", "", tr("Enable GPU rendering if required resources are available and the plugin supports it.").toStdString()));
         entries.push_back(ChoiceOption("Disabled", "", tr("Disable GPU rendering for all plug-ins.").toStdString()));
-        entries.push_back(ChoiceOption("Disabled if background","",tr("Disable GPU rendering when rendering with NatronRenderer but not in GUI mode.").toStdString()));
+        entries.push_back(ChoiceOption("Disabled if background", "", tr("Disable GPU rendering when rendering with NatronRenderer but not in GUI mode.").toStdString()));
         _imp->gpuSupport->populateChoices(entries);
     }
     _imp->gpuSupport->setAnimationEnabled(false);
@@ -2391,13 +2417,13 @@ Project::initializeKnobs()
     // (a knob that doesn't evaluate on change is not undoable by default, KnobHelper::getCanUndo()) (#2792)
     _imp->natron25AlphaToColor->setCanUndo(true);
     _imp->natron25AlphaToColor->setHintToolTip( tr("Converts alpha-only images to color as Natron 2.5 and earlier did: "
-                                                    "an alpha-only image (a matte) that a node gets or renders where it "
-                                                    "needs color (RGB or RGBA) has its alpha in red, green and blue, "
-                                                    "instead of black. A one-channel layer that is not an alpha (a depth "
-                                                    "pass) has its value in red, green, blue and alpha either way. "
-                                                    "Natron turns it on when it opens a project saved by Natron 2.5 or "
-                                                    "earlier, and the project saves it while it is on; it is off in new "
-                                                    "projects.") );
+                                                   "an alpha-only image (a matte) that a node gets or renders where it "
+                                                   "needs color (RGB or RGBA) has its alpha in red, green and blue, "
+                                                   "instead of black. A one-channel layer that is not an alpha (a depth "
+                                                   "pass) has its value in red, green, blue and alpha either way. "
+                                                   "Natron turns it on when it opens a project saved by Natron 2.5 or "
+                                                   "earlier, and the project saves it while it is on; it is off in new "
+                                                   "projects.") );
     // hidden from the panel (a compatibility setting, set by the project load; Python sets it by its name), except in a
     // project that comes from Natron 2.5 (ProjectPrivate::showNatron25AlphaToColorIfOn()); secret by default: hidden in
     // a new project, and Restore Defaults keeps it (DockablePanel::onRestoreDefaultsButtonClicked())
@@ -2472,10 +2498,10 @@ Project::initializeKnobs()
     KnobPagePtr lutPages = AppManager::createKnob<KnobPage>( this, tr("LUT") );
     std::vector<ChoiceOption> colorSpaces;
     // Keep it in sync with colorspaceParamIndexToEnum(): the choice index is not a ViewerColorSpaceEnum value
-    colorSpaces.push_back(ChoiceOption("Linear","",""));
-    colorSpaces.push_back(ChoiceOption("sRGB","",""));
-    colorSpaces.push_back(ChoiceOption("Rec.709","",""));
-    colorSpaces.push_back(ChoiceOption("BT1886","",""));
+    colorSpaces.push_back(ChoiceOption("Linear", "", ""));
+    colorSpaces.push_back(ChoiceOption("sRGB", "", ""));
+    colorSpaces.push_back(ChoiceOption("Rec.709", "", ""));
+    colorSpaces.push_back(ChoiceOption("BT1886", "", ""));
 
     _imp->colorSpace8u = AppManager::createKnob<KnobChoice>( this, tr("8-Bit LUT") );
     _imp->colorSpace8u->setName("defaultColorSpace8u");
@@ -2898,7 +2924,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
     {
         QMutexLocker k(&_imp->formatMutex);
 
-        for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it!=_imp->builtinFormats.end(); ++it) {
+        for (std::list<Format>::const_iterator it = _imp->builtinFormats.begin(); it != _imp->builtinFormats.end(); ++it) {
             if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                 f = *it;
                 foundFormat = true;
@@ -2906,7 +2932,7 @@ Project::getFormatNameFromRect(const RectI& rect, double par, std::string* name)
             }
         }
         if (!foundFormat) {
-            for (std::list<Format>::const_iterator it = _imp->additionalFormats.begin(); it!=_imp->additionalFormats.end(); ++it) {
+            for (std::list<Format>::const_iterator it = _imp->additionalFormats.begin(); it != _imp->additionalFormats.end(); ++it) {
                 if (it->x1 == rect.x1 && it->y1 == rect.y1 && it->x2 == rect.x2 && it->y2 == rect.y2 && par == it->getPixelAspectRatio()) {
                     f = *it;
                     foundFormat = true;
@@ -3370,7 +3396,7 @@ Project::onKnobValueChanged(KnobI* knob,
             if ( !useOcioConfig(config, &reason) ) {
                 // the project keeps it, and uses it when it is opened again
                 _imp->ocioConfigNote = tr("The project's OpenColorIO configuration is now %1, but its nodes keep using %2: %3")
-                                       .arg( QString::fromUtf8( config.c_str() ), QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ), reason );
+                                       .arg( QString::fromUtf8( config.c_str() ), qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME), reason );
                 Dialogs::warningDialog( "OpenColorIO", _imp->ocioConfigNote.toStdString() );
             }
         }
@@ -3395,7 +3421,7 @@ Project::onKnobValueChanged(KnobI* knob,
     }
 
     // a change of the project's settings: modified (triggerAutoSave() shows it in the title), and auto-saved
-    if (shouldAutoSave) {
+    if ( shouldAutoSave && !UnchangedValuesScope::contains(knob) ) {
         if ( QThread::currentThread() == qApp->thread() ) {
             triggerAutoSave();
         }
@@ -3417,7 +3443,7 @@ Project::refreshOpenGLRenderingFlagOnNodes()
     const bool activated = isGPURenderingEnabledInProject();
     NodesList allNodes;
     getNodes_recursive(allNodes, false);
-    for (NodesList::iterator it = allNodes.begin(); it!=allNodes.end(); ++it) {
+    for (NodesList::iterator it = allNodes.begin(); it != allNodes.end(); ++it) {
         (*it)->onOpenGLEnabledKnobChangedOnProject(activated);
     }
 }
@@ -3517,7 +3543,7 @@ Project::getPluginVersionsReport(const std::list<PyPlugVersionNode>& pyPlugVersi
         }
     }
     std::list<NewerMajorNode> newer = getNodesWithNewerMajors();
-    newer.remove_if([&changed](const NewerMajorNode& node) { return changed.count(node.name) != 0; });
+    newer.remove_if([&changed](const NewerMajorNode & node) { return changed.count(node.name) != 0; });
     std::set<std::string> named;
     for (const NewerMajorNode& node : newer) {
         named.insert(node.name);
@@ -3567,7 +3593,7 @@ Project::restoreNatron25OcioColorSpace(const std::string& param,
         // made, the project set it to its configuration (applyOcioConfigOfLoadedProject()): a project saved by Natron
         // 2.5 saves none and gets the configuration of new projects, unless the variable was set before Natron started
         // or the plug-ins already use another one (useOcioConfig() then leaves it as it is).
-        _imp->natron25OcioRoles.reset( new Natron25OcioRoles( QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ) ) );
+        _imp->natron25OcioRoles.reset( new Natron25OcioRoles( qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME) ) );
     }
     const std::optional<Natron25OcioRoles::Rewrite> rewrite = _imp->natron25OcioRoles->rewrite(*value);
     if (!rewrite) {
@@ -3596,7 +3622,7 @@ Project::notifyValuesChangedByCreateInstance(const KnobHolder::ValueChanges& cha
     assert( QThread::currentThread() == qApp->thread() );
     const AppInstancePtr app = getApp();
     // the node of a holder of this project (the changes may reach the knobs of another app through links)
-    const auto nodeOf = [&app](KnobHolder* holder) {
+    const auto nodeOf = [&app](KnobHolder * holder) {
         const EffectInstance* effect = dynamic_cast<const EffectInstance*>(holder);
         NodePtr node = effect ? effect->getNode() : NodePtr();
 
@@ -3610,7 +3636,7 @@ Project::notifyValuesChangedByCreateInstance(const KnobHolder::ValueChanges& cha
     }
     // listed at the end of the load (ProjectPrivate::restoreFromSerialization())
     const auto append = [&nodeOf](const std::set<KnobHolder*>& holders,
-                                  std::vector<NodeWPtr>* nodes) {
+    std::vector<NodeWPtr>* nodes) {
         for (const auto holder : holders) {
             if ( const NodePtr node = nodeOf(holder) ) {
                 nodes->push_back(node);
@@ -3919,7 +3945,7 @@ Project::removeLastAutosave()
     QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
     StrUtils::ensureLastPathSeparator(projectPath);
     const char* suffixes[] = { kAutoSaveSuffixBinary, kAutoSaveSuffixText };
-    for (const char* suffix : suffixes) {
+    for (const char * suffix : suffixes) {
         QString autoSaveFilePath = projectPath + projectFilename + QString::fromUtf8(suffix);
         if ( QFile::exists(autoSaveFilePath) && canRemoveAutoSave(autoSaveFilePath) ) {
             QFile::remove(autoSaveFilePath);
@@ -3955,7 +3981,7 @@ Project::refreshAutoSaveDisabled()
     }
     others.append(autoSaveFileName);
     bool foreign = false;
-    Q_FOREACH(const QString& f, others) {
+    Q_FOREACH (const QString& f, others) {
         if ( !wroteAutoSave(path + f) ) {
             foreign = true;
         }
@@ -3990,7 +4016,7 @@ Project::clearAutoSaves(const QString& dirPath)
     QDir savesDir(dirPath);
     QStringList entries = savesDir.entryList(QDir::Files | QDir::NoDotAndDotDot);
 
-    Q_FOREACH(const QString &entry, entries) {
+    Q_FOREACH (const QString &entry, entries) {
         ///Do not remove the RENDER_SAVE used by the background processes to render because otherwise they may fail to start rendering.
         /// @see AppInstance::startWritersRendering
         if ( entry.contains( QString::fromUtf8("RENDER_SAVE") ) ) {
@@ -4581,6 +4607,14 @@ Project::getCacheIDPrefix() const
         tag = _imp->cacheIDTag;
     }
 
+    return cacheIDPrefix(creationTime, tag);
+}
+
+// static
+std::string
+Project::cacheIDPrefix(qint64 creationTime,
+                       quint32 tag)
+{
     // Script names have no '/'
     return QString::number(creationTime, 16).toStdString() + '-' + QString::number(tag, 16).toStdString() + '/';
 }
@@ -4596,16 +4630,16 @@ Project::isCacheIDOfProject(const std::string& cacheID) const
 inline ViewerColorSpaceEnum colorspaceParamIndexToEnum(int index)
 {
     switch (index) {
-        case 0:
-            return eViewerColorSpaceLinear;
-        case 1:
-            return eViewerColorSpaceSRGB;
-        case 2:
-            return eViewerColorSpaceRec709;
-        case 3:
-            return eViewerColorSpaceBT1886;
-        default:
-            return eViewerColorSpaceLinear;
+    case 0:
+        return eViewerColorSpaceLinear;
+    case 1:
+        return eViewerColorSpaceSRGB;
+    case 2:
+        return eViewerColorSpaceRec709;
+    case 3:
+        return eViewerColorSpaceBT1886;
+    default:
+        return eViewerColorSpaceLinear;
     }
 }
 
@@ -4755,6 +4789,15 @@ Project::expandVariable(const std::string& varName,
         str.erase(str.begin() + varName.size() + 1);
         str.erase( str.begin() );
         str.replace(0, varName.size(), varValue);
+        // a root value has its separator ("/", "D:/"): [Project]/a.exr is /a.exr, not //a.exr, also in a project
+        // saved by 2.5, whose [Project] was "D:" for a project in the root of drive D, and through a path defined as
+        // "[Project]/" ([Disk]/a.exr gives [Project]//a.exr, which is D:/a.exr too); no path is made relative to a
+        // root with a separator after it (makeRelativeToVariable(), findReplaceVariable()), so none is lost here
+        if ( StrUtils::isRootFolder(varValue) ) {
+            while ( ( str.size() > varValue.size() ) && StrUtils::isPathSeparator(str[varValue.size()]) ) {
+                str.erase(varValue.size(), 1);
+            }
+        }
 
         return true;
     }
@@ -4931,6 +4974,17 @@ fromSharedFolderResolved(const QString& folder,
 }
 #endif
 
+// Whether a path through the project path of value has a separator after the variable: when value doesn't end with
+// one ([Project]/a.exr), or is a root, whose separator is its own ([Project]/a.exr for "/" or "D:/", which
+// expandVariable() reads as /a.exr or D:/a.exr, as a project saved by 2.5 has it); not [Shots]a.exr for "/p/shots/"
+static bool
+takesSeparatorAfterVariable(const std::string& value)
+{
+    const char last = value.empty() ? 0 : value[value.size() - 1];
+
+    return ( (last != '/') && (last != '\\') ) || StrUtils::isRootFolder(value);
+}
+
 // The rest of path (in folder, both in the same form) after folder, without its first separator (empty for the folder)
 static std::string
 pathAfterFolder(const std::string& path,
@@ -4962,7 +5016,13 @@ Project::findReplaceVariable(const std::map<std::string, std::string>& env,
         replaceStr += '[';
         replaceStr += longestName;
         replaceStr += ']';
-        str.replace(0, longestVar.size(), replaceStr);
+        // (the separator of a root stays after the variable; a path with another separator after the root, such as
+        // "//server/share" in "/" or "D://a.exr" in "D:/", stays as it is: expandVariable() would drop it)
+        const bool keepSeparator = StrUtils::isRootFolder(longestVar) && ( str.size() > longestVar.size() );
+        if ( keepSeparator && StrUtils::isPathSeparator(str[longestVar.size()]) ) {
+            return;
+        }
+        str.replace(0, longestVar.size() - (keepSeparator ? 1 : 0), replaceStr);
 
         return;
     }
@@ -5001,8 +5061,7 @@ Project::findReplaceVariable(const std::map<std::string, std::string>& env,
     const std::string& value = values[longest];
     str = '[' + names[longest] + ']';
     if ( !rest.empty() ) {
-        const char last = value[value.size() - 1];
-        if ( (last != '/') && (last != '\\') ) {
+        if ( takesSeparatorAfterVariable(value) ) {
             str += '/'; // unless the folder as written ends with the separator ([Shots]a.exr)
         }
         str += rest;
@@ -5024,6 +5083,8 @@ Project::makeRelativeToVariable(const std::string& varName,
         relative = str.substr( varValue.size() );
         if ( !hasTrailingSep && !relative.empty() ) {
             relative.erase(0, 1); // the separator
+        } else if ( StrUtils::isRootFolder(varValue) && !relative.empty() && StrUtils::isPathSeparator(relative[0]) ) {
+            return; // another separator after the root stays as it is (see findReplaceVariable())
         }
     } else {
         QString folder = QString::fromUtf8( varValue.c_str() );
@@ -5073,7 +5134,7 @@ Project::makeRelativeToVariable(const std::string& varName,
     // the folder itself is the bare variable
     str = '[' + varName + ']';
     if ( !relative.empty() ) {
-        if (!hasTrailingSep) {
+        if ( takesSeparatorAfterVariable(varValue) ) {
             str += '/';
         }
         str += relative;
@@ -5407,7 +5468,7 @@ Project::useOcioConfig(const std::string& config,
 
         return false;
     }
-    const QString current = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    const QString current = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
     if ( Settings::isSameOcioConfig(file, current) ) {
         return true;
     }
@@ -5445,7 +5506,7 @@ Project::setOcioConfigOfNewProject()
     QString reason;
     if ( !useOcioConfig(config, &reason) ) {
         // the configuration that its nodes will use
-        config = settings->ocioConfigName( QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) ) );
+        config = settings->ocioConfigName( qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME) );
     }
     _imp->ocioConfig->setValue(config);
 }
@@ -5742,21 +5803,8 @@ Project::extractTreesFromNodes(const NodesList& nodes,
         if (isOutput) {
             NodesTree tree;
             tree.output.node = *it;
-            // An output node appears once per link in getGuiOutputs(), and it may be connected
-            // to this node through several of its inputs: record every (input number, output node) link once.
-            const NodesWList& outputs = (*it)->getGuiOutputs();
-            std::set<NodePtr> visitedOutputs;
-            for (NodesWList::const_iterator it2 = outputs.begin(); it2 != outputs.end(); ++it2) {
-                NodePtr output = it2->lock();
-                if ( !output || !visitedOutputs.insert(output).second ) {
-                    continue;
-                }
-                int nInputs = output->getNInputs();
-                for (int idx = 0; idx < nInputs; ++idx) {
-                    if (output->getRealInput(idx) == *it) {
-                        tree.output.outputs.push_back( std::make_pair(idx, *it2) );
-                    }
-                }
+            for ( const std::pair<NodePtr, int>& link : (*it)->getGuiOutputLinks() ) {
+                tree.output.outputs.push_back( std::make_pair(link.second, link.first) );
             }
 
             const std::vector<NodeWPtr>& inputs = (*it)->getGuiInputs();

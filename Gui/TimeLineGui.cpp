@@ -205,22 +205,28 @@ struct TimelineGuiPrivate
     {
     }
 
+    // With the sync on (Gui::isTripleSyncEnabled()), the Curve Editor, the Dope Sheet and the other viewers' timelines
+    // show the range that this timeline shows, from its left edge to its right edge: not shifted, without the margin
+    // of TimeLineGui::centerOn(), and not rounded to whole frames
     void updateEditorFrameRanges()
     {
-        double zoomRight = parent->toTimeLine(parent->width() - 1);
+        double left, right;
 
-        gui->getCurveEditor()->getCurveWidget()->centerOn(tlZoomCtx.left - 5, zoomRight - 5);
-        gui->getDopeSheetEditor()->centerOn(tlZoomCtx.left - 5, zoomRight - 5);
+        parent->getVisibleRange(&left, &right);
+        gui->getCurveEditor()->getCurveWidget()->centerOn(left, right);
+        gui->getDopeSheetEditor()->centerOn(left, right);
     }
 
     void updateOpenedViewersFrameRanges()
     {
-        double zoomRight = parent->toTimeLine(parent->width() - 1);
+        double left, right;
+
+        parent->getVisibleRange(&left, &right);
         const std::list<ViewerTab *> &viewers = gui->getViewersList();
 
         for (std::list<ViewerTab *>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
             if ( (*it) != viewerTab ) {
-                (*it)->centerOn(tlZoomCtx.left, zoomRight);
+                (*it)->centerOn_tripleSync(left, right);
             }
         }
     }
@@ -1176,8 +1182,8 @@ TimeLineGui::recenterOnBounds()
 }
 
 void
-TimeLineGui::centerOn_tripleSync(SequenceTime left,
-                                 SequenceTime right)
+TimeLineGui::centerOn_tripleSync(double left,
+                                 double right)
 {
     double curveWidth = right - left;
     double w = width();
@@ -1193,8 +1199,8 @@ TimeLineGui::centerOn_tripleSync(SequenceTime left,
 }
 
 void
-TimeLineGui::getVisibleRange(SequenceTime* left,
-                             SequenceTime* right) const
+TimeLineGui::getVisibleRange(double* left,
+                             double* right) const
 {
     *left = _imp->tlZoomCtx.left;
     double w = width();

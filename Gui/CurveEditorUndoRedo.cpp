@@ -37,6 +37,7 @@
 #include "Gui/CurveEditor.h"
 #include "Gui/CurveGui.h"
 #include "Gui/KnobGui.h"
+#include "Gui/KnobGuiContainerHelper.h"
 #include "Gui/CurveWidget.h"
 
 #include "Engine/Bezier.h"
@@ -272,9 +273,53 @@ AddKeysCommand::recordItemStates()
 }
 
 void
+AddKeysCommand::recordReplacedKeys()
+{
+    _replaced.assign( _keys.size(), std::vector<KeyFrame>() );
+    _replacedOptions = ChoiceKeyframeOptionStates();
+    std::size_t index = 0;
+    for (KeysToAddList::const_iterator it = _keys.begin(); it != _keys.end(); ++it, ++index) {
+        const KnobGuiPtr guiKnob = it->knobUI.lock();
+        const KnobCurveGui* isKnobCurve = dynamic_cast<const KnobCurveGui*>( it->curveUI.get() );
+        const KnobIPtr knob = guiKnob ? guiKnob->getKnob() : KnobIPtr();
+        // the keys that addOrRemoveKeyframe() sets through the param's interface (KnobGui::setKeyframes())
+        if ( !knob || !isKnobCurve || std::dynamic_pointer_cast<KnobParametric>(knob) ) {
+            continue;
+        }
+        // the curve that the keys are set on: during a render, the GUI curve, which has the edits made during it
+        const CurvePtr curve = knob->getCurveForKeyFrameSet( ViewIdx(0), isKnobCurve->getDimension() );
+        // and the options that the keyframes of a choice param keep while the menu doesn't have them
+        _replacedOptions.record(knob);
+        KeyFrame existing;
+        for (std::size_t i = 0; curve && i < it->keyframes.size(); ++i) {
+            if ( curve->getKeyFrameWithTime(it->keyframes[i].getTime(), &existing) ) {
+                _replaced[index].push_back(existing);
+            }
+        }
+    }
+}
+
+void
+AddKeysCommand::restoreReplacedKeys()
+{
+    std::size_t index = 0;
+    for (KeysToAddList::const_iterator it = _keys.begin(); it != _keys.end() && index < _replaced.size(); ++it, ++index) {
+        const KnobGuiPtr guiKnob = it->knobUI.lock();
+        const KnobCurveGui* isKnobCurve = dynamic_cast<const KnobCurveGui*>( it->curveUI.get() );
+        if ( guiKnob && isKnobCurve && !_replaced[index].empty() ) {
+            guiKnob->setKeyframes( _replaced[index], isKnobCurve->getDimension(), ViewIdx(0) );
+        }
+    }
+}
+
+void
 AddKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     addOrRemoveKeyframe(false, false);
+    // the keyframes that were at the times of the keys come back, with their values and interpolations
+    restoreReplacedKeys();
+    _replacedOptions.restore();
     // the shapes get back the keyframes they had, with their points
     _shapes.restore();
     _shapes.evaluate();
@@ -285,7 +330,10 @@ AddKeysCommand::undo()
 void
 AddKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     recordItemStates();
+    recordReplacedKeys();
     addOrRemoveKeyframe(false, true);
 }
 
@@ -317,6 +365,7 @@ SetKeysCommand::SetKeysCommand(CurveWidget *editor,
 void
 SetKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( _guiCurve.get() );
     BezierCPCurveGui* isBezierCurve = dynamic_cast<BezierCPCurveGui*>( _guiCurve.get() );
 
@@ -340,6 +389,8 @@ SetKeysCommand::undo()
 void
 SetKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     recordItemStates();
     addOrRemoveKeyframe(true, true);
 }
@@ -462,6 +513,7 @@ RemoveKeysCommand::addOrRemoveKeyframe(bool add)
 void
 RemoveKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     addOrRemoveKeyframe(true);
     // the shapes get back their points at the keyframes, not the ones interpolated there
     _shapes.restore();
@@ -475,6 +527,8 @@ RemoveKeysCommand::undo()
 void
 RemoveKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     // the selected Roto items that keep their own value, which the removal replaces (#2533)
     for (std::map<CurveGuiPtr, std::vector<KeyFrame> >::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
         const KnobCurveGui* isKnobCurve = dynamic_cast<const KnobCurveGui*>( it->first.get() );
@@ -630,12 +684,14 @@ MoveKeysCommand::move(double dt,
 void
 MoveKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     move(-_dt, -_dv);
 }
 
 void
 MoveKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_firstRedoCalled);
     move(_dt, _dv);
     _firstRedoCalled = true;
 }
@@ -795,12 +851,15 @@ SetKeysInterpolationCommand::setNewInterpolation(bool undo)
 void
 SetKeysInterpolationCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     setNewInterpolation(true);
 }
 
 void
 SetKeysInterpolationCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_redone);
+    _redone = true;
     setNewInterpolation(false);
 }
 
@@ -971,12 +1030,14 @@ MoveTangentCommand::setNewDerivatives(bool undo)
 void
 MoveTangentCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     setNewDerivatives(true);
 }
 
 void
 MoveTangentCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_firstRedoCalled);
     setNewDerivatives(false);
     _firstRedoCalled = true;
 }
@@ -1233,12 +1294,14 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
 void
 TransformKeysCommand::undo()
 {
+    const UndoCommandRunning_RAII running;
     transformKeys(_invMatrix, true);
 }
 
 void
 TransformKeysCommand::redo()
 {
+    const UndoCommandRunning_RAII running(_firstRedoCalled);
     transformKeys(_matrix, false);
 }
 

@@ -30,6 +30,10 @@
 
 #include <array>
 #include <atomic>
+#include <list>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "Node.h"
 #include "Timer.h" // gettimeofday()
@@ -153,6 +157,58 @@ struct FormatKnob
 };
 
 
+// The saved knobs of a node (NodeSerialization::getKnobsValues()), indexed once by the names under which loadKnob()
+// may load each: its saved name, the name that filterKnobNameCompat() gives it, and its name up to letter case
+// (StrUtils::iequals()). With it, loading the knobs of a node costs one lookup per knob, instead of one pass over the
+// saved knobs per knob, which made the load of a node with thousands of parameters take seconds. The filters are those
+// of the node and of the project being loaded when it is built.
+class Node::SavedKnobs
+{
+public:
+    SavedKnobs(const Node& node, const std::list<KnobSerializationPtr>& values);
+
+    // the saved knobs, in their saved order
+    const std::list<KnobSerializationPtr>& values() const
+    {
+        return *_values;
+    }
+
+    // The saved knobs that loadKnob() may load into a knob named name, in their saved order: those saved under name,
+    // those that filterKnobNameCompat() renames to name, and caseVariant (getSavedCaseVariant()), if not null
+    std::vector<KnobSerializationPtr> candidates(const std::string& name, const KnobSerializationPtr& caseVariant) const;
+
+    // whether a saved knob has the name, exactly
+    bool hasName(const std::string& name) const
+    {
+        return _byName.count(name) != 0;
+    }
+
+    // whether filterKnobNameCompat() renames a saved knob to name
+    bool isRenamedTo(const std::string& name) const
+    {
+        return _byCompatName.count(name) != 0;
+    }
+
+    // The only saved knob whose name equals name up to letter case, or null if none or several do; renamed: whether
+    // filterKnobNameCompat() renames it
+    KnobSerializationPtr onlyUpToCase(const std::string& name, bool* renamed) const;
+
+private:
+    typedef std::unordered_map<std::string, std::vector<std::size_t> > Positions;
+
+    struct Entry
+    {
+        KnobSerializationPtr saved;
+        bool renamed; // by filterKnobNameCompat()
+    };
+
+    const std::list<KnobSerializationPtr>* _values; // the caller's, which outlives this index
+    std::vector<Entry> _entries; // in the order of _values
+    Positions _byName, _byCompatName, _byLowerCaseName;
+    std::unordered_map<const KnobSerialization*, std::size_t> _position; // in _entries
+};
+
+
 struct Node::Implementation
 {
     Q_DECLARE_TR_FUNCTIONS(Node)
@@ -194,6 +250,7 @@ public:
         , pyPlugInfo()
         , computingPreview(false)
         , previewThreadQuit(false)
+        , previewsForbidden(0)
         , computingPreviewMutex()
         , computingPreviewCond()
         , pluginInstanceMemoryUsed(0)
@@ -262,6 +319,7 @@ public:
         , currentSupportTiles(false)
         , currentSupportOpenGLRender(ePluginOpenGLRenderSupportNone)
         , openGLContextAttachFailed(false)
+        , renderedUnlicensed(false)
         , currentCanTransform(false)
         , draftModeUsed(false)
         , mustComputeInputRelatedData(true)
@@ -314,6 +372,11 @@ public:
                                    bool throwOnFailure);
 
     void ifGroupForceHashChangeOfInputs();
+
+    // Just before a change of the input inputNumber, a valid one, that nothing refuses any more: records whether it
+    // waits for Node::dequeueActions() (queued) and is made in a node tree creation (see inputsQueuedInNodeTree).
+    // Takes inputsMutex.
+    void recordInputChange(int inputNumber, bool queued);
 
     void runOnNodeCreatedCB(bool userEdited);
 
@@ -404,6 +467,9 @@ public:
         int masterDimension;
     };
     std::vector<RemovedLink> linksRemovedByDeactivate;
+    // The clones of this node that deactivate() made independent (onMasterNodeDeactivated()), which activate() makes
+    // its clones again. Main thread only.
+    NodesWList clonesMadeIndependentByDeactivate;
     mutable QMutex activatedMutex; //< protects activated
     bool activated;
     Plugin* plugin; //< the plugin which stores the function to instantiate the effect
@@ -411,9 +477,11 @@ public:
     PyPlugInfo pyPlugInfo;
     // The preview state, guarded by computingPreviewMutex: computingPreview is true while
     // makePreviewImage() computes a preview, previewThreadQuit is true while no preview may start;
-    // computingPreviewCond is signalled when computingPreview becomes false.
+    // previewsForbidden counts the forbidPreviews_blocking() not yet matched by allowPreviews(), during which no
+    // preview starts either; computingPreviewCond is signalled when computingPreview becomes false.
     bool computingPreview;
     bool previewThreadQuit;
+    int previewsForbidden;
     mutable QMutex computingPreviewMutex;
     QWaitCondition computingPreviewCond;
     size_t pluginInstanceMemoryUsed; //< global count on all EffectInstance's of the memory they use.
@@ -446,8 +514,8 @@ public:
     KnobBoolWPtr previewEnabledKnob;
     KnobBoolWPtr disableNodeKnob;
     KnobChoiceWPtr openglRenderingEnabledKnob;
-    /// the node's checkbox of each GPU API its plug-in supports (enable<API>Rendering), by GPUApi
-    std::array<KnobBoolWPtr, 4> gpuApiKnobs;
+    /// the node's GPU API order (gpuAPIOrder), empty for the one of the Preferences
+    KnobStringWPtr gpuApiOrderKnob;
     KnobIntWPtr lifeTimeKnob;
     KnobBoolWPtr enableLifeTimeKnob;
     KnobStringWPtr knobChangedCallback;
@@ -519,9 +587,17 @@ public:
     mutable QMutex nodeIsRenderingMutex; //< protects nodeIsRendering
     QString persistentMessage;
     int persistentMessageType;
+    Node::MessageOriginEnum persistentMessageOrigin = Node::eMessageOriginShown;
     U64 persistentMessageStamp; // nextPersistentMessageStamp() when it was set
-    // protects persistentMessage, persistentMessageType and persistentMessageStamp
+    // protects persistentMessage, persistentMessageType, persistentMessageOrigin and persistentMessageStamp
     mutable QMutex persistentMessageMutex;
+    // Whether the message is one that Node::clearErrorOfRenderToDisk() clears. With persistentMessageMutex locked.
+    bool hasErrorOfRenderToDisk() const
+    {
+        return !persistentMessage.isEmpty() && (persistentMessageOrigin == Node::eMessageOriginRenderToDisk) &&
+               (persistentMessageType == eMessageTypeError);
+    }
+
     // Node::isPluginUnavailable() (an atomic, set by refreshPluginAvailability() outside the lock), and why (protected
     // by persistentMessageMutex): the message of the node when it has no other one
     std::atomic<bool> pluginUnavailable{false};
@@ -550,6 +626,8 @@ public:
     // kOfxActionOpenGLContextAttached failed: "the host should not attempt to run the plug-in in OpenGL
     // render mode" (until the instance changes its OpenGL render support)
     bool openGLContextAttachFailed;
+    // the plug-in returned kOfxStatUnlicensed from a render action (Node::setRenderedUnlicensed())
+    std::atomic<bool> renderedUnlicensed;
     bool currentCanTransform;
     bool draftModeUsed, mustComputeInputRelatedData;
     bool duringPaintStrokeCreation; // protected by lastStrokeMovementMutex
@@ -584,6 +662,11 @@ public:
      */
     int inputModifiedRecursion;
     std::set<int> inputsModified;
+
+    // The inputs whose change, made while the node was being rendered, waits for Node::dequeueActions(), and was made
+    // while a node tree was created (an upgrade, the replacement of a node, a paste): the effect isn't told of them as
+    // of inputs that the user connects. Only used on the main thread.
+    std::set<int> inputsQueuedInNodeTree;
 
     //For readers, this is the name of the views in the file
     std::vector<std::string> createdViews;

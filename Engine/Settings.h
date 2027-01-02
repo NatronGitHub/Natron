@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <array>
+#include <atomic>
 #include <string>
 #include <map>
 #include <set>
@@ -89,7 +90,7 @@ public:
         eKnownHostNameNone,
     };
 
-    /// the values of each GPU API's enable<API>Rendering choice (option ids "enabled", "disabled", "foreground")
+    /// the values of the GPU Rendering choice (enableGPURendering): option ids "enabled", "disabled", "foreground"
     enum EnableOpenGLEnum
     {
         eEnableOpenGLEnabled = 0,
@@ -282,6 +283,7 @@ public:
     bool isAutoWipeEnabled() const;
     bool isAutoProxyEnabled() const;
     unsigned int getAutoProxyMipmapLevel() const;
+    bool isViewerPanPastScreenEdgeEnabled() const;
     int getMaxOpenedNodesViewerContext() const;
     bool viewerNumberKeys() const;
     bool viewerOverlaysPath() const;
@@ -291,6 +293,11 @@ public:
     bool areRGBPixelComponentsSupported() const;
 
     bool isTransformConcatenationEnabled() const;
+
+    // What Natron asks an unlicensed OpenFX plug-in to do in a render (kOfxImageEffectPropBehaviourWhenUnlicensed,
+    // OFX after 1.5.1): true for kOfxUnlicensedContinue (render, typically watermarked, and the render goes on), false
+    // for kOfxUnlicensedFail (the render fails)
+    bool isUnlicensedRenderContinued() const;
 
     bool useInputAForMergeAutoConnect() const;
 
@@ -580,10 +587,18 @@ public:
     /// the enabled devices of api from its stored keys (<api>Devices), applied to its backend (called by
     /// restoreSettings()); warns about the stored devices that are gone
     void restoreGPUDevices(GPUApi api);
-    /// enable<API>Rendering: Enabled, or Disabled If Background in a GUI session, and the API has a device
+    /// the API has a device that can render, whatever the preferences say
+    bool isGPUApiAvailable(GPUApi api) const;
+    /// enableGPURendering is Enabled, or Disabled If Background in a GUI session, and the API has a device. The GPU API
+    /// order is checked per node (Node::getGPUApiOrder())
     bool isGPURenderingEnabled(GPUApi api) const;
     /// isGPURenderingEnabled() for at least one API (the project's GPU Rendering parameter is enabled then)
     bool isAnyGPURenderingEnabled() const;
+    /// the GPU API order of the Preferences, as a list (GPUApiList)
+    std::string getGPUApiOrder() const;
+    /// the GPU API order of a plug-in in the Preferences, "" if it has none (the one of getGPUApiOrder())
+    std::string getPluginGPUApiOrder(const std::string& pluginID) const;
+    void setPluginGPUApiOrder(const std::string& pluginID, const std::string& list);
 
     /// hides the viewer's texture bit depth setting if the viewer's OpenGL has no float textures
     void refreshTexturesModeVisibility();
@@ -600,6 +615,10 @@ public:
     int getMaxOpenGLContexts() const;
 
     bool isDriveLetterToUNCPathConversionEnabled() const;
+
+    // the colours of the Dark or the Light theme, whatever the selected theme: those of each Appearance colour knob,
+    // by knob name (the knobs hold the colours of the Custom theme)
+    std::map<std::string, std::vector<double> > getThemeColors(bool light) const;
 
 Q_SIGNALS:
 
@@ -635,6 +654,9 @@ private:
     void updateAppearanceColorsEnabled();
     // refreshes what shows the Appearance colours (after a change of the theme)
     void refreshAppearance();
+    // the Start from Dark and Start from Light buttons: the theme's colours become the Custom colours, then Custom is
+    // selected
+    void startCustomThemeFrom(int theme);
     void initializeKnobsGuiColors();
     void initializeKnobsCurveEditorColors();
     void initializeKnobsDopeSheetColors();
@@ -682,9 +704,13 @@ private:
     KnobBoolPtr _pluginUseImageCopyForSource;
     KnobBoolPtr _activateRGBSupport;
     KnobBoolPtr _activateTransformConcatenationSupport;
+    KnobChoicePtr _unlicensedPlugins; // Continue (0) or Fail (1)
 
     // General/GPU rendering
     KnobPagePtr _gpuPage;
+    KnobChoicePtr _gpuRendering;   ///< all the GPU APIs: Enabled / Disabled / Disabled If Background
+    KnobStringPtr _gpuApiOrder;    ///< the GPU API order (GPUApiList)
+    KnobStringPtr _pluginGPUApiOrder; ///< those of the plug-ins (GPUApiList::ofPlugin())
     // OpenGL's own: Natron 2.5's choice of renderer (read once), and the number of contexts per device
     KnobChoicePtr _availableOpenGLRenderers;
     KnobIntPtr _nOpenGLContexts;
@@ -695,7 +721,7 @@ private:
     struct GPUApiKnobs
     {
         KnobStringPtr active;   ///< "Active <API> device": the enabled devices (a label)
-        KnobChoicePtr enable;   ///< enable<API>Rendering: Enabled / Disabled / Disabled If Background
+        std::atomic<bool> available{false}; ///< a device can render (populateGPUDevices()); read by the render threads
         /// the enabled devices: their GPUDeviceInfo::key, one per line (empty: the default device)
         KnobStringPtr devices;
         /// one checkbox per device (not saved: devices is), in the order of GPUApiBackend::devices()
@@ -708,6 +734,10 @@ private:
     GPUApiKnobs& gpuKnobs(GPUApi api) { return _gpuApiKnobs[static_cast<int>(api)]; }
     const GPUApiKnobs& gpuKnobs(GPUApi api) const { return _gpuApiKnobs[static_cast<int>(api)]; }
     void initializeKnobsGPUApi(GPUApi api);
+    void initializeKnobsGPUApiOrder();
+    void onGPURenderingChanged();
+    /// the GPU settings of all the APIs are hidden when no GPU API can render
+    void updateGPUSettingsVisibility();
     /// the enabled devices (indices in the backend's devices()) to the checkboxes, the backend and the active label
     void applyGPUDevices(GPUApi api, const std::vector<int>& enabled);
     /// the API of a device checkbox, if k is one
@@ -785,6 +815,7 @@ private:
     KnobBoolPtr _autoWipe;
     KnobBoolPtr _autoProxyWhenScrubbingTimeline;
     KnobChoicePtr _autoProxyLevel;
+    KnobBoolPtr _viewerPanPastScreenEdge;
     KnobIntPtr _maximumNodeViewerUIOpened;
     KnobBoolPtr _viewerNumberKeys;
     KnobBoolPtr _viewerOverlaysPath;
@@ -831,6 +862,8 @@ private:
     KnobFilePtr _qssFile;
     KnobIntPtr _defaultAppearanceVersion;
     KnobChoicePtr _appearanceTheme; // Dark, Light, System (that of the operating system), or Custom: the colours of the Appearance pages
+    KnobButtonPtr _appearanceStartFromDark; // copy the Dark theme's colours to the Custom colours, select Custom
+    KnobButtonPtr _appearanceStartFromLight; // the same with the Light theme's colours
 
     // Appearance/Main Window
     KnobPagePtr _guiColorsTab;

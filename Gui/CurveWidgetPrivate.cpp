@@ -185,85 +185,72 @@ CurveWidgetPrivate::createMenu()
 
     QAction* deleteKeyFramesAction = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorRemoveKeys,
                                                             kShortcutDescActionCurveEditorRemoveKeys, editMenu);
-    deleteKeyFramesAction->setShortcut( QKeySequence(Qt::Key_Backspace) );
     QObject::connect( deleteKeyFramesAction, SIGNAL(triggered()), _widget, SLOT(deleteSelectedKeyFrames()) );
     editMenu->addAction(deleteKeyFramesAction);
 
     QAction* copyKeyFramesAction = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorCopy,
                                                           kShortcutDescActionCurveEditorCopy, editMenu);
-    copyKeyFramesAction->setShortcut( QKeySequence(Qt::CTRL | Qt::Key_C) );
 
     QObject::connect( copyKeyFramesAction, SIGNAL(triggered()), _widget, SLOT(copySelectedKeyFramesToClipBoard()) );
     editMenu->addAction(copyKeyFramesAction);
 
     QAction* pasteKeyFramesAction = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorPaste,
                                                            kShortcutDescActionCurveEditorPaste, editMenu);
-    pasteKeyFramesAction->setShortcut( QKeySequence(Qt::CTRL | Qt::Key_V) );
     QObject::connect( pasteKeyFramesAction, SIGNAL(triggered()), _widget, SLOT(pasteKeyFramesFromClipBoardToSelectedCurve()) );
     editMenu->addAction(pasteKeyFramesAction);
 
     QAction* selectAllAction = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorSelectAll,
                                                       kShortcutDescActionCurveEditorSelectAll, editMenu);
-    selectAllAction->setShortcut( QKeySequence(Qt::CTRL | Qt::Key_A) );
     QObject::connect( selectAllAction, SIGNAL(triggered()), _widget, SLOT(selectAllKeyFrames()) );
     editMenu->addAction(selectAllAction);
 
 
     QAction* constantInterp = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorConstant,
                                                      kShortcutDescActionCurveEditorConstant, interpMenu);
-    constantInterp->setShortcut( QKeySequence(Qt::Key_K) );
     QObject::connect( constantInterp, SIGNAL(triggered()), _widget, SLOT(constantInterpForSelectedKeyFrames()) );
     interpMenu->addAction(constantInterp);
 
     QAction* linearInterp = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorLinear,
                                                    kShortcutDescActionCurveEditorLinear, interpMenu);
-    linearInterp->setShortcut( QKeySequence(Qt::Key_L) );
     QObject::connect( linearInterp, SIGNAL(triggered()), _widget, SLOT(linearInterpForSelectedKeyFrames()) );
     interpMenu->addAction(linearInterp);
 
 
     QAction* smoothInterp = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorSmooth,
                                                    kShortcutDescActionCurveEditorSmooth, interpMenu);
-    smoothInterp->setShortcut( QKeySequence(Qt::Key_Z) );
     QObject::connect( smoothInterp, SIGNAL(triggered()), _widget, SLOT(smoothForSelectedKeyFrames()) );
     interpMenu->addAction(smoothInterp);
 
 
     QAction* catmullRomInterp = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorCatmullrom,
                                                        kShortcutDescActionCurveEditorCatmullrom, interpMenu);
-    catmullRomInterp->setShortcut( QKeySequence(Qt::Key_R) );
     QObject::connect( catmullRomInterp, SIGNAL(triggered()), _widget, SLOT(catmullromInterpForSelectedKeyFrames()) );
     interpMenu->addAction(catmullRomInterp);
 
 
     QAction* cubicInterp = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorCubic,
                                                   kShortcutDescActionCurveEditorCubic, interpMenu);
-    cubicInterp->setShortcut( QKeySequence(Qt::Key_C) );
     QObject::connect( cubicInterp, SIGNAL(triggered()), _widget, SLOT(cubicInterpForSelectedKeyFrames()) );
     interpMenu->addAction(cubicInterp);
 
     QAction* horizontalInterp = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorHorizontal,
                                                        kShortcutDescActionCurveEditorHorizontal, interpMenu);
-    horizontalInterp->setShortcut( QKeySequence(Qt::Key_H) );
     QObject::connect( horizontalInterp, SIGNAL(triggered()), _widget, SLOT(horizontalInterpForSelectedKeyFrames()) );
     interpMenu->addAction(horizontalInterp);
 
 
     QAction* breakDerivatives = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorBreak,
                                                        kShortcutDescActionCurveEditorBreak, interpMenu);
-    breakDerivatives->setShortcut( QKeySequence(Qt::Key_X) );
     QObject::connect( breakDerivatives, SIGNAL(triggered()), _widget, SLOT(breakDerivativesForSelectedKeyFrames()) );
     interpMenu->addAction(breakDerivatives);
 
     QAction* frameAll = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorCenterAll,
                                                kShortcutDescActionCurveEditorCenterAll, interpMenu);
-    frameAll->setShortcut( QKeySequence(Qt::Key_A) );
     QObject::connect( frameAll, SIGNAL(triggered()), _widget, SLOT(frameAll()) );
     viewMenu->addAction(frameAll);
 
     QAction* frameCurve = new ActionWithShortcut(kShortcutGroupCurveEditor, kShortcutIDActionCurveEditorCenter,
                                                  kShortcutDescActionCurveEditorCenter, interpMenu);
-    frameCurve->setShortcut( QKeySequence(Qt::Key_F) );
     QObject::connect( frameCurve, SIGNAL(triggered()), _widget, SLOT(frameSelectedCurve()) );
     viewMenu->addAction(frameCurve);
 
@@ -773,7 +760,8 @@ CurveWidgetPrivate::isNearbyKeyFrameText(const QPoint& pt) const
         return KeyPtr();
     }
 
-    QFontMetrics fm( _widget->font() );
+    // the size of the text as drawn (in the text font, scaled by the screen pixel ratio), in widget pixels
+    const int fontHeight = _widget->getWidgetFontHeight();
     int yOffset = 4;
     for (SelectedKeys::const_iterator it = _selectedKeyFrames.begin(); it != _selectedKeyFrames.end(); ++it) {
         BezierCPCurveGui* isBezier = dynamic_cast<BezierCPCurveGui*>( it->first.get() );
@@ -784,7 +772,7 @@ CurveWidgetPrivate::isNearbyKeyFrameText(const QPoint& pt) const
                 topLeftWidget.ry() += yOffset;
 
                 QString coordStr =  QString::fromUtf8("x: %1, y: %2").arg( (*it2)->key.getTime() ).arg(y);
-                QPointF btmRightWidget( topLeftWidget.x() + fm.horizontalAdvance(coordStr) / _screenPixelRatio, topLeftWidget.y() + fm.height() / _screenPixelRatio );
+                QPointF btmRightWidget( topLeftWidget.x() + _widget->getStringWidthForCurrentFont( coordStr.toStdString() ), topLeftWidget.y() + fontHeight );
 
                 if ( (pt.x() >= topLeftWidget.x() - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && (pt.x() <= btmRightWidget.x() + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) &&
                      ( pt.y() >= topLeftWidget.y() - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && ( pt.y() <= btmRightWidget.y() + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) ) {
@@ -835,7 +823,8 @@ CurveWidgetPrivate::isNearbySelectedTangentText(const QPoint & pt) const
     if (_selectedKeyFrames.size() != 1) {
         return std::make_pair( MoveTangentCommand::eSelectedTangentLeft, KeyPtr() );
     }
-    QFontMetrics fm( _widget->font() );
+    // the size of the texts as drawn (in the text font, scaled by the screen pixel ratio), in widget pixels
+    const int fontHeight = _widget->getWidgetFontHeight();
     int yOffset = 4;
     for (SelectedKeys::const_iterator it = _selectedKeyFrames.begin(); it != _selectedKeyFrames.end(); ++it) {
         BezierCPCurveGui* isBezier = dynamic_cast<BezierCPCurveGui*>( it->first.get() );
@@ -847,10 +836,10 @@ CurveWidgetPrivate::isNearbySelectedTangentText(const QPoint & pt) const
                 topLeft_LeftTanWidget.ry() += yOffset;
                 topLeft_RightTanWidget.ry() += yOffset;
 
-                QString leftCoordStr =  QString( tr("l: %1") ).arg(std::floor( ( (*it2)->key.getLeftDerivative() * rounding ) + 0.5 ) / rounding);
-                QString rightCoordStr =  QString( tr("r: %1") ).arg(std::floor( ( (*it2)->key.getRightDerivative() * rounding ) + 0.5 ) / rounding);
-                QPointF btmRight_LeftTanWidget( topLeft_LeftTanWidget.x() + fm.horizontalAdvance(leftCoordStr) / _screenPixelRatio, topLeft_LeftTanWidget.y() + fm.height() / _screenPixelRatio );
-                QPointF btmRight_RightTanWidget( topLeft_RightTanWidget.x() + fm.horizontalAdvance(rightCoordStr) / _screenPixelRatio, topLeft_RightTanWidget.y() + fm.height() / _screenPixelRatio );
+                QString leftCoordStr =  QString::fromUtf8("l: %1").arg(std::floor( ( (*it2)->key.getLeftDerivative() * rounding ) + 0.5 ) / rounding);
+                QString rightCoordStr =  QString::fromUtf8("r: %1").arg(std::floor( ( (*it2)->key.getRightDerivative() * rounding ) + 0.5 ) / rounding);
+                QPointF btmRight_LeftTanWidget( topLeft_LeftTanWidget.x() + _widget->getStringWidthForCurrentFont( leftCoordStr.toStdString() ), topLeft_LeftTanWidget.y() + fontHeight );
+                QPointF btmRight_RightTanWidget( topLeft_RightTanWidget.x() + _widget->getStringWidthForCurrentFont( rightCoordStr.toStdString() ), topLeft_RightTanWidget.y() + fontHeight );
 
                 if ( (pt.x() >= topLeft_LeftTanWidget.x() - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && (pt.x() <= btmRight_LeftTanWidget.x() + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) &&
                      ( pt.y() >= topLeft_LeftTanWidget.y() - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && ( pt.y() <= btmRight_LeftTanWidget.y() + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) ) {

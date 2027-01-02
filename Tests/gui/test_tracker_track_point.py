@@ -7,8 +7,7 @@ from natrontest import *
 
 CHECKERBOARD = "net.sf.openfx.CheckerBoardPlugin"
 TRANSFORM = "net.sf.openfx.TransformPlugin"
-for plugin in (CHECKERBOARD,) + TRACKER_PLUGINS:  # TRANSFORM is one of TRACKER_PLUGINS
-    require_plugin(plugin)
+require_plugin(CHECKERBOARD, *TRACKER_PLUGINS)  # TRANSFORM is one of TRACKER_PLUGINS
 
 MOTION = (12.0, 7.0)
 # a corner of the 64x64 squares, which are centred on the format (1920x1080): x = 960 - 11 * 64, y = 540 - 4 * 64
@@ -42,6 +41,12 @@ def tracks():
 
 
 check(tracks() == [], "a new Tracker has %d tracks" % len(tracks()))
+
+# without a track, and so without its magnified view, the keys that nudge the selected tracks do nothing (an assertion
+# failed)
+for key in ("Up", "Down", "Left", "Right"):
+    NatronGuiTest.sendKey("Viewer1", key)
+wait_idle()
 
 # Add Track, then a click on the corner
 click_widget("addTrack")

@@ -20,8 +20,8 @@
 // per rectangle) that asks for no region of Source and fills its output with 0.5 (alpha 0.5, the Generator's value,
 // which HeldFetch checks). When the render window contains the pixel (32, 32), the render action counts the render in
 // "GatedRender.gateRenders", sets the counter "GatedRender.inRender" and waits (10 s at most) until the counter
-// "GatedRender.go" is set (counting a timeout in "GatedRender.waitTimeout"); the other renders count in
-// "GatedRender.otherRenders".
+// "GatedRender.go" is set (counting a timeout in "GatedRender.waitTimeout"), then fails if the counter "GatedRender.fail"
+// was set when it started; the other renders count in "GatedRender.otherRenders".
 
 #include <chrono>
 #include <cstring>
@@ -48,6 +48,7 @@ render(OfxImageEffectHandle effect,
         return kOfxStatFailed;
     }
     if ( (window.x1 <= 32) && (32 < window.x2) && (window.y1 <= 32) && (32 < window.y2) ) {
+        const bool fail = natronTestGetCounter("GatedRender.fail") != 0;
         natronTestIncrementCounter("GatedRender.gateRenders");
         natronTestSetCounter("GatedRender.inRender", 1);
         const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -56,6 +57,9 @@ render(OfxImageEffectHandle effect,
         }
         if (natronTestGetCounter("GatedRender.go") == 0) {
             natronTestIncrementCounter("GatedRender.waitTimeout");
+        }
+        if (fail) {
+            return kOfxStatFailed;
         }
     } else {
         natronTestIncrementCounter("GatedRender.otherRenders");

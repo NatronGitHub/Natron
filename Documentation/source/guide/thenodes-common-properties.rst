@@ -179,11 +179,10 @@ Every node has a **Node** tab with these parameters:
   callback**, ...): see the Developers Guide.
 - **GPU Rendering** (only for plug-ins that can render on the GPU): **Enabled**,
   **Disabled**, or **Disabled if background** (not when rendering with
-  NatronRenderer). Below it, one checkbox per GPU API the plug-in supports
-  (**Metal**, **CUDA**, **OpenCL**, **OpenGL**), all checked by default:
-  uncheck one to keep this node off that API. The node uses the first of
-  them, in that order, that is also enabled in the project settings and in
-  **Preferences > GPU Rendering**; otherwise the next one, or the CPU.
+  NatronRenderer).
+- **GPU API Order** (for the same plug-ins): the order in which the node tries
+  the GPU APIs that the plug-in supports. It is the one of the Preferences
+  until you uncheck **Same as in the Preferences**. See :ref:`gpu-api-order`.
 
 The **Info** tab shows information about the inputs and the output of the
 node: format, region of definition, frame range, layers, premultiplication.

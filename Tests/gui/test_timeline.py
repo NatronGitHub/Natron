@@ -63,17 +63,6 @@ check(windows, "no main window")
 menu_bar = windows[0].menuBar()
 
 
-def find_action(actions, text):
-    for a in actions:
-        if a.text().replace("&", "") == text:
-            return a
-        if a.menu() is not None:
-            found = find_action(a.menu().actions(), text)
-            if found is not None:
-                return found
-    return None
-
-
 clear = find_action(menu_bar.actions(), "Clear Playback Cache")
 check(clear is not None, "no Clear Playback Cache in the menus")
 clear.trigger()

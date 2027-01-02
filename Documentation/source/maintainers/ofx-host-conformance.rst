@@ -73,8 +73,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 1
       * - :ref:`Image effects <ofx-host-conformance-imageeffect>`
         - 111
-        - 93
-        - 13
+        - 94
+        - 12
         - 2
         - 0
         - 2
@@ -89,8 +89,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 341
-        - 30
+        - 342
+        - 29
         - 2
         - 0
         - 12
@@ -257,8 +257,9 @@ plug-ins or projects.
   viewer refresh, file reload), because most bundled plug-ins set a
   persistent error and never clear it; this stays until the plug-ins clear
   their own messages. Core G7.
-- ``paramGetNumKeys`` and ``paramGetKeyTime`` report two fake keys when
-  dimension 0 has an expression, so that generators see the animation.
+- ``paramGetNumKeys`` and ``paramGetKeyTime`` report two fake keys when a
+  parameter has an expression on any dimension and no key, so that generators
+  see the animation.
   Parameters S10, problem 4.
 - Plug-in writes made in kOfxActionInstanceChanged outside an edit block are
   not put on the undo stack: undoing the change that caused them makes the

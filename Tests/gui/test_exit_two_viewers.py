@@ -14,6 +14,6 @@ check(viewer2 is not None, "no second viewer")
 viewer2.connectInput(0, gen)
 wait_idle()
 check(app.getViewer(viewer2.getScriptName()) is not None, "no tab for the second viewer")
-# the settings panel of the second viewer, open
+# Return on the second viewer in the node graph, which shows its tab (a viewer has no settings panel)
 open_settings_panel(viewer2)
 print("viewers: %s %s" % (viewer.getScriptName(), viewer2.getScriptName()))

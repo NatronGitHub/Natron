@@ -42,6 +42,10 @@ NATRON_NAMESPACE_ENTER
 class DialogButtonBox
 : public QDialogButtonBox
 {
+GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    Q_OBJECT
+GCC_DIAG_SUGGEST_OVERRIDE_ON
+
 public:
 
     explicit DialogButtonBox(QWidget *parent = 0) : QDialogButtonBox(parent) {}

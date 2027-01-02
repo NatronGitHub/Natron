@@ -340,7 +340,15 @@ to transparent. It can be set in two ways:
   start dragging a feather bar to move all the feather points of the shape by
   the same distance, each along its own bar. **Remove Feather** (in the
   points edition tools, or :kbd:`Shift+E`) puts the feather points back on the
-  shape.
+  shape. To move all of them to the other side of the shape, inside or
+  outside, right-click the shape and choose **Reverse Selected Item(s)
+  Feather**; each one stays at the same distance from the shape. Where the
+  shape is narrower than its feather, as on a thin arm, the reversed feather
+  points end beyond its other side, and don't make an inward feather there.
+  The command also changes the sign of the **Feather** parameter of the shape,
+  at each of its keyframes, so that the whole feather changes sides, that of a
+  new shape included. It leaves the parameter as it is when an expression or a
+  link gives its value.
 
 A feather point can also be pulled **inside** the shape, or the **Feather**
 parameter set to a negative distance: the shape then fades out from the
@@ -412,6 +420,61 @@ without changing their points. Since the transform can be animated, it can be
 linked to a Tracker (see :doc:`compositing-tracking`) to make a shape follow an
 object.
 
+Motion blur
+-----------
+
+A shape moves when its points or its transform are animated. The **Motion
+Blur** tab blurs it along that motion: the shape is rendered at several times
+while the shutter is open, and the renders are averaged, so that a pixel that
+the shape covers during half of the shutter gets half of its alpha. Its
+**Mode** says how: *Per-Shape* (the default) blurs each shape with its own
+settings, and *Global* blurs all of them with the node's (see `Global motion
+blur`_).
+
+In the Per-Shape mode, **Motion Blur** turns the blur of the selected shapes
+on. It is off by default, and off in the projects saved by Natron 2.5 and
+earlier. Each shape has its own settings:
+
+- **Samples** sets how many renders are averaged: floor(20 × Samples), at
+  evenly spaced times over the shutter (20 for 1, the default). Below 0.05
+  (0 included), the shape is rendered once, at the current frame, without
+  blur. Increase it if the steps between the renders of a fast shape show.
+- **Shutter** is how long the shutter stays open, in frames (0.5 by default;
+  0 renders no blur).
+- **Shutter Offset** says when it opens: *Centered* (the default) centres it
+  on the frame, *Start* opens it at the current frame, *End* closes it at the
+  frame, and *Custom* opens it **Custom Offset** frames from the frame (-1 is
+  one frame before it).
+
+Closed shapes and the open shapes drawn as a ribbon are motion blurred; paint
+strokes, and the open shapes painted with the brush (those with the
+**Natron 2.5** fall-off curve), are not. Each shape is blurred on its own and
+then merged with the others: where the blurred edges of two shapes that move
+together overlap, they combine as two semi-transparent shapes, not as one
+moving shape, and the seam between them may show.
+
+Global motion blur
+~~~~~~~~~~~~~~~~~~
+
+In the *Global* mode, the node renders all its shapes over the background at
+each time of the shutter, and averages the renders. Shapes that move together
+and overlap then blur as one moving shape, without a seam. The shapes' own
+motion-blur settings are ignored, and the node's apply to every shape: the
+**Samples**, **Shutter**, **Shutter Offset** and **Custom Offset** at the
+bottom of the Motion Blur tab, which work as the shapes' do, with the same
+defaults. They are enabled in the Global mode only. The background (the Bg
+input) and the paint strokes are not blurred: they stay at the current frame.
+A clone stroke reads its source at the current frame plus its time offset, and
+a reveal stroke reads the Bg2 to Bg10 inputs at the current frame. A stroke
+that reads the shapes below it (blur, sharpen, smear, dodge, burn, or a clone
+or reveal from the foreground) sees them blurred, so its effect blends with
+the blur around it. Lifetimes are judged at the current frame: a shape that
+exists at that frame is blurred over the whole shutter. While a stroke is
+being painted, the node renders the current frame alone, and the shapes are
+blurred again when the stroke is released. The Global mode is slower than the
+Per-Shape mode, since every shape is rendered at every time of the shutter. An
+expression on the Mode changes the sample times but not the way the Bg is
+read: set the Mode by hand.
 
 Merging with the background
 ***************************
@@ -481,8 +544,7 @@ To use a Roto shape as a mask for another node, connect the Roto node to the
 combine a shape with a keyed matte, see :doc:`tutorials-keying-luminance`. See also
 :doc:`compositing-merge` and :doc:`compositing-channels`.
 
-.. note:: Natron 2.6 does not render motion blur on Roto shapes, and it has
-   no B-spline shapes. To invert a whole matte rather than one shape (see
-   `Inverted shapes`_), use the **stencil** or **out** operation of a
-   :ref:`Merge <net.sf.openfx.MergePlugin>` node, or an
+.. note:: Natron 2.6 has no B-spline shapes. To invert a whole matte
+   rather than one shape (see `Inverted shapes`_), use the **stencil** or
+   **out** operation of a :ref:`Merge <net.sf.openfx.MergePlugin>` node, or an
    :ref:`Invert <net.sf.openfx.Invert>` node.

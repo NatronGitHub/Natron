@@ -160,9 +160,16 @@ protected:
 
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the keys
     BezierShapeStates _shapes; // the shapes of the keys, with their keyframes and points before the keys
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 
 private:
+    // the keyframes of the params that the keys replaced, which the undo brings back: one list per item of _keys
+    void recordReplacedKeys();
+    void restoreReplacedKeys();
+
     KeysToAddList _keys;
+    std::vector<std::vector<KeyFrame> > _replaced;
+    ChoiceKeyframeOptionStates _replacedOptions; // the missing options that the keyframes of the params kept
     CurveWidget *_curveWidget;
 };
 
@@ -227,6 +234,7 @@ private:
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the removal
     ChoiceKeyframeOptionStates _options; // the missing options that the removed keyframes kept
     BezierShapeStates _shapes; // the shapes whose keyframes are removed, with their points at those keyframes
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 //////////////////////////////MOVE KEY COMMAND//////////////////////////////////////////////
@@ -323,6 +331,7 @@ private:
 private:
     std::list<KeyInterpolationChange > _keys;
     CurveWidget* _widget;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 class MoveTangentCommand

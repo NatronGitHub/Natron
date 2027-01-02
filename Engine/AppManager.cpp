@@ -134,6 +134,8 @@
 #include "Engine/AppInstance.h"
 #include "Engine/Backdrop.h"
 #include "Engine/CLArgs.h"
+#include "Engine/CrashReport.h"
+#include "Engine/OpenGLStartup.h"
 #include "Engine/DebuggerBacktrace.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/Dot.h"
@@ -158,6 +160,7 @@
 #include "Engine/ReadNode.h"
 #include "Engine/RotoPaint.h"
 #include "Engine/RotoSmear.h"
+#include "Engine/RenderTimeHold.h"
 #include "Engine/StandardPaths.h"
 #include "Engine/TrackerNode.h"
 #include "Engine/ThreadPool.h"
@@ -510,7 +513,7 @@ AppManager::loadFromArgs(const CLArgs& cl)
 #endif
 
     // set fontconfig path on all platforms
-    if ( qgetenv("FONTCONFIG_PATH").isNull() ) {
+    if ( !qEnvironmentVariableIsSet("FONTCONFIG_PATH") ) {
         // set FONTCONFIG_PATH to Natron/Resources/etc/fonts (required by plugins using fontconfig)
         QString path = QCoreApplication::applicationDirPath() + QString::fromUtf8("/../Resources/etc/fonts");
         QFileInfo fileInfo(path);
@@ -522,7 +525,9 @@ AppManager::loadFromArgs(const CLArgs& cl)
             std::string stdFcPath = fcPath.toStdString();
 
             qDebug() << "Setting FONTCONFIG_PATH to" << stdFcPath.c_str();
-            qputenv( "FONTCONFIG_PATH", stdFcPath.c_str() );
+            // (in the wide environment on Windows, which also converts it for fontconfig's getenv(): the ANSI code
+            // page then keeps the characters that it has, e.g. an accent in a user folder's name)
+            ProcInfo::putenv_wrapper("FONTCONFIG_PATH", stdFcPath);
         }
     }
 
@@ -583,7 +588,8 @@ AppManager::loadW(int argc,
     return loadFromArgs(cl);
 }
 
-AppManager::~AppManager()
+void
+AppManager::quitInstancesAtExit()
 {
     // The atexit hook of Python, run by Py_Finalize() in tearDownPython() below, must not clean up: this does it
     _imp->destroying = true;
@@ -608,6 +614,8 @@ AppManager::~AppManager()
             front = _imp->_appInstances.front();
         }
         if (front) {
+            // an auto-save running in its thread reads the nodes that quitNow() deletes
+            front->getProject()->stopAutoSave();
             front->quitNow();
         }
         {
@@ -615,6 +623,11 @@ AppManager::~AppManager()
             appsEmpty = _imp->_appInstances.empty();
         }
     }
+} // AppManager::quitInstancesAtExit
+
+AppManager::~AppManager()
+{
+    quitInstancesAtExit();
 
     // the effects left to destroy on the main thread (GPUContextPool::EffectDeleter), if the event loop did not run
     // since (a command-line render, a quit right after an effect was released on another thread): before their plug-ins are unloaded (here,
@@ -988,6 +1001,22 @@ AppManager::loadInternal(const CLArgs& cl)
 
     Log::instance(); //< enable logging
 
+#ifdef __NATRON_WIN32__
+    // A crash of the GUI writes a report and says so (Windows: otherwise it just disappears, #1081). Before the
+    // backtraces' filter, which then runs first.
+    if ( !cl.isBackgroundMode() ) {
+        // (when Natron.exe doesn't use the system's OpenGL, the graphics driver is not the cause: no advice about it)
+        const OpenGLStartup::Decision* const opengl = OpenGLStartup::startupDecision();
+        const QString advice = ( opengl && (opengl->choice != OpenGLStartup::Choice::eSystem) ) ?
+                               tr("%1 doesn't use the graphics driver's OpenGL here: %2.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME),
+                                                                                                QString::fromStdString(opengl->reason) ) :
+                               tr("If this happens each time %1 starts, the graphics driver may be the cause: update it, or "
+                                  "use another graphics card.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) + QLatin1Char(' ') +
+                               AppManagerPrivate::softwareOpenGLAdvice( QDir(_imp->_binaryPath + QLatin1String("/..")).absolutePath() );
+        CrashReport::install(StandardPaths::writableLocation(StandardPaths::eStandardLocationData).toStdString() + "/CrashReports",
+                             advice.toStdString(), !_imp->testMode && !cl.areDialogsDisabled());
+    }
+#endif
     // the tests' NATRON_BACKTRACE_COMMAND: the backtraces of all the threads on an abort
     DebuggerBacktrace::installFromEnvironment();
 
@@ -1573,6 +1602,14 @@ AppManager::clearAllCaches()
     ///for each app instance clear all its nodes cache
     for (AppInstanceVec::iterator it = copy.begin(); it != copy.end(); ++it) {
         (*it)->clearOpenFXPluginsCaches();
+        // no watermarked image of an unlicensed render is left in the caches (Node::hasRenderedUnlicensed()); the
+        // nodes include the decoders of the Read nodes, which are in the project's list (AppInstance::createNode()),
+        // and the encoders of the Write nodes, in their groups
+        NodesList nodes;
+        (*it)->getProject()->getNodes_recursive(nodes, false);
+        for (const NodePtr& node : nodes) {
+            node->resetRenderedUnlicensed();
+        }
     }
 
     for (AppInstanceVec::iterator it = copy.begin(); it != copy.end(); ++it) {
@@ -1899,6 +1936,7 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<RotoPaint>(QString::fromUtf8(NATRON_IMAGES_PATH "GroupingIcons/Set2/paint_grouping_2.png"), false, false);
     registerBuiltInPlugin<RotoNode>(QString::fromUtf8(NATRON_IMAGES_PATH "rotoNodeIcon.png"), false, false);
     registerBuiltInPlugin<RotoSmear>(QString::fromUtf8(""), false, true);
+    registerBuiltInPlugin<RenderTimeHold>(QString(), false, true);
     registerBuiltInPlugin<PrecompNode>(QString::fromUtf8(NATRON_IMAGES_PATH "precompNodeIcon.png"), false, false);
     registerBuiltInPlugin<TrackerNode>(QString::fromUtf8(NATRON_IMAGES_PATH "trackerNodeIcon.png"), false, false);
     // the Tracker of Natron 2.5, for its projects and PyPlugs: obsolete, out of the menus
@@ -1978,7 +2016,7 @@ AppManager::getAllNonOFXPluginsPaths(bool withPathsAddedAfterStartup) const
         }
     }
 
-    QString envvar( QString::fromUtf8( qgetenv(NATRON_PLUGIN_PATH_ENV_VAR) ) );
+    QString envvar( qEnvironmentVariable(NATRON_PLUGIN_PATH_ENV_VAR) );
 # ifdef __NATRON_WIN32__
     const QChar pathSep = QChar::fromLatin1(';');
 # else
@@ -3090,7 +3128,7 @@ void
 AppManager::refreshDiskCacheLocation()
 {
     // The settings do not exist yet when this is first called by loadInternal().
-    const QString environmentVariable = QString::fromUtf8( qgetenv(NATRON_DISK_CACHE_PATH_ENV_VAR) );
+    const QString environmentVariable = qEnvironmentVariable(NATRON_DISK_CACHE_PATH_ENV_VAR);
     const QString preference = _imp->_settings ? _imp->_settings->getDiskCachePath() : QString();
     const QString location = chooseDiskCacheLocation( _imp->cacheDirOption, environmentVariable, preference,
                                                       StandardPaths::writableLocation(StandardPaths::eStandardLocationCache) );
@@ -3704,7 +3742,7 @@ AppManager::noteOCIOConfigUsedByPlugins()
 
     if (!_imp->ocioConfigUsedByPlugins) {
         _imp->ocioConfigUsedByPlugins = true;
-        _imp->ocioConfigOfPlugins = QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+        _imp->ocioConfigOfPlugins = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
     }
 }
 
@@ -4600,7 +4638,7 @@ AppManager::reprobeGPUApi(GPUApi api,
 
         return false;
     }
-    const bool ok = backend->probe(why);
+    const bool ok = probeGPUApi(*backend, why);
     // the host properties of the API follow its devices, as at startup (OfxHost): the renders' sessions check them
     // (HostSupport's "If a plug-in and host have both set kOfxImageEffectProp<API>RenderSupported="true"")
     if (_imp->ofxHost) {

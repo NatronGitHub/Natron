@@ -7,7 +7,7 @@ Checkerboard Node
 The CheckerBoard node draws a checkerboard. It can also draw grids and other
 regular patterns.
 
-.. image:: _images/TheNodes-Image/Checkerboard_default.gif
+.. image:: _images/TheNodes-Image/Checkerboard_default.png
  
 Usage
 --------
@@ -20,7 +20,7 @@ To draw a grid, set the **Line Color** and **Line Width** (and
 **Centerline Color** and **Centerline Width** for the two lines through the
 center of the image, which are 3 pixels wide by default).
 
-.. image:: _images/TheNodes-Image/Checkerboard_grid.gif
+.. image:: _images/TheNodes-Image/Checkerboard_grid.png
 
 **Grid Origin** sets where the boxes start: from the **Center** of the image
 (the default), or from its **Bottom Left** corner. The center lines always go
@@ -32,7 +32,7 @@ To shift the pattern by any other amount, add a G'MIC Array Regular node
 (:ref:`eu.gmic.ArrayRegular`) with **X-Offset** and **Y-Offset**, keeping
 **X-Tiles** and **Y-Tiles** at 1.
 
-.. image:: _images/TheNodes-Image/Checkerboard_offset.gif
+.. image:: _images/TheNodes-Image/Checkerboard_offset.png
 
 This describes version 2 of CheckerBoard. A project made with version 1
 (Natron 2.5 and earlier) keeps it: its box size is not rounded, its center

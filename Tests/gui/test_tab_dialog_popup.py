@@ -8,10 +8,18 @@ from natrontest import *
 
 QtCore, QtGui, QtWidgets = qt_modules()
 
+# Where Tab is pressed: near the top of the node graph, so that the popup and its list fit below the cursor, also on a
+# small screen (the macOS CI runner's is 1024x768), where Qt would move it up to keep it on the screen (the end of
+# this test checks that, near the bottom right corner of the screen)
+give_graph_room()
+left, top, width, height = NatronGuiTest.getVisibleRect()
+TAB_X, TAB_Y = 10 * round((left + 0.4 * width) / 10), 10 * round((top + 30) / 10)  # whole pixels at the default zoom
+
 
 def open_and_type(keys):
-    """Open the dialog at (300, 300) in the node graph and type keys; return the dialog, its field and its list."""
-    click("NodeGraph", 300, 300)
+    """Open the dialog at (TAB_X, TAB_Y) in the node graph and type keys; return the dialog, its field and its
+    list."""
+    click("NodeGraph", TAB_X, TAB_Y)
     dialog = open_tab_dialog()
     NatronGuiTest.sendKey("NodeCreationDialogLineEdit", keys)
     wait_idle()
@@ -33,7 +41,7 @@ before = set(n.getScriptName() for n in app.getChildren())
 dialog, edit, view = open_and_type("D, O, T")
 
 # at the cursor: its top left corner is less than the size of the field away
-x, y = NatronGuiTest.getWidgetPosition("NodeGraph", 300, 300)[:2]
+x, y = NatronGuiTest.getWidgetPosition("NodeGraph", TAB_X, TAB_Y)[:2]
 graph = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeGraph" and w.isVisible())[0]
 cursor = graph.mapToGlobal(QtCore.QPoint(int(x), int(y)))  # getWidgetPosition() gives the view's coordinates
 offset = dialog.mapToGlobal(QtCore.QPoint(0, 0)) - cursor
@@ -68,8 +76,8 @@ if dots:
     nx, ny = dots[0].getPosition()
     px, py = NatronGuiTest.getWidgetPosition("NodeGraph", nx, ny)[:2]
     check(abs(px - x) < 0.5 and abs(py - y) < 0.5,
-          "Tab at (300, 300) and a click in the list created the Dot at (%g, %g), (%g, %g) pixels from the pointer"
-          % (nx, ny, px - x, py - y))
+          "Tab at (%g, %g) and a click in the list created the Dot at (%g, %g), (%g, %g) pixels from the pointer"
+          % (TAB_X, TAB_Y, nx, ny, px - x, py - y))
 
 # a click outside (Qt sends it to the popup, with a position out of it) closes the dialog without creating a node
 before = set(n.getScriptName() for n in app.getChildren())
@@ -78,6 +86,21 @@ mouse_click(dialog, -20, -20)
 wait_idle()
 check(not dialog_shown(), "the click outside did not close the dialog")
 check(new_plugins(before) == [], "the click outside created %r" % new_plugins(before))
+
+# a click of the real pointer, outside: one in another application, which Qt gives an open popup whose window is not
+# active (macOS), as here. With the synthetic focus, the events of the real pointer are dropped (NATRON_TEST_NO_FOCUS),
+# so that someone using the desktop doesn't close the popups of the tests: the dialog stays open. The click is
+# delivered through QGuiApplication as the window system's are (penEvent(realPointer=True)): this checks the filter of
+# those events, not the path by which macOS gives the popup the clicks of the other applications
+if synthetic_focus():
+    dialog, edit, view = open_and_type("D, O, T")
+    for event in ("press", "release"):
+        NatronGuiTest.penEvent("nodeCreationDialog", event, -20, -20, realPointer=True)
+        wait_idle()
+        check(dialog_shown(), "a %s of the real pointer outside closed the dialog" % event)
+    NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "Escape")
+    wait_idle()
+    check(not dialog_shown(), "Escape did not close the dialog")
 
 # nothing matches: the list is hidden, not left empty below the field, and the popup shrinks to the field
 dialog, edit, view = open_and_type("D, O, T")
@@ -104,9 +127,9 @@ available = screen.availableGeometry()
 corner = available.bottomRight() - QtCore.QPoint(5, 5)
 # the node graph coordinates of the corner (NodeGraph pen events take the coordinates of the root group)
 x0, y0 = NatronGuiTest.getWidgetPosition("NodeGraph", 0, 0)[:2]
-x1, y1 = NatronGuiTest.getWidgetPosition("NodeGraph", 100, 100)[:2]
 local = graph.viewport().mapFromGlobal(corner)
-click("NodeGraph", (local.x() - x0) * 100. / (x1 - x0), (local.y() - y0) * 100. / (y1 - y0))
+click("NodeGraph", (local.x() - x0) / pixels_per_unit("NodeGraph", 0, 0, 0),
+      (local.y() - y0) / pixels_per_unit("NodeGraph", 0, 0, 1))
 dialog = open_tab_dialog()
 NatronGuiTest.sendKey("NodeCreationDialogLineEdit", "D, O, T")
 wait_idle()

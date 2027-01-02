@@ -199,25 +199,26 @@ TEST(Markdown, Spans)
 // documentation) is rendered verbatim, including the characters of the extensions
 TEST(Markdown, PlainTextToMarkdown)
 {
-    const QString plain = QString::fromUtf8("2^n by 2^n, file.~1~, $1 to $9, a == b, *x* [y](z) <b>");
-    EXPECT_EQ( QString::fromUtf8("<p>2^n by 2^n, file.~1~, $1 to $9, a == b, *x* [y](z) &lt;b&gt;</p>\n"),
+    const QString plain = QString::fromUtf8("2^n by 2^n, file.~1~, $1 to $9, a == b, *x* [y](z) <b>, R&D, &amp; &lt; &#35;");
+    EXPECT_EQ( QString::fromUtf8("<p>2^n by 2^n, file.~1~, $1 to $9, a == b, *x* [y](z) &lt;b&gt;, R&amp;D, &amp;amp; &amp;lt; &amp;#35;</p>\n"),
                Markdown::convert2html( convertFromPlainTextToMarkdown(plain, true, false) ) );
     // in a table cell
     EXPECT_EQ( QString::fromUtf8("<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n"
-                                 "<td>2^n by 2^n, file.~1~, $1 to $9, a == b, *x* [y](z) &lt;b&gt;</td>\n<td>c</td>\n"
+                                 "<td>2^n by 2^n, file.~1~, $1 to $9, a == b, *x* [y](z) &lt;b&gt;, R&amp;D, &amp;amp; &amp;lt; &amp;#35;</td>\n<td>c</td>\n"
                                  "</tr>\n</tbody>\n</table>\n"),
                Markdown::convert2html( QString::fromUtf8("A | B\n--- | ---\n") + convertFromPlainTextToMarkdown(plain, true, true) + QString::fromUtf8(" | c\n") ) );
 }
 
 // the Markdown for the reST pages (genHTML false, tools/genStaticDocs.sh) escapes ^ ~ $ = as well,
-// so that a formula is not read as a superscript, a subscript, math or a setext header (#2802)
+// so that a formula is not read as a superscript, a subscript, math or a setext header (#2802), and & so that the
+// text of an entity stays as it is
 TEST(Markdown, PlainTextToMarkdownForReST)
 {
-    EXPECT_EQ( QString::fromUtf8("3x\\^2\\-2x\\^3, file\\.\\~1\\~, \\$1 to \\$9, a \\=\\= b"),
-               convertFromPlainTextToMarkdown(QString::fromUtf8("3x^2-2x^3, file.~1~, $1 to $9, a == b"), false, false) );
+    EXPECT_EQ( QString::fromUtf8("3x\\^2\\-2x\\^3, file\\.\\~1\\~, \\$1 to \\$9, a \\=\\= b, R&amp;D, &amp;lt;"),
+               convertFromPlainTextToMarkdown(QString::fromUtf8("3x^2-2x^3, file.~1~, $1 to $9, a == b, R&D, &lt;"), false, false) );
     // in a table cell: the same, and | is a character reference
-    EXPECT_EQ( QString::fromUtf8("2\\^\\(\\-\\(2d/D\\)\\^2\\) &#124;x&#124;"),
-               convertFromPlainTextToMarkdown(QString::fromUtf8("2^(-(2d/D)^2) |x|"), false, true) );
+    EXPECT_EQ( QString::fromUtf8("2\\^\\(\\-\\(2d/D\\)\\^2\\) &#124;x&#124; &amp;lt;"),
+               convertFromPlainTextToMarkdown(QString::fromUtf8("2^(-(2d/D)^2) |x| &lt;"), false, true) );
 }
 
 TEST(Markdown, Headers)

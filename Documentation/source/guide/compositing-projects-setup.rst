@@ -12,7 +12,6 @@ To open the Project Settings, choose **Display > Show Project Settings...**, or
 press :kbd:`S` with the mouse over the Node Graph.
 
 .. image:: _images/project_setup_Settings.png
- :width: 600px
 
 The settings are on the **Settings**, **Views**, **Layers**, **LUT**, **Info**
 and **Python** tabs. This page covers the **Settings**, **LUT**, **Info** and
@@ -101,9 +100,53 @@ GPU Rendering
 - **Disabled if background**: not when rendering from the command line with
   NatronRenderer, but enabled in the GUI.
 
-A GPU API whose rendering is disabled in **Preferences > GPU Rendering**
-(**OpenGL Rendering**, **OpenCL Rendering**, ...) is never used, whatever this
-setting.
+If **GPU Rendering** is disabled in **Preferences > GPU Rendering**, the GPU is
+never used, whatever this setting.
+
+.. _gpu-api-order:
+
+GPU API order
+~~~~~~~~~~~~~
+
+A plug-in may support several GPU APIs. Natron tries them in the order of a
+list, in which the CPU is an entry too: a node renders with the first GPU API
+of the list that its plug-in supports and that this computer has, and **the GPU
+APIs below CPU are not used, except by the plug-ins that can't render on the
+CPU**. By default, the list is Metal, CUDA, OpenCL,
+OpenGL, CPU. It is the same on every computer: a GPU API of the list that this
+computer doesn't have is skipped.
+
+Change the list to avoid a GPU API that has a problem, with your graphics card
+or with one plug-in. For example, with the list OpenCL, OpenGL, CPU, CUDA, the
+nodes render with OpenCL or OpenGL, and never with CUDA.
+
+To change it, select an entry and click **Up** or **Down**, or press
+:kbd:`Ctrl+Up` or :kbd:`Ctrl+Down` (:kbd:`Cmd` on macOS). The list exists at
+three levels:
+
+- for all the nodes, in **Preferences > GPU Rendering**;
+- for the nodes of one plug-in, in **Preferences > Plug-ins**: select the
+  plug-in, then uncheck **Same as the GPU Rendering page** below the list;
+- for one node, in its **Node** tab: uncheck **Same as in the Preferences**.
+
+The GPU APIs below CPU are struck out. In the list of a plug-in or of a node, the
+entries that the plug-in can't render with on this computer are in grey italics:
+the plug-in doesn't support them, or the computer doesn't have them (the tooltip
+says which). They can be moved too, for example to choose the place of Metal on
+Linux for a project that will also be rendered on a Mac. For a plug-in that can't
+render on the CPU, CPU is in grey, and the plug-in uses all the GPU APIs: first
+those above CPU, then those below it. For such a plug-in, moving a
+GPU API to the end doesn't turn it off: it is then tried last.
+
+The list of a node replaces the one of its plug-in, which replaces the one for
+all the nodes: they are not combined. If a render fails with a GPU API, it is
+done again with the next one in the list, or on the CPU. A plug-in that can't
+render on the CPU fails, with an error message, when no GPU API of its list can
+render, or when **GPU Rendering** is disabled.
+
+A change in the Preferences applies to the next renders: the images that are
+already in the cache or in a viewer stay as they are. To render them again, use
+**Cache > Clear All Caches**.
 
 .. _project-natron25-alpha-to-color:
 

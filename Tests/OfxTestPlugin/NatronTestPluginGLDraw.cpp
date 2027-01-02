@@ -26,6 +26,9 @@
 //      it asks for no region of Source in getRegionsOfInterest, so that Natron renders Source during the action;
 //   2: a gradient, output = ((x + 0.5) / 4096, (y + 0.5) / 4096, 0.25, 1) (OpenGL: a quad with those colours at the
 //      corners of the render window), Source unused;
+//   its Source accepts a folded transform (kFnOfxImageEffectCanTransform), as the image or the texture of mode 0 gets it:
+//   the plug-in doesn't apply it, but sets the counters sourceTx (the x translation of kFnOfxPropMatrix2D, rounded) and
+//   sourceEdges (kNatronOfxImageEffectPropTransformEdges), -1 without the property;
 // - net.natron.test.GLDrawXY: the same with a two-component (XY) output, which HostSupport can't give as an
 //   OpenGL texture: Natron renders it on the CPU (zeros);
 // - net.natron.test.GLDrawNeeded: GLDraw with kOfxImageEffectPropOpenGLRenderSupported "needed" (its CPU render fails);
@@ -56,6 +59,7 @@
 // (NatronTestPluginSetGLDrawDestroyHook(), e.g. what a dialog opened there would do: run the host's event loop, #2133).
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <set>
@@ -81,6 +85,7 @@
 #include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
+#include <nuke/fnOfxExtensions.h>
 
 #include "NatronTestPluginRegistry.h"
 
@@ -161,13 +166,32 @@ pixel(OfxPropertySetHandle image,
            (std::size_t)(x - bounds[0]) * 4;
 }
 
+// the counters of the transform attached to the Source image (or texture): <label>.sourceTx and <label>.sourceEdges
+void
+countSourceTransform(OfxPropertySetHandle source,
+                     const std::string& label)
+{
+    double tx = -1.;
+    int edges = -1;
+
+    if (gPropSuite->propGetDouble(source, kFnOfxPropMatrix2D, 2, &tx) != kOfxStatOK) {
+        tx = -1.;
+    }
+    if (gPropSuite->propGetInt(source, kNatronOfxImageEffectPropTransformEdges, 0, &edges) != kOfxStatOK) {
+        edges = -1;
+    }
+    natronTestSetCounter( label + ".sourceTx", (int)std::lround(tx) );
+    natronTestSetCounter(label + ".sourceEdges", edges);
+}
+
 // the CPU render of the render window
 OfxStatus
 renderCPU(OfxImageEffectHandle effect,
           OfxTime time,
           const int window[4],
           int mode,
-          bool xy)
+          bool xy,
+          const std::string& label)
 {
     OfxPropertySetHandle output = 0;
     if (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectOutputClipName), time, 0, &output) != kOfxStatOK) {
@@ -176,6 +200,9 @@ renderCPU(OfxImageEffectHandle effect,
     OfxPropertySetHandle source = 0;
     if (mode != 2) {
         gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectSimpleSourceClipName), time, 0, &source);
+    }
+    if ( source && (mode == 0) ) {
+        countSourceTransform(source, label);
     }
     void* data = 0;
     int bounds[4] = { 0, 0, 0, 0 };
@@ -257,6 +284,7 @@ renderGL(OfxImageEffectHandle effect,
 
             return kOfxStatErrMemory;
         }
+        countSourceTransform(texture, label);
         int index = 0, target = GL_TEXTURE_2D;
         int tb[4] = { 0, 0, 0, 0 };
         gPropSuite->propGetInt(texture, kOfxImageEffectPropOpenGLTextureIndex, 0, &index);
@@ -625,8 +653,9 @@ inputFetcherMain(const char* action,
     return kOfxStatReplyDefault;
 }
 
-// net.natron.test.PairFetcher
+// net.natron.test.PairFetcher, and PairFetcherNoMultiResolution, the same without multi-resolution support
 #define kPairFetcherOtherClipName "Other"
+template <bool MultiResolution>
 OfxStatus
 pairFetcherMain(const char* action,
                 const void* handle,
@@ -644,14 +673,14 @@ pairFetcherMain(const char* action,
         if (stat != kOfxStatOK) {
             return stat;
         }
-        gPropSuite->propSetString(props, kOfxPropLabel, 0, "PairFetcher");
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, MultiResolution ? "PairFetcher" : "PairFetcherNoMultiResolution");
         gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGeneral);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
         gPropSuite->propSetInt(props, kOfxImageEffectPluginPropHostFrameThreading, 0, 0);
         gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
-        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, MultiResolution ? 1 : 0);
 
         return kOfxStatOK;
     }
@@ -742,6 +771,7 @@ pluginMain(const char* action,
         }
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
         gPropSuite->propSetInt(props, kOfxImageClipPropIsMask, 0, 0);
+        gPropSuite->propSetInt(props, kFnOfxImageEffectCanTransform, 0, 1);
         gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
         if (gEffectSuite->clipDefine(effect, kOfxImageEffectOutputClipName, &props) != kOfxStatOK) {
             return kOfxStatFailed;
@@ -809,7 +839,7 @@ pluginMain(const char* action,
             return kOfxStatFailed; // no CPU render
         }
 
-        return renderCPU(effect, time, window, mode, xy);
+        return renderCPU(effect, time, window, mode, xy, label);
     }
 
     return kOfxStatReplyDefault;
@@ -873,12 +903,14 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ThreadFetcher", 1, 0, setHost, threadFetcherMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawMasked", 1, 0, setHost, glDrawMaskedMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.InputFetcher", 1, 0, setHost, inputFetcherMain },
-    { kOfxImageEffectPluginApi, 1, "net.natron.test.PairFetcher", 1, 0, setHost, pairFetcherMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.PairFetcher", 1, 0, setHost, pairFetcherMain<true> },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.PairFetcherNoMultiResolution", 1, 0, setHost, pairFetcherMain<false> },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
     NatronTestPluginRegistrar(&gPlugins[2]), NatronTestPluginRegistrar(&gPlugins[3]),
     NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
     NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]),
+    NatronTestPluginRegistrar(&gPlugins[8]),
 };
 } // anonymous namespace

@@ -33,9 +33,7 @@ for t, v in KEYS:
     check(is_visible_in(CE, t, v), "after Frame All (A), the keyframe (%g, %g) is not in the view" % (t, v))
 
 # the value of one pixel, for the tolerance of the drags (a mouse event has integer coordinates)
-_, y0, _, _ = NatronGuiTest.getWidgetPosition(CE, 20, 0.0)
-_, y1, _, _ = NatronGuiTest.getWidgetPosition(CE, 20, 1.0)
-tol = 2.0 / abs(y1 - y0)
+tol = 2.0 / abs(pixels_per_unit(CE, 20, 0.0, 1))
 
 
 def check_keys(expected, what):

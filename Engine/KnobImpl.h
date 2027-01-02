@@ -34,6 +34,7 @@
 #include <stdexcept>
 #include <string>
 #include <algorithm> // min, max
+#include <cmath> // abs
 
 #include <QString>
 #include <QDebug>
@@ -143,16 +144,16 @@ Knob<T>::signalDisplayMinMaxChanged(const T& mini,
 template <>
 void
 KnobStringBase::signalMinMaxChanged(const std::string& /*mini*/,
-                                       const std::string& /*maxi*/,
-                                       int /*dimension*/)
+                                    const std::string& /*maxi*/,
+                                    int /*dimension*/)
 {
 }
 
 template <>
 void
 KnobStringBase::signalDisplayMinMaxChanged(const std::string& /*mini*/,
-                                              const std::string& /*maxi*/,
-                                              int /*dimension*/)
+                                           const std::string& /*maxi*/,
+                                           int /*dimension*/)
 {
 }
 
@@ -323,7 +324,7 @@ Knob<T>::clampToMinMax(const T& value,
 template <>
 std::string
 KnobStringBase::clampToMinMax(const std::string& value,
-                                 int /*dimension*/) const
+                              int /*dimension*/) const
 {
     return value;
 }
@@ -331,7 +332,7 @@ KnobStringBase::clampToMinMax(const std::string& value,
 template <>
 bool
 KnobBoolBase::clampToMinMax(const bool& value,
-                          int /*dimension*/) const
+                            int /*dimension*/) const
 {
     return value;
 }
@@ -584,10 +585,10 @@ Knob<T>::getValueFromExpression(double time,
 template <>
 bool
 KnobStringBase::getValueFromExpression_pod(double time,
-                                              ViewIdx view,
-                                              int dimension,
-                                              bool /*clamp*/,
-                                              double* ret)
+                                           ViewIdx view,
+                                           int dimension,
+                                           bool /*clamp*/,
+                                           double* ret)
 {
     ///Prevent recursive call of the expression
 
@@ -685,9 +686,9 @@ Knob<T>::getValueFromExpression_pod(double time,
 template <>
 std::string
 KnobStringBase::getValueFromMasterAt(double time,
-                                        ViewSpec view,
-                                        int dimension,
-                                        KnobI* master)
+                                     ViewSpec view,
+                                     int dimension,
+                                     KnobI* master)
 {
     KnobStringBase* isString = dynamic_cast<KnobStringBase* >(master);
     assert(isString); //< other data types aren't supported
@@ -702,9 +703,9 @@ KnobStringBase::getValueFromMasterAt(double time,
 template <>
 std::string
 KnobStringBase::getValueFromMaster(ViewSpec view,
-                                      int dimension,
-                                      KnobI* master,
-                                      bool /*clamp*/)
+                                   int dimension,
+                                   KnobI* master,
+                                   bool /*clamp*/)
 {
     KnobStringBase* isString = dynamic_cast<KnobStringBase* >(master);
     assert(isString); //< other data types aren't supported
@@ -849,12 +850,12 @@ Knob<T>::getValueFromCurve(double time,
 template <>
 bool
 KnobStringBase::getValueFromCurve(double time,
-                                     ViewSpec view,
-                                     int dimension,
-                                     bool useGuiCurve,
-                                     bool byPassMaster,
-                                     bool /*clamp*/,
-                                     std::string* ret)
+                                  ViewSpec view,
+                                  int dimension,
+                                  bool useGuiCurve,
+                                  bool byPassMaster,
+                                  bool /*clamp*/,
+                                  std::string* ret)
 {
     AnimatingKnobStringHelper* isStringAnimated = dynamic_cast<AnimatingKnobStringHelper* >(this);
 
@@ -929,8 +930,8 @@ Knob<T>::getValueAtTime(double time,
 template <>
 double
 KnobStringBase::getRawCurveValueAt(double time,
-                                      ViewSpec view,
-                                      int dimension)
+                                   ViewSpec view,
+                                   int dimension)
 {
     CurvePtr curve  = getCurve(view, dimension, true);
 
@@ -999,7 +1000,7 @@ Knob<T>::valueToVariant(const T & v,
 template <>
 void
 KnobStringBase::valueToVariant(const std::string & v,
-                                  Variant* vari)
+                               Variant* vari)
 {
     // KnobBytes holds raw bytes: a QByteArray, not a QString (see KnobBytes::stringToVariant())
     KnobBytes::stringToVariant(this, v, vari);
@@ -1018,19 +1019,21 @@ struct Knob<T>::QueuedSetValuePrivate
     bool valueChangeTold;
     bool keyOnGuiCurve;
     bool loadedValue;
+    bool unchangedValue;
 
     QueuedSetValuePrivate(ViewSpec view, int dimension, const T &value, const KeyFrame &key_, bool useKey, ValueChangedReasonEnum reason_,
                           bool blockValueChanges)
         : dimension(dimension)
-          , view(view)
-          , value(value)
-          , key(key_)
-          , useKey(useKey)
-          , reason(reason_)
-          , valueChangesBlocked(blockValueChanges)
-          , valueChangeTold(false)
-          , keyOnGuiCurve(false)
-          , loadedValue(false)
+        , view(view)
+        , value(value)
+        , key(key_)
+        , useKey(useKey)
+        , reason(reason_)
+        , valueChangesBlocked(blockValueChanges)
+        , valueChangeTold(false)
+        , keyOnGuiCurve(false)
+        , loadedValue(false)
+        , unchangedValue(false)
     {
     }
 };
@@ -1079,6 +1082,20 @@ void
 Knob<T>::QueuedSetValue::setLoadedValue()
 {
     _imp->loadedValue = true;
+}
+
+template<typename T>
+bool
+Knob<T>::QueuedSetValue::isUnchangedValue() const
+{
+    return _imp->unchangedValue;
+}
+
+template<typename T>
+void
+Knob<T>::QueuedSetValue::setUnchangedValue()
+{
+    _imp->unchangedValue = true;
 }
 
 template<typename T>
@@ -1343,6 +1360,9 @@ Knob<T>::setValue(const T & v,
             if ( _queueingLoadedValues || ( loadingProject && !KnobHolder::ValueChangesRecorder::current() ) ) {
                 qv->setLoadedValue();
             }
+        }
+        if ( KnobHolder::UnchangedValuesScope::contains(this) ) {
+            qv->setUnchangedValue();
         }
         bool keyAdded = false;
         if ( qv->useKey() && addQueuedKeyFrameToGuiCurve(k, view, dimension, reason, &keyAdded) ) {
@@ -1616,19 +1636,19 @@ Knob<T>::makeKeyFrame(Curve* curve,
         keyFrameValue = (double)v;
     }
     if ( !MathUtils::isFinite(keyFrameValue) ) { // reject NaN and infinity (works with -ffast-math)
-        *key = KeyFrame( (double)time, getMaximum(0) );
-    } else {
-        *key = KeyFrame( (double)time, keyFrameValue );
+        keyFrameValue = getMaximum(0);
     }
+    // the interpolation and tangents of the keyframe at that time, else those of a new keyframe of the param
+    *key = keyFrameForValue(*curve, time, keyFrameValue);
 }
 
 template <>
 void
 KnobStringBase::makeKeyFrame(Curve* /*curve*/,
-                                double time,
-                                ViewSpec view,
-                                const std::string& v,
-                                KeyFrame* key)
+                             double time,
+                             ViewSpec view,
+                             const std::string& v,
+                             KeyFrame* key)
 {
     double keyFrameValue = 0.;
     AnimatingKnobStringHelper* isStringAnimatedKnob = dynamic_cast<AnimatingKnobStringHelper*>(this);
@@ -1745,11 +1765,15 @@ Knob<T>::setValueAtTime(double time,
 
     CurvePtr curve = getCurve(view, dimension, true);
     assert(curve);
-    makeKeyFrame(curve.get(), time, view, v, newKey);
+    const bool queued = holder && ( !holder->isSetValueCurrentlyPossible() || holdForDiskRender() );
+    // during a render, the key from the curve that the main thread shows and edits (as setValue()): a keyframe at that
+    // time keeps the interpolation that the Curve Editor gave it there
+    CurvePtr keyCurve = queued ? guiCurveForQueuedKeys(view, dimension) : CurvePtr();
+    makeKeyFrame(keyCurve ? keyCurve.get() : curve.get(), time, view, v, newKey);
     keyframeSet_virtual(dimension, time);
 
 
-    if ( holder && ( !holder->isSetValueCurrentlyPossible() || holdForDiskRender() ) ) {
+    if (queued) {
         ///If we cannot set value, queue it
         if ( holder && getEvaluateOnChange() ) {
             //We explicitly abort rendering now and do not wait for it to be done in EffectInstance::evaluate()
@@ -2158,9 +2182,9 @@ Knob<T>::getKeyFrameValueByIndex(ViewSpec view,
 template<>
 std::string
 KnobStringBase::getKeyFrameValueByIndex(ViewSpec view,
-                                           int dimension,
-                                           int index,
-                                           bool* ok) const
+                                        int dimension,
+                                        int index,
+                                        bool* ok) const
 {
     ///if the knob is slaved to another knob, returns the other knob value
     std::pair<int, KnobIPtr> master = getMaster(dimension);
@@ -2228,6 +2252,37 @@ Knob<T>::getRawValue(int dimension) const
     std::lock_guard<std::recursive_mutex> l(_valueMutex);
 
     return _values[dimension];
+}
+
+template<typename T>
+T
+Knob<T>::getValueWithQueuedSets(int dimension)
+{
+    if ( ( dimension < 0 ) || ( dimension >= getDimension() ) || !getExpression(dimension).empty() ||
+         getMaster(dimension).second ) {
+        return getValue(dimension);
+    }
+    // an animated dimension: its value at the time, unless the edits of the render removed all its keys
+    // (getCurveWithQueuedKeys()): then the static value, which it has once the render ends
+    const bool animatedNow = isAnimated(dimension, ViewIdx(0));
+    if (animatedNow) {
+        const CurvePtr curve = getCurveWithQueuedKeys(dimension);
+        if ( !curve || curve->isAnimated() ) {
+            return getValue(dimension);
+        }
+    }
+    {
+        std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
+        // the last one is set last (dequeueValuesSet()); a key, set at a time, is in the curve
+        for (typename std::list<QueuedSetValuePtr>::const_reverse_iterator it = _setValuesQueue.rbegin(); it != _setValuesQueue.rend(); ++it) {
+            if ( ( (*it)->dimension() == dimension ) && !(*it)->useKey() && !dynamic_cast<const QueuedSetValueAtTime * >( it->get() ) ) {
+                // clamped, as getValue() returns it
+                return clampToMinMax( (*it)->value(), dimension );
+            }
+        }
+    }
+
+    return animatedNow ? clampToMinMax(getRawValue(dimension), dimension) : getValue(dimension);
 }
 
 template<typename T>
@@ -2449,22 +2504,22 @@ Knob<T>::onKeyFrameSet(double time,
                        ViewSpec view,
                        int dimension)
 {
-    KeyFrame key;
-    CurvePtr curve;
+    return setKeyFrame(keyFrameForSetKey(time, view, dimension), view, dimension, eValueChangedReasonUserEdited);
+}
+
+template<typename T>
+KeyFrame
+Knob<T>::keyFrameForSetKey(double time,
+                           ViewSpec view,
+                           int dimension)
+{
     // the values queued during the last render first, or the GUI curve during a render (as other keyframe edits)
-    const bool useGuiCurve = useGuiCurveForKeyFrameSet();
-
-    if (!useGuiCurve) {
-        assert( getHolder() );
-        curve = getCurve(view, dimension);
-    } else {
-        curve = getGuiCurve(view, dimension);
-        setGuiCurveHasChanged(view, dimension, true);
-    }
-
+    const CurvePtr curve = getCurveForKeyFrameSet(view, dimension);
+    assert(curve);
+    KeyFrame key;
     makeKeyFrame(curve.get(), time, view, getValueAtTime(time, dimension, view), &key);
 
-    return setKeyFrame(key, view, dimension, eValueChangedReasonUserEdited);
+    return key;
 }
 
 template<typename T>
@@ -2584,8 +2639,8 @@ Knob<T>::getDerivativeAtTime(double time,
 template<>
 double
 KnobStringBase::getDerivativeAtTime(double /*time*/,
-                                       ViewSpec /*view*/,
-                                       int /*dimension*/)
+                                    ViewSpec /*view*/,
+                                    int /*dimension*/)
 {
     throw std::invalid_argument("Knob<string>::getDerivativeAtTime() not available");
 }
@@ -2668,9 +2723,9 @@ Knob<T>::getIntegrateFromTimeToTime(double time1,
 template<>
 double
 KnobStringBase::getIntegrateFromTimeToTimeSimpson(double /*time1*/,
-                                                     double /*time2*/,
-                                                     ViewSpec /*view*/,
-                                                     int /*dimension*/)
+                                                  double /*time2*/,
+                                                  ViewSpec /*view*/,
+                                                  int /*dimension*/)
 {
     return 0; // dummy value
 }
@@ -2678,9 +2733,9 @@ KnobStringBase::getIntegrateFromTimeToTimeSimpson(double /*time1*/,
 template<>
 double
 KnobStringBase::getIntegrateFromTimeToTime(double /*time1*/,
-                                              double /*time2*/,
-                                              ViewSpec /*view*/,
-                                              int /*dimension*/)
+                                           double /*time2*/,
+                                           ViewSpec /*view*/,
+                                           int /*dimension*/)
 {
     throw std::invalid_argument("Knob<string>::getIntegrateFromTimeToTime() not available");
 }
@@ -2903,8 +2958,8 @@ Knob<T>::copyValueForTypeAndCheckIfChanged(Knob<OTHERTYPE>* other,
 template<>
 void
 KnobStringBase::cloneValues(KnobI* other,
-                               int dimension,
-                               int otherDimension)
+                            int dimension,
+                            int otherDimension)
 {
     KnobStringBase* isString = dynamic_cast<KnobStringBase* >(other);
     ///Can only clone strings
@@ -2938,8 +2993,8 @@ Knob<T>::cloneValues(KnobI* other,
 template<>
 bool
 KnobStringBase::cloneValuesAndCheckIfChanged(KnobI* other,
-                                                int dimension,
-                                                int otherDimension)
+                                             int dimension,
+                                             int otherDimension)
 {
     KnobStringBase* isString = dynamic_cast<KnobStringBase* >(other);
     assert( (dimension == otherDimension) || (dimension != -1) );
@@ -3196,6 +3251,60 @@ Knob<T>::addQueuedKeyFrameToGuiCurve(const KeyFrame& key,
 }
 
 template <typename T>
+CurvePtr
+Knob<T>::getCurveWithQueuedKeys(int dimension) const
+{
+    const CurvePtr curve = getCurve(ViewIdx(0), dimension, true);
+    if (!curve) {
+        return curve;
+    }
+    // (the GUI curve before the queue, in the lock order of dequeueValuesSet())
+    const CurvePtr guiCurve = guiCurveEditedDuringRender(dimension);
+    // the keys queued on this dimension, in the order that dequeueValuesSet() sets them, but not those queued on the
+    // GUI curve, which has them already
+    std::vector<KeyFrame> keys;
+    {
+        std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
+        for (const QueuedSetValuePtr& queued : _setValuesQueue) {
+            if ( ( queued->dimension() == dimension ) &&
+                 ( queued->useKey() || dynamic_cast<const QueuedSetValueAtTime * >( queued.get() ) ) &&
+                 !( guiCurve && queued->keyOnGuiCurve() ) ) {
+                keys.push_back( queued->key() );
+            }
+        }
+    }
+    if ( !guiCurve && keys.empty() ) {
+        return curve;
+    }
+    // (outside the lock of the queue: a change of the copy clears the expression results of this knob, Curve::onCurveChanged())
+    const CurvePtr copy = std::make_shared<Curve>(guiCurve ? *guiCurve : *curve);
+    for (const KeyFrame& key : keys) {
+        copy->addKeyFrame(key);
+    }
+
+    return copy;
+}
+
+template <typename T>
+void
+Knob<T>::removeQueuedKeyFrames(int dimension,
+                               double time)
+{
+    std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
+    for (typename std::list<QueuedSetValuePtr>::iterator it = _setValuesQueue.begin(); it != _setValuesQueue.end();) {
+        const QueuedSetValuePtr& queued = *it;
+        if ( ( queued->dimension() == dimension ) &&
+             ( queued->useKey() || dynamic_cast<const QueuedSetValueAtTime * >( queued.get() ) ) &&
+             !queued->keyOnGuiCurve() &&
+             ( std::abs(queued->key().getTime() - time) < NATRON_CURVE_X_SPACING_EPSILON ) ) {
+            it = _setValuesQueue.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+template <typename T>
 std::size_t
 Knob<T>::getQueuedValuesCount() const
 {
@@ -3226,11 +3335,13 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     // Whether the queue changed the project (KnobHolder::UnchangedValuesScope): not if the knob is not saved, nor if
     // each dimension that changed has no keyframe and no curve edit, and its last queued value is a value of a project
     // load (QueuedSetValue::isLoadedValue(): e.g. the saved one that the load gave back over a value that a plug-in
-    // replaced during a render that overlapped the load), or it ends with the value that it had (e.g. a value that a
-    // plug-in's render set, then set back). A curve edited during the render (a key moved or deleted) changed it.
+    // replaced during a render that overlapped the load), or its queued values are only such values or values set in an
+    // UnchangedValuesScope (a file path that a save made relative to the new folder of the project), or it ends with
+    // the value that it had (e.g. a value that a plug-in's render set, then set back). A curve edited during the render
+    // (a key moved or deleted) changed it.
     std::vector<T> valuesBefore;
     std::set<int> keyChanged;
-    std::map<int, bool> lastIsLoaded; // the dimensions set by a value, and whether the last one is the load's
+    std::map<int, bool> lastIsUnchanged; // the dimensions set by a value, and whether it is one of those above
     {
         // the curves edited during the render and the queued values, of all the dimensions as one, for
         // readDimensionsAsOne(); not the handlers that the changes call below
@@ -3250,7 +3361,9 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
             if ( isAtTime || (*it)->useKey() ) {
                 keyChanged.insert( (*it)->dimension() );
             } else {
-                lastIsLoaded[(*it)->dimension()] = (*it)->isLoadedValue();
+                // (an unchanged value is the one before it in another form: an edit queued before it still counts)
+                bool& isUnchanged = lastIsUnchanged.emplace( (*it)->dimension(), true ).first->second;
+                isUnchanged = (*it)->isLoadedValue() || ( (*it)->isUnchangedValue() && isUnchanged );
             }
             std::map<int, ValueChangedReasonEnum>* changed = &dimensionChanged;
             if ( (*it)->valueChangeTold() ) {
@@ -3325,9 +3438,9 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
         for (const std::map<int, ValueChangedReasonEnum>* dimensions : { &blockedChanged, &toldChanged, &dimensionChanged }) {
             for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensions->begin(); unchanged && it != dimensions->end(); ++it) {
                 const int dim = it->first;
-                const std::map<int, bool>::const_iterator last = lastIsLoaded.find(dim);
+                const std::map<int, bool>::const_iterator last = lastIsUnchanged.find(dim);
                 const std::size_t index = static_cast<std::size_t>(dim);
-                unchanged = ( guiCurveCopied.count(dim) == 0 ) && ( keyChanged.count(dim) == 0 ) && ( last != lastIsLoaded.end() ) &&
+                unchanged = ( guiCurveCopied.count(dim) == 0 ) && ( keyChanged.count(dim) == 0 ) && ( last != lastIsUnchanged.end() ) &&
                             ( last->second || ( ( index < valuesBefore.size() ) && ( index < _values.size() ) && (_values[index] == valuesBefore[index]) ) );
             }
         }
@@ -3335,7 +3448,7 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     if (!disableEvaluation && changed) {
         std::unique_ptr<KnobHolder::UnchangedValuesScope> unchangedScope;
         if (unchanged) {
-            unchangedScope.reset( new KnobHolder::UnchangedValuesScope(getHolder(), this) );
+            unchangedScope.reset( new KnobHolder::UnchangedValuesScope(this) );
         }
         const KnobChanges_RAII changes( getHolder() );
         const double time = getCurrentTime();

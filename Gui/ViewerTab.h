@@ -113,6 +113,14 @@ public:
     bool notifyOverlaysPenUp(const RenderScale & renderScale, const QPointF & viewportPos, const QPointF & pos, double pressure, double timestamp, KeyboardModifiers modifiers);
 
     /**
+     * @brief Whether the drag of an overlay in this viewer holds back the renders that a change of node asks for: from
+     * the pen down that an overlay caught to its pen up, while the button is down, with the preference "Refresh viewer
+     * only when editing is finished". The end of the drag then renders the viewers and the previews of node.
+     * isPainting: the drag paints a stroke, which is rendered as it is painted.
+     **/
+    bool holdRenders(const NodePtr& node, bool isPainting);
+
+    /**
      * @brief Compute the cursor requested by the overlays shown on this viewer (OFX interact
      * cursors), from the current requests of the overlays that received the last pen or key
      * event: the overlay that caught the event wins, else the first non-default request in
@@ -397,7 +405,7 @@ public:
 
     void synchronizeOtherViewersProjection();
 
-    void centerOn_tripleSync(SequenceTime left, SequenceTime right);
+    void centerOn_tripleSync(double left, double right);
 
     void zoomIn();
     void zoomOut();

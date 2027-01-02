@@ -32,6 +32,7 @@
 #include <vector>
 #include <sstream> // stringstream
 #include <algorithm> // min, max
+#include <atomic>
 #include <fstream>
 #include <bitset>
 #include <cassert>
@@ -349,6 +350,7 @@ EffectInstance::setParallelRenderArgsTLS(double time,
     args->isDuringPaintStrokeCreation = isDuringPaintStrokeCreation;
     args->currentThreadSafety = currentThreadSafety;
     args->currentOpenglSupport = currentOpenGLSupport;
+    args->gpuApiOrder = getNode()->getGPUApiOrder();
     args->rotoPaintNodes = rotoPaintNodes;
     args->doNansHandling = isAnalysis ? false : doNanHandling;
     args->draftMode = draftMode;
@@ -356,6 +358,52 @@ EffectInstance::setParallelRenderArgsTLS(double time,
     args->stats = stats;
     args->openGLLease = glLease;
     argsList.push_back(args);
+}
+
+bool
+EffectInstance::pushParallelRenderArgsTLS(double time,
+                                          U64 nodeHash)
+{
+    EffectTLSDataPtr tls = _imp->getTLSData();
+
+    if ( !tls || tls->frameArgs.empty() ) {
+        return false;
+    }
+    const ParallelRenderArgsPtr current = tls->frameArgs.back();
+    ParallelRenderArgsPtr args = std::make_shared<ParallelRenderArgs>();
+
+    // Field by field: ParallelRenderArgs is not copyable (frameVaryingOrAnimatedRecursive is atomic; left at -1,
+    // unknown, it is computed again). A field added to ParallelRenderArgs must be copied here too.
+    args->time = time;
+    args->timeline = current->timeline;
+    args->nodeHash = nodeHash;
+    // no request: it was made for the time and hash of the frame
+    args->view = current->view;
+    args->abortInfo = current->abortInfo;
+    args->treeRoot = current->treeRoot;
+    args->visitsCount = current->visitsCount;
+    // no RotoPaint nodes: invalidateParallelRenderArgsTLS() would remove their render args too
+    args->stats = current->stats;
+    args->openGLLease = current->openGLLease;
+    args->upstreamNeedsGPU = current->upstreamNeedsGPU;
+    args->textureIndex = current->textureIndex;
+    args->currentThreadSafety = current->currentThreadSafety;
+    args->currentOpenglSupport = current->currentOpenglSupport;
+    args->gpuApiOrder = current->gpuApiOrder;
+    args->alphaToColor = current->alphaToColor;
+    args->unlicensedRenderContinued = current->unlicensedRenderContinued;
+    args->isRenderResponseToUserInteraction = current->isRenderResponseToUserInteraction;
+    args->isSequentialRender = current->isSequentialRender;
+    args->frameOrderRender = current->frameOrderRender;
+    args->isAnalysis = current->isAnalysis;
+    args->isDuringPaintStrokeCreation = current->isDuringPaintStrokeCreation;
+    args->doNansHandling = current->doNansHandling;
+    args->draftMode = current->draftMode;
+    args->isThumbnailRender = current->isThumbnailRender;
+    args->tilesSupported = current->tilesSupported;
+    tls->frameArgs.push_back(args);
+
+    return true;
 }
 
 bool
@@ -420,6 +468,14 @@ EffectInstance::getAlphaToColorOfRender() const
     const ParallelRenderArgsPtr args = getParallelRenderArgsTLS();
 
     return args ? args->alphaToColor : getApp()->getProject()->getAlphaToColor();
+}
+
+bool
+EffectInstance::isUnlicensedRenderContinuedOfRender() const
+{
+    const ParallelRenderArgsPtr args = getParallelRenderArgsTLS();
+
+    return args ? args->unlicensedRenderContinued : appPTR->getCurrentSettings()->isUnlicensedRenderContinued();
 }
 
 U64
@@ -758,12 +814,12 @@ EffectInstance::getThreadLocalOpenGLFrameLease() const
 }
 
 void
-EffectInstance::setThreadLocalOpenGLInputTextureFailed()
+EffectInstance::setThreadLocalGPUInputFailed()
 {
     EffectTLSDataPtr tls = _imp->getTLSData();
 
-    if ( tls && tls->currentRenderArgs.validArgs && tls->currentRenderArgs.isDoingOpenGLRender ) {
-        tls->currentRenderArgs.openGLInputTextureFailed = true;
+    if ( tls && tls->currentRenderArgs.validArgs && tls->currentRenderArgs.isDoingGPURender ) {
+        tls->currentRenderArgs.gpuInputFailed = true;
     }
 }
 
@@ -2477,7 +2533,7 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
                                                 rectToRender.inputRois,
                                                 firstFrame,
                                                 lastFrame,
-                                                planes->useOpenGL);
+                                                planes->useGPU);
     ImagePtr originalInputImage, maskImage;
     ImagePremultiplicationEnum originalImagePremultiplication;
     EffectInstance::InputImagesMap::const_iterator foundPrefInput = rectToRender.imgs.find(preferredInput);
@@ -2899,7 +2955,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     // An image the plug-in fetched could not be rendered because the graph is too
                     // deep: the result is wrong, don't mark it as rendered in the cache.
                     st = eStatusFailed;
-                } else if ( planes.useGPU && tls->currentRenderArgs.openGLInputTextureFailed ) {
+                } else if ( planes.useGPU && tls->currentRenderArgs.gpuInputFailed ) {
                     // An input could not be given to the GPU API (OpenGL: a texture, #1945; the buffer APIs: GPURenderSession::failed()). The plug-in should have returned
                     // kOfxStatErrMemory ("The plug-in should abort the GL render and return kOfxStatErrMemory,
                     // after which the host can decide to retry the operation with CPU based processing",
@@ -3221,7 +3277,8 @@ EffectInstance::openImageFileKnob()
 
 void
 EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob,
-                                                     bool marksProjectModified)
+                                                     bool marksProjectModified,
+                                                     bool hasNewValues)
 {
     //We changed, abort any ongoing current render to refresh them with a newer version (not the renders to disk: their
     //next frames use the new value)
@@ -3236,6 +3293,10 @@ EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob,
 
     if ( isMT && ( !knob || knob->getEvaluateOnChange() ) && marksProjectModified ) {
         getApp()->triggerAutoSave();
+    }
+    if (isMT && hasNewValues) {
+        // before the plug-in is told of the change: a message that it sets then stays
+        node->clearErrorOfRenderToDisk(false);
     }
 
 
@@ -3269,16 +3330,18 @@ EffectInstance::evaluate(bool isSignificant,
 
     double time = getCurrentTime();
     std::list<ViewerInstance* > viewers = node->getConnectedViewers();
+    // not before the end of an overlay drag, if the user prefers: the viewers only redraw their overlays until then
+    const bool mustRender = isSignificant && !getApp()->holdRenders(node);
     for (std::list<ViewerInstance* >::iterator it = viewers.begin();
          it != viewers.end();
          ++it) {
-        if (isSignificant) {
+        if (mustRender) {
             (*it)->renderCurrentFrame(true);
         } else {
             (*it)->redrawViewer();
         }
     }
-    if (isSignificant) {
+    if (mustRender) {
         node->refreshPreviewsRecursivelyDownstream(time);
     }
 } // evaluate
@@ -3537,20 +3600,22 @@ EffectInstance::setDoingInteractAction(bool doing)
 }
 
 namespace {
-// Sets the "during interact action" flag of an effect while one of its overlay actions runs, and clears it when the
-// action ends, also if it throws (#1621)
+// Sets the "during interact action" flag of an effect while one of its overlay actions runs, and gives it back its
+// previous value when the action ends, also if it throws (#1621): an action nested in another one (a draw while a pen-up
+// serves the events, RotoContext::evaluateNeatStrokeRender()) leaves the flag set for the rest of the outer one
 class DuringInteractActionSetter
 {
 public:
     explicit DuringInteractActionSetter(EffectInstance* effect)
         : _effect(effect)
+        , _previous( effect->isDoingInteractAction() )
     {
         _effect->setDoingInteractAction(true);
     }
 
     ~DuringInteractActionSetter()
     {
-        _effect->setDoingInteractAction(false);
+        _effect->setDoingInteractAction(_previous);
     }
 
     DuringInteractActionSetter(const DuringInteractActionSetter&) = delete;
@@ -3558,6 +3623,7 @@ public:
 
 private:
     EffectInstance* const _effect;
+    const bool _previous;
 };
 } // anonymous namespace
 
@@ -4054,7 +4120,8 @@ EffectInstance::isIdentity_public(bool useIdentityCache, // only set to true whe
 
     // a thumbnail render may get another answer from the plug-in (OFX kOfxImageEffectPropThumbnailRender: "turning
     // itself off in kOfxImageEffectActionIsIdentity"): not from or into the cache of the ordinary renders
-    if ( useIdentityCache && isThumbnailRenderThreadLocal() ) {
+    // nor the answer of an effect whose actions depend on its render args (RenderTimeHold)
+    if ( useIdentityCache && ( isThumbnailRenderThreadLocal() || actionsDependOnRenderArgs() ) ) {
         useIdentityCache = false;
     }
     if (useIdentityCache) {
@@ -4232,7 +4299,8 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
         return eStatusFailed;
     }
     // the RoD of a thumbnail render may differ (see isIdentity_public()): neither from nor into the cache
-    const bool useActionsCache = !isThumbnailRenderThreadLocal();
+    // (nor those of an effect whose actions depend on its render args: RenderTimeHold)
+    const bool useActionsCache = !isThumbnailRenderThreadLocal() && !actionsDependOnRenderArgs();
     bool foundInCache = useActionsCache && _imp->actionsCache->getRoDResult(hash, time, view, mipmapLevel, rod);
     if (foundInCache) {
         if (isProjectFormat) {
@@ -4346,7 +4414,8 @@ EffectInstance::getFramesNeeded_public(U64 hash,
     FramesNeededMap framesNeeded;
     // the frames needed by a thumbnail render may differ (OFX kOfxImageEffectPropThumbnailRender: "disabling temporal
     // inputs"): neither from nor into the cache
-    const bool useActionsCache = !isThumbnailRenderThreadLocal();
+    // (nor those of an effect whose actions depend on its render args: RenderTimeHold)
+    const bool useActionsCache = !isThumbnailRenderThreadLocal() && !actionsDependOnRenderArgs();
     bool foundInCache = useActionsCache && _imp->actionsCache->getFramesNeededResult(hash, time, view, mipmapLevel, &framesNeeded);
     if (foundInCache) {
         return framesNeeded;
@@ -4927,7 +4996,9 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
 {
     RECURSIVE_ACTION();
 
-    {
+    // not cached for an effect whose actions depend on its render args (RenderTimeHold)
+    const bool useActionsCache = !actionsDependOnRenderArgs();
+    if (useActionsCache) {
         ViewIdx ptView;
         bool foundInCache = _imp->actionsCache->getComponentsNeededResults(hash, time, view, comps, processChannels, processAllRequested, passThroughPlanes, passThroughInputNb, &ptView, passThroughTime);
         if (foundInCache) {
@@ -4961,7 +5032,9 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
 
     if ( !isMultiPlanar() ) {
         getComponentsNeededDefault(time, view, comps, passThroughPlanes, processAllRequested, passThroughTime, passThroughView, processChannels, passThroughInputNb);
-        _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+        if (useActionsCache) {
+            _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+        }
         return eStatusOK;
     }
 
@@ -5032,7 +5105,9 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
     *processAllRequested = false;
 
     if (actionStatus == eComponentsNeededStatusOK) {
-        _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+        if (useActionsCache) {
+            _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+        }
     } else {
         tComponentsNeededMemo.insert( std::make_pair( memoKey, ComponentsMemoValue{eStatusOK, *comps, *passThroughPlanes, *processAllRequested, *passThroughTime,
                                                                                      *passThroughView, *processChannels, *passThroughInputNb} ) );
@@ -5319,6 +5394,9 @@ EffectInstance::isOverlaySlaveParam(const KnobI* knob) const
 }
 
 namespace {
+// the knobs that redrawParamInteractsSlavedTo() looked at (EffectInstance::paramInteractsChecked())
+std::atomic<unsigned long long> gParamInteractsChecked(0);
+
 // Redraw the OpenFX parameter interacts of knobs whose kOfxInteractPropSlaveToParam lists a parameter for which
 // changed(name) is true: "The interact will need to be redrawn if any of those parameters' values change" (OFX 1.5.1,
 // ofxInteract.h). The property is read each time, so that a plug-in that changes it is followed.
@@ -5327,6 +5405,7 @@ void
 redrawParamInteractsSlavedTo(const KnobsVec& knobs,
                              Changed changed)
 {
+    gParamInteractsChecked.fetch_add(knobs.size(), std::memory_order_relaxed);
     for (const KnobIPtr& other : knobs) {
         const OfxParamOverlayInteractPtr interact = other ? other->getCustomInteract() : OfxParamOverlayInteractPtr();
         if (!interact) {
@@ -5340,6 +5419,12 @@ redrawParamInteractsSlavedTo(const KnobsVec& knobs,
     }
 }
 } // anonymous namespace
+
+unsigned long long
+EffectInstance::paramInteractsChecked()
+{
+    return gParamInteractsChecked.load(std::memory_order_relaxed);
+}
 
 bool
 EffectInstance::onKnobValueChanged_public(KnobI* k,
@@ -5467,7 +5552,7 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
     // the parameter interacts slaved to k (on a time change: refreshExtraStateAfterTimeChanged())
     if ( kh && ( QThread::currentThread() == qApp->thread() ) ) {
         const std::string& name = k->getOriginalName();
-        redrawParamInteractsSlavedTo( getKnobs(), [&name](const std::string & slave) {
+        redrawParamInteractsSlavedTo( getKnobsWithCustomInteract(), [&name](const std::string & slave) {
             return slave == name;
         } );
     }
@@ -5594,6 +5679,14 @@ EffectInstance::getNearestNonDisabled() const
     }
 
     return effect;
+}
+
+EffectInstancePtr
+EffectInstance::getInputPassedWhenDisabled() const
+{
+    const int inputNb = getInputFollowedWhenDisabled(*this);
+
+    return (inputNb < 0) ? EffectInstancePtr() : getInput(inputNb);
 }
 
 /**

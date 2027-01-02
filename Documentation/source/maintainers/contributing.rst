@@ -134,8 +134,9 @@ of Natron's own widgets (``GuiApp.saveScreenshot()``, never a screen capture) an
 exits with ``natron.quit(status)``. The Developers Guide chapter :ref:`guiTesting` has a
 complete example. ``Tests/gui/run_gui_smoke_test.py`` is the smoke test of the
 sources, a longer version of that example: it also checks that the screenshots are not
-black, and that quitting with ``natron.quit()`` or by closing the main window does not
-block on "Save changes?" and leaves no auto-save behind. CTest runs it as *GuiSmokeTest*::
+black, that quitting with ``natron.quit()`` or by closing the main window does not
+block on "Save changes?" and leaves no auto-save behind, and that a script can also quit
+with ``QApplication.quit()``. CTest runs it as *GuiSmokeTest*::
 
     cd build
     OFX_PLUGIN_PATH=/path/to/Plugins OCIO=/path/to/config.ocio ctest -R GuiSmokeTest -V
@@ -167,10 +168,15 @@ CMake registers each one as a ``ctest`` test named ``gui.<name>`` with the ``gui
 ``ctest -L gui`` runs only the GUI tests, and ``ctest -LE gui`` all the other tests. They need a
 display and OpenGL: without them (e.g. on Linux without ``DISPLAY``: run them under ``xvfb-run``),
 they are reported as skipped. In CI (``CI`` set), they only run where the job sets
-``NATRON_GUI_TESTS=1``, and are skipped otherwise: the Linux job of ``.github/workflows/ci.yml``
-sets it, and runs them under ``xvfb-run`` with the openbox window manager (they are skipped if there is no OpenGL
-context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlike the environment variable
-``NATRON_GUI_TESTS``) not to register them. Their caches go to the build tree (:option:`--cache-dir`). The plug-ins of
+``NATRON_GUI_TESTS=1``, and are skipped otherwise: the Linux and macOS jobs of
+``.github/workflows/ci.yml`` set it; the Linux job runs them under ``xvfb-run`` with the openbox
+window manager, the macOS job in the runner's login session (they are skipped if there is no OpenGL
+context). The Linux job's screen is 1280x1024; the macOS runner's is 1024x768 at a device pixel ratio of 1, where
+the viewer and the node graph of the default layout are small. Run a new GUI test at both sizes
+(``xvfb-run -a -s "-screen 0 1024x768x24"``); "Writing a test" in :doc:`../devel/guitesting` says when a test
+gives its pane room. Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlike the environment
+variable ``NATRON_GUI_TESTS``) not to register them. Their caches go to the build tree
+(:option:`--cache-dir`). The plug-ins of
 ``Tests/OfxTestPlugin`` are on their ``OFX_PLUGIN_PATH``,
 before the user's one (with CMake older than 3.22, before the ``OFX_PLUGIN_PATH`` of the configure
 step); a test that needs another plug-in (e.g. openfx-misc's Transform) is skipped
@@ -195,7 +201,7 @@ ctest sets for it: the value is taken literally (no quotes, no variable expansio
 A test that needs the real keyboard focus or mouse calls
 :func:`NatronGuiTest.requireInteractive` and has the line ``# NatronGuiTest: interactive``, which gives
 it the ctest label ``gui-interactive`` (in addition to ``gui``); ``ctest`` runs it with the real focus
-(``NATRON_TEST_NO_FOCUS=0``). The Linux job of ``.github/workflows/ci.yml`` sets
+(``NATRON_TEST_NO_FOCUS=0``). The Linux and macOS jobs of ``.github/workflows/ci.yml`` set
 ``NATRON_TEST_INTERACTIVE=1``, so that they run there.
 
 Floating-point exceptions in debug builds
@@ -228,7 +234,9 @@ The functional tests of the main panels:
   ``test_graph_select_edit.py`` (selection, moves, rename, disable, delete, rearrange),
   ``test_graph_copy_paste.py`` (copy, cut, paste, duplicate, clone, declone),
   ``test_graph_group_backdrop_view.py`` (group and ungroup, backdrops, framing, the navigator),
-  ``test_graph_insert_extract.py`` (dropping a node onto an arrow, extract, *Ctrl+click*, *Ctrl+F*, *Shift+X*);
+  ``test_graph_insert_extract.py`` (dropping a node onto an arrow, extract, *Ctrl+click*, *Ctrl+F*, *Shift+X*),
+  ``test_graph_replace_node.py`` (*Replace With...*),
+  ``test_graph_read_from_write.py`` (*Create Read Nodes from Write Nodes*);
 - Properties panel: ``test_param_edit.py`` (each parameter type, folding groups, pages),
   ``test_param_animate_link_expr.py`` (keys, links, expressions, reset from the right-click menu),
   ``test_param_field_commit.py`` (what leaving a numeric field commits, also when it shows an expression),
@@ -236,14 +244,19 @@ The functional tests of the main panels:
   ``test_param_field_text.py`` (what leaving a multi-line text field commits),
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
   (several panels and the buttons of their header), ``test_hover_focus_committed_field.py`` (a field keeps the
-  keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows),
+  keyboard focus until Return, then the viewer under the mouse gets it, unless a modal dialog shows; also after a
+  dialog, another window or its right-click menu took the focus and gave it back, while a field that only the mouse
+  over it focused still gives the focus to the viewer after its right-click menu;
+  ``test_hover_focus_committed_field_real_focus.py``, interactive, runs it with the real focus),
   ``test_param_interact_aspect.py`` (the size and aspect ratio of an OpenFX parameter interact),
   ``test_parametric_background_time.py`` (the parameter interacts and the background interact of a parametric
   parameter are drawn at the current frame, and again when it changes),
   ``test_interact_swap_buffers.py`` (an interact that swaps the buffers in its Draw action, in the viewer and in the
   curve widget of a parametric parameter, is not drawn again and again; a swap outside a paint redraws),
   ``test_field_increment.py`` (the step of the numeric fields when it doesn't depend on the cursor position:
-  the plug-in's increment, in pixels for a normalised parameter, and tenths of it with *Control*);
+  the plug-in's increment, in pixels for a normalised parameter, and tenths of it with *Control*),
+  ``test_param_parametric.py`` (the curve view of a parametric parameter: deleting and adding control points, the
+  Reset button for one, all or some of the curves, with their undo);
 - Script Editor: ``test_script_editor.py`` (running a script, its output and errors, the history, script files),
   ``test_script_editor_output.py`` (the output shown as written, also that of pasted Python, the history,
   Show/Hide Output and auto-declared variables buttons), ``test_script_editor_callbacks.py`` (the output and errors
@@ -253,7 +266,16 @@ The functional tests of the main panels:
   (reload, close, new project version, open in an empty window, a recent file that is gone),
   ``test_preferences_dialog.py``, ``test_preferences_appearance_colors.py`` (the Appearance colours apply when they
   change, with one restyle of the application for the changes of one pass of the event loop, which restyles each
-  widget a few times);
+  widget a few times),
+  ``test_preferences_theme.py`` (the Dark, Light and Custom themes, and what must stay readable in the Light
+  theme: the selected nodes and links of the node graph, also with a light selection colour, the derivative
+  handles of the Curve Editor, the text of the tables, the curves of the parametric parameters and of the Curve
+  Editor, also when selected, new backdrops; and, in both themes, the selected, highlighted and rendering links;
+  the Start from Dark and Start from Light buttons),
+  ``test_theme_contrast.py`` (in both themes, the contrast of the text of the main window, its menus, panels and
+  dialogs with its background, measured on the rendered pixels with ``natroncontrast.py``, after a theme change too),
+  ``test_about_window_theme.py`` (the text and links of every page of the About window, opened after a theme change
+  or shown during one);
 - Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
   They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
   ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
@@ -272,17 +294,33 @@ state, the project and the displayed pixels (``Tests/gui``):
   centre drag, Shift+F, Switch Input A and B (the right-click menu).
 - ``test_viewer_proxy_roi_pause``: the proxy mode (Ctrl+P, its button, Alt+1 to Alt+5, its menu), the region of
   interest (Alt+W and a drag from each corner, an edge drag past the opposite edge, Shift+W), the pause (P and its button).
+- ``test_viewer_button_state``: the keys of the pause, clip to format, region of interest and playback buttons after a
+  press on the button released outside it, and clicks on clip to format and full frame after a script changed them.
 - ``test_viewer_color_picker``: the info bar (bounding box, pointer position and colour), Ctrl+click and
   Ctrl+Shift+drag colour picking.
+- ``test_viewer_pick_input_color``: Ctrl+Alt+click and Ctrl+Alt+Shift+drag, which pick the colour of the input of the
+  viewed node: a Grade (also into its own white point), a Dot after it, the disabled Grade, a Merge, a Group, a Viewer
+  inside a Group, an input that only renders at full scale, a pixel aspect ratio of 2, a node without input, and a wipe.
+- ``test_viewer_pick_displayed_pixel``: the information bar and the pickers give the pixel displayed under the pointer
+  at 50 %, 100 % and 400 %, with a pixel aspect ratio of 2, and with synchronized viewers of different heights, also
+  after a render; a rectangle averages the pixels displayed inside it.
+- ``test_viewer_pick_input_gil``: Ctrl+Alt+click from a script, while a render of the picked node evaluates an expression.
+- ``test_viewer_synchronized_pick``: the colour pickers with synchronized viewers: each viewer shows the colour of its
+  image, the colour parameter gets that of the viewer clicked.
+- ``test_viewer_pick_curve_color``: the picked colour that a parameter interact is drawn with (as the curves of
+  ColorLookup), which is that of the input A, without a wipe, with one, and once it is turned off.
 - ``test_viewer_frame_stepping``: the frame, increment and keyframe keys and buttons, the current frame field, the
   playback in and out points, playback forward and backward (L, J) and stop (K), the frames it shows, its loop at
   the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.
+- ``test_viewer_cached_frame_during_render``: a seek to a frame in the cache while another one renders: the late frame
+  doesn't replace the current one. A render that fails: the next ones are not aborted, and a newer frame stays displayed.
 - ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
 - ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
 - ``test_overlay_focus``: the keyboard focus of the OpenFX interacts: GainFocus before any pen or key action, from
   the hover, a click or a key, LoseFocus when the focus goes (after the pen up of a drag, once a dialog is gone), with
   two viewers, a deactivated window and a deleted viewer; no pen motion and no passed key without the focus; the pen
   up at the last pen position of a drag whose release a dialog took, or that its viewer's deletion ended.
+  ``test_overlay_focus_real_focus`` (interactive) runs it with the real focus, without its window-switch steps.
 - ``test_overlay_builtin_hover``: Natron's own overlays (Roto) keep the pen motions of the hover while a text field
   has the focus.
 - ``test_keys_inactive_window`` (interactive, X11): no key reaches Natron while another application's window has
@@ -298,11 +336,16 @@ state, the project and the displayed pixels (``Tests/gui``):
   undo and redo.
 - ``test_rotopaint_strokes``: a brush stroke (its points and paint), Pencil points and the eraser, with undo and
   redo.
+- ``test_rotopaint_neat_after_preview``: the pen-up of a stroke during which the viewer pans shows the whole view, also
+  when a preview of the stroke is displayed just before.
 - ``test_rotopaint_smear``: a Smear stroke across an edge, which drags the dark side into the bright one.
 - ``test_roto_shape_modifiers``: the Ellipse and Rectangle tools with Ctrl (from the centre), Shift (a circle or
   a square) and both, the keys held during the drag, each shape with undo and redo.
 - ``test_roto_feather``: the Feather parameter of the selected shape, a feather point dragged with the Select
   Feather Points tool (Q), Remove Feather (Shift+E), each with undo and redo and the rendered soft edge.
+- ``test_roto_reverse_feather``: Reverse Selected Item(s) Feather, in the right-click menu of a shape with two
+  keyframes: the feather points on the other side of the shape at each frame, with undo and redo and the rendered
+  soft edge.
 - ``test_roto_shape_keyframes``: the keyframe of a new shape, the keyframes added (with auto-keying) by a drag, a
   transform, Add Points and Smooth Points at another frame, and the interpolation between them, the keyframes on
   the timeline, the Add Keyframe and Remove Keyframe buttons of the viewer, the Remove keyframe and Clear animation

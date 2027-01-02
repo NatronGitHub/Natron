@@ -82,6 +82,9 @@ TrackerNodeInteract::TrackerNodeInteract(TrackerNodePrivate* p)
     , shiftDown(0)
     , altDown(0)
     , eventState(eMouseStateIdle)
+    , lastStep(0)
+    , dragStep(0)
+    , nudgeStep(0)
     , hoverState(eDrawStateInactive)
     , interactMarker()
     , trackTextures()
@@ -304,9 +307,11 @@ TrackerNodeInteract::onClearAllAnimationClicked()
     std::list<TrackMarkerPtr> markers;
 
     getContext()->getSelectedMarkers(&markers);
+    const TracksEdit edit(getContext(), markers);
     for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
         (*it)->clearAnimation();
     }
+    edit.push( tr("Clear Track Animation").toStdString() );
 }
 
 void
@@ -316,9 +321,11 @@ TrackerNodeInteract::onClearBwAnimationClicked()
     std::list<TrackMarkerPtr> markers;
 
     getContext()->getSelectedMarkers(&markers);
+    const TracksEdit edit(getContext(), markers);
     for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
         (*it)->clearAnimationBeforeTime(time);
     }
+    edit.push( tr("Clear Track Animation Backward").toStdString() );
 }
 
 void
@@ -328,9 +335,11 @@ TrackerNodeInteract::onClearFwAnimationClicked()
     std::list<TrackMarkerPtr> markers;
 
     getContext()->getSelectedMarkers(&markers);
+    const TracksEdit edit(getContext(), markers);
     for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
         (*it)->clearAnimationAfterTime(time);
     }
+    edit.push( tr("Clear Track Animation Forward").toStdString() );
 }
 
 void
@@ -346,9 +355,11 @@ TrackerNodeInteract::onSetKeyframeButtonClicked()
     std::list<TrackMarkerPtr> markers;
 
     getContext()->getSelectedMarkers(&markers);
+    const TracksEdit edit(getContext(), markers);
     for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
         (*it)->setUserKeyframe(time);
     }
+    edit.push( tr("Set Track Keyframe").toStdString() );
 }
 
 void
@@ -358,9 +369,11 @@ TrackerNodeInteract::onRemoveKeyframeButtonClicked()
     std::list<TrackMarkerPtr> markers;
 
     getContext()->getSelectedMarkers(&markers);
+    const TracksEdit edit(getContext(), markers);
     for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
         (*it)->removeUserKeyframe(time);
     }
+    edit.push( tr("Remove Track Keyframe").toStdString() );
 }
 
 void
@@ -369,6 +382,7 @@ TrackerNodeInteract::onResetOffsetButtonClicked()
     std::list<TrackMarkerPtr> markers;
 
     getContext()->getSelectedMarkers(&markers);
+    const TracksEdit edit(getContext(), markers);
     for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
         KnobDoublePtr offsetKnob = (*it)->getOffsetKnob();
         assert(offsetKnob);
@@ -376,6 +390,7 @@ TrackerNodeInteract::onResetOffsetButtonClicked()
             offsetKnob->resetToDefaultValue(i);
         }
     }
+    edit.push( tr("Reset Track Offset").toStdString() );
 }
 
 void
@@ -386,6 +401,7 @@ TrackerNodeInteract::onResetTrackButtonClicked()
     assert(context);
     std::list<TrackMarkerPtr> markers;
     context->getSelectedMarkers(&markers);
+    const TracksEdit edit(context, markers);
     context->clearSelection(TrackerContext::eTrackSelectionInternal);
     context->endEditSelection(TrackerContext::eTrackSelectionInternal);
 
@@ -395,6 +411,7 @@ TrackerNodeInteract::onResetTrackButtonClicked()
     context->beginEditSelection(TrackerContext::eTrackSelectionInternal);
     context->addTracksToSelection(markers, TrackerContext::eTrackSelectionInternal);
     context->endEditSelection(TrackerContext::eTrackSelectionInternal);
+    edit.push( tr("Reset Track").toStdString() );
 }
 
 QPointF
@@ -1468,8 +1485,15 @@ bool
 TrackerNodeInteract::nudgeSelectedTracks(int x,
                                          int y)
 {
+    const ViewerInstance* viewer = getViewer();
+    const OpenGLViewerI* viewport = viewer ? viewer->getUiContext() : nullptr;
+
+    if ( !viewport || !viewport->isHandlingKeyRepeat() ) {
+        // another press of the key, or a script
+        nudgeStep = ++lastStep;
+    }
     // The keyboard nudge moves the tracks by one screen pixel of the viewer that has the mouse
-    if ( !getViewer() || !isInsideSelectedMarkerTexture(lastMousePos) ) {
+    if ( !viewer || !selectedMarkerTexture || !isInsideSelectedMarkerTexture(lastMousePos) ) {
         return false;
     }
     std::list<TrackMarkerPtr> markers;
@@ -1482,6 +1506,7 @@ TrackerNodeInteract::nudgeSelectedTracks(int x,
         double time = _p->publicInterface->getCurrentTime();
         bool createkey = createKeyOnMoveButton.lock()->getValue();
 
+        const TracksEdit edit(getContext(), markers);
         int hasMovedMarker = false;
         for (std::list<TrackMarkerPtr>::iterator it = markers.begin(); it != markers.end(); ++it) {
 
@@ -1509,12 +1534,40 @@ TrackerNodeInteract::nudgeSelectedTracks(int x,
             }
             hasMovedMarker = true;
         }
+        edit.push(tr("Nudge Track(s)").toStdString(), nudgeStep);
         refreshSelectedMarkerTexture();
 
         return hasMovedMarker;
     }
 
     return false;
+}
+
+std::string
+TrackerNodeInteract::getDragText() const
+{
+    switch (eventState) {
+    case eMouseStateDraggingCenter:
+    case eMouseStateDraggingSelectedMarker:
+
+        return tr("Move Track").toStdString();
+    case eMouseStateDraggingOffset:
+
+        return tr("Move Track Offset").toStdString();
+    case eMouseStateDraggingInnerTopLeft:
+    case eMouseStateDraggingInnerTopRight:
+    case eMouseStateDraggingInnerBtmLeft:
+    case eMouseStateDraggingInnerBtmRight:
+    case eMouseStateDraggingInnerTopMid:
+    case eMouseStateDraggingInnerMidRight:
+    case eMouseStateDraggingInnerBtmMid:
+    case eMouseStateDraggingInnerMidLeft:
+
+        return tr("Edit Track Pattern").toStdString();
+    default:
+
+        return tr("Edit Track Search Area").toStdString();
+    }
 }
 
 void

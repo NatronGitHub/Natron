@@ -52,6 +52,7 @@
 #include "Engine/Image.h"
 #include "Engine/ImageParams.h"
 #include "Engine/Interpolation.h"
+#include "Engine/ParallelRenderArgs.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectSerialization.h" // ProjectBeingLoadedInfo
@@ -1476,13 +1477,54 @@ RotoDrawableItem::getBlendNodes() const
 {
     std::vector<NodePtr> nodes;
 
-    for (const NodePtr& node : { _imp->colorNode, _imp->blendNode, _imp->blendMaskNode, _imp->switchNode }) {
+    for (const NodePtr& node : { _imp->colorNode, _imp->blendNode, _imp->blendMaskNode, _imp->switchNode, _imp->strokeHoldNode }) {
         if (node) {
             nodes.push_back(node);
         }
     }
 
     return nodes;
+}
+
+NodePtr
+RotoDrawableItem::getEffectOutputNode() const
+{
+    if ( _imp->strokeHoldNode && (_imp->strokeHoldNode->getInput(0) == _imp->effectNode) ) {
+        return _imp->strokeHoldNode;
+    }
+
+    return _imp->effectNode;
+}
+
+NodePtr
+RotoDrawableItem::refreshStrokeHold()
+{
+    // not the strokes whose source is the items below them (Blur, Sharpen, Smear, a Clone or Reveal from the
+    // foreground): they read them at the sample times, blurred, as in the reference host (measured black-box: a Blur
+    // stroke over a moving square blurs its blurred edge; a Clone of it from the foreground copies the blurred edge).
+    // Dodge and Burn, which have no effect node (they merge with the items below), get no hold either.
+    const RotoStrokeItem* isStroke = dynamic_cast<const RotoStrokeItem*>(this);
+    const RotoStrokeType type = isStroke ? isStroke->getBrushType() : eRotoStrokeTypeSolid;
+    const bool readsTheItemsBelow = (type == eRotoStrokeTypeBlur) || (type == eRotoStrokeTypeSharpen) ||
+                                    (type == eRotoStrokeTypeSmear) ||
+                                    ( ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) &&
+                                      (_imp->sourceColor->getValue() == 0) );
+    const bool hold = isStroke && _imp->effectNode && (type != eRotoStrokeTypeEraser) && !readsTheItemsBelow &&
+                      (getContext()->getMotionBlurMode() == eRotoMotionBlurModeGlobal);
+    if (hold && !_imp->strokeHoldNode) {
+        _imp->strokeHoldNode = createInternalNode(PLUGINID_NATRON_RENDERTIMEHOLD, -1, "StrokeHold");
+    }
+    if (_imp->strokeHoldNode) {
+        const NodePtr input = hold ? _imp->effectNode : NodePtr();
+        if (_imp->strokeHoldNode->getInput(0) != input) {
+            _imp->strokeHoldNode->disconnectInput(0);
+            if (input) {
+                _imp->strokeHoldNode->connectInputBase(input, 0);
+            }
+        }
+    }
+
+    return getEffectOutputNode();
 }
 
 NodePtr
@@ -1507,7 +1549,8 @@ void
 RotoDrawableItem::refreshNodesConnections()
 {
     RotoDrawableItem* previous = findPreviousInHierarchy();
-    NodePtr rotoPaintInput =  getContext()->getNode()->getInput(0);
+    // the Bg input, through the RenderTimeHold node that holds it at the frame in the Global motion-blur mode
+    NodePtr rotoPaintInput = getContext()->getTreeBackgroundNode();
     NodePtr upstreamNode = previous ? previous->getMergeNode() : rotoPaintInput;
     RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>(this);
     RotoStrokeType type;
@@ -1565,6 +1608,8 @@ RotoDrawableItem::refreshNodesConnections()
          * host orders them (its minus is B - colour, its overlay is that of B); the merge, masked by the item, copies
          * it. The merge of the other operators merges the item (premultiplied, A) with B.
          */
+        // what the tree reads the effect from: in the Global motion-blur mode, a paint stroke's hold at the frame
+        const NodePtr effectOutput = refreshStrokeHold();
         const OperatorTreeEnum tree = getOperatorTree();
         const bool blendColor = (tree == eOperatorTreeBlend);
         const bool mixed = (tree == eOperatorTreeMixed);
@@ -1579,9 +1624,9 @@ RotoDrawableItem::refreshNodesConnections()
             // item, has the item's bounding box, so the colour and the blend work there only (#2442), also outside
             // the project format (#2449). Also for an item that covers the format: the image below may be smaller
             // than the item, and the colour would have no pixels where that image has none (#2902).
-            if (_imp->colorNode->getInput(0) != _imp->effectNode) {
+            if (_imp->colorNode->getInput(0) != effectOutput) {
                 _imp->colorNode->disconnectInput(0);
-                _imp->colorNode->connectInputBase(_imp->effectNode, 0);
+                _imp->colorNode->connectInputBase(effectOutput, 0);
             }
             if (_imp->blendNode->getInput(0) != _imp->colorNode) {
                 _imp->blendNode->disconnectInput(0);
@@ -1615,7 +1660,7 @@ RotoDrawableItem::refreshNodesConnections()
             } connections[] = {
                 { _imp->blendMaskNode, 0, upstreamNode }, // B
                 { _imp->blendMaskNode, 1, _imp->blendNode }, // A
-                { _imp->switchNode, 0, _imp->effectNode }, // the other operators
+                { _imp->switchNode, 0, effectOutput }, // the other operators
                 { _imp->switchNode, 1, _imp->blendMaskNode }, // the blending modes
             };
             for (const auto& c : connections) {
@@ -1636,7 +1681,7 @@ RotoDrawableItem::refreshNodesConnections()
             disconnectMixedOperatorNodes(*_imp->blendMaskNode, *_imp->switchNode);
         }
         copyOperatorToNodes();
-        const NodePtr aInput = mixed ? _imp->switchNode : blendColor ? _imp->blendNode : _imp->effectNode;
+        const NodePtr aInput = mixed ? _imp->switchNode : blendColor ? _imp->blendNode : effectOutput;
         if (_imp->mergeNode->getInput(1) != aInput) {
             _imp->mergeNode->disconnectInput(1);
             _imp->mergeNode->connectInputBase(aInput, 1); // A
@@ -1981,8 +2026,27 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     }
 } // RotoDrawableItem::load
 
+double
+RotoDrawableItem::getRenderFrame(double time) const
+{
+    if ( !_imp->mergeNode || (getContext()->getMotionBlurMode() != eRotoMotionBlurModeGlobal) ) {
+        return time;
+    }
+    const EffectInstancePtr merge = _imp->mergeNode->getEffectInstance();
+    const ParallelRenderArgsPtr args = merge ? merge->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();
+
+    return args ? args->time : time;
+}
+
 bool
 RotoDrawableItem::isActivated(double time) const
+{
+    // in the Global motion-blur mode, the lifetime is judged at the frame, not at the sample times
+    return isActivatedAtFrame( getRenderFrame(time) );
+}
+
+bool
+RotoDrawableItem::isActivatedAtFrame(double time) const
 {
     if ( !isGloballyActivated() ) {
         return false;
@@ -2395,52 +2459,34 @@ RotoDrawableItem::getLifeTimeFrameKnob() const
     return _imp->lifeTimeFrame;
 }
 
-KnobDoublePtr
-RotoDrawableItem::getMotionBlurAmountKnob() const
+KnobBoolPtr
+RotoDrawableItem::getMotionBlurOnKnob() const
 {
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
+    return _imp->motionBlurOn;
+}
 
+KnobDoublePtr
+RotoDrawableItem::getMotionBlurSamplesKnob() const
+{
     return _imp->motionBlur;
-#else
-
-    return KnobDoublePtr();
-#endif
 }
 
 KnobDoublePtr
-RotoDrawableItem::getShutterOffsetKnob() const
+RotoDrawableItem::getMotionBlurShutterKnob() const
 {
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-
-    return _imp->customOffset;
-#else
-
-    return KnobDoublePtr();
-#endif
-}
-
-KnobDoublePtr
-RotoDrawableItem::getShutterKnob() const
-{
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
-
     return _imp->shutter;
-#else
-
-    return KnobDoublePtr();
-#endif
 }
 
 KnobChoicePtr
-RotoDrawableItem::getShutterTypeKnob() const
+RotoDrawableItem::getMotionBlurShutterOffsetKnob() const
 {
-#ifdef NATRON_ROTO_ENABLE_MOTION_BLUR
+    return _imp->shutterOffset;
+}
 
-    return _imp->shutterType;
-#else
-
-    return KnobChoicePtr();
-#endif
+KnobDoublePtr
+RotoDrawableItem::getMotionBlurCustomShutterOffsetKnob() const
+{
+    return _imp->customOffset;
 }
 
 void
@@ -2574,7 +2620,9 @@ void
 RotoDrawableItem::resetTransformCenter()
 {
     double time = getContext()->getNode()->getApp()->getTimeLine()->currentFrame();
-    RectD bbox =  getBoundingBox(time);
+    // the shape at this frame, not the box that its motion blur sweeps over the shutter (#2400)
+    const Bezier* isBezier = dynamic_cast<const Bezier*>(this);
+    const RectD bbox = isBezier ? isBezier->getBoundingBoxAtFrame(time) : getBoundingBox(time);
     KnobDoublePtr centerKnob = _imp->center;
 
     const KnobChanges_RAII changes( centerKnob->getHolder() );

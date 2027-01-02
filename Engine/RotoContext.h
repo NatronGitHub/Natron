@@ -54,7 +54,6 @@ CLANG_DIAG_ON(deprecated-declarations)
 
 // Inverted shapes (#2804): a shape's Inverted parameter draws everything outside it, within the format of the node
 #define NATRON_ROTO_INVERTIBLE
-//#define NATRON_ROTO_ENABLE_MOTION_BLUR
 
 NATRON_NAMESPACE_ENTER
 
@@ -94,6 +93,13 @@ public:
  **/
 class RotoContextSerialization;
 struct RotoContextPrivate;
+
+/// The Mode of the motion blur of a Roto or RotoPaint node (#2400), in the order of its options
+enum RotoMotionBlurModeEnum
+{
+    eRotoMotionBlurModePerShape = 0, // each shape with its own parameters
+    eRotoMotionBlurModeGlobal // the whole tree at each time of the node's shutter, the background held at the frame
+};
 
 class RotoContext
     : public QObject
@@ -257,15 +263,12 @@ public:
 
     static bool isRotoPaintTreeConcatenatableInternal(const std::list<RotoDrawableItemPtr>& items, int* blendingMode);
 
-    void getGlobalMotionBlurSettings(const double time,
-                                     double* startTime,
-                                     double* endTime,
-                                     double* timeStep) const;
-
 private:
 
 
-    void getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items, double time, ViewIdx view, RectD* rod) const;
+    // the box of the activated items at time; their lifetime judged at frame, and the paint strokes drawn at frame
+    // (frame is time, except in the Global motion-blur mode, where time is a sample time of the shutter of frame)
+    void getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items, double time, double frame, ViewIdx view, RectD* rod) const;
 
 public:
 
@@ -415,7 +418,6 @@ private:
 
 public:
 
-    KnobChoicePtr getMotionBlurTypeKnob() const;
     RotoItemPtr getLastItemLocked() const;
 
     void onItemLockedChanged(const RotoItemPtr& item, RotoItem::SelectionReasonEnum reason);
@@ -486,6 +488,31 @@ public:
 
     void getRotoPaintTreeNodes(NodesList* nodes) const;
 
+    /// The Mode of the motion blur (its parameter motionBlurMode)
+    RotoMotionBlurModeEnum getMotionBlurMode() const;
+
+    /**
+     * @brief The times at which the Global mode renders the tree at time (rotoMotionBlurSampleTimes() with the node's
+     * Global parameters): time alone in the Per-Shape mode, and where the Global mode renders the frame alone (Samples
+     * below 0.05, a shutter of 0).
+     **/
+    std::vector<double> getGlobalMotionBlurSampleTimes(double time) const;
+
+    /**
+     * @brief The node that the tree reads the Bg input through: the RenderTimeHold node that holds it at the frame in
+     * the Global mode (refreshRotoPaintTree()), the Bg input itself otherwise (null without one).
+     **/
+    NodePtr getTreeBackgroundNode() const;
+
+    /// The RenderTimeHold node of the Global mode, null until the Global mode needs it
+    NodePtr getBackgroundHoldNode() const;
+
+    /// The Mode of the motion blur changed: enables its Global parameters, and rebuilds the tree
+    void onMotionBlurModeChanged();
+
+    /// Enables the Global motion-blur parameters in the Global mode only
+    void refreshMotionBlurModeKnobs();
+
     NodePtr getRotoPaintBottomMergeNode() const;
 
     void setWhileCreatingPaintStrokeOnMergeNodes(bool b);
@@ -502,7 +529,9 @@ public:
      * @brief When finishing a stroke with the paint brush, we need to re-render it because the interpolation of the curve
      * will be much smoother with more points than what it was during painting.
      * We explicitly freeze the UI while waiting for the image to be drawn, otherwise the user might attempt to do a
-     * multiple stroke on top of it which could make some artifacts.
+     * multiple stroke on top of it which could make some artifacts: the render requests of the viewers are started at
+     * once (they are posted otherwise), and the user input waits until the neat render ends. When no viewer renders
+     * the node, there is no neat render, and it returns at once. Main thread only.
      **/
     void evaluateNeatStrokeRender();
 
@@ -615,6 +644,10 @@ private:
 
 
     NodePtr getOrCreateGlobalMergeNode(int *availableInputIndex);
+
+    // Connects the RenderTimeHold node of the Global mode to the Bg input (made the first time), or disconnects it in the
+    // Per-Shape mode and without a Bg input (getTreeBackgroundNode())
+    void refreshBackgroundHold();
 
     void selectInternal(const RotoItemPtr& b, bool slaveKnobs = true, bool withLayerItems = true);
     void deselectInternal(RotoItemPtr b);

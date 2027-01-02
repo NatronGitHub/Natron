@@ -493,13 +493,13 @@ Curve::addKeyFrame(KeyFrame key)
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
 
-    // the default interpolation for bool, string, chaice, int is constant
+    // bool, string and choice keyframes are constant. Another keyframe keeps its interpolation: the one that a new
+    // keyframe of the param gets (KnobI::getKeyFrameInterpolationForNewKey(), Constant on an int param without
+    // kOfxParamInterpType), or the one of a keyframe that comes back (an undo) or is pasted
     if ( (_imp->type == CurvePrivate::eCurveTypeBool) || (_imp->type == CurvePrivate::eCurveTypeString) ||
-         ( _imp->type == CurvePrivate::eCurveTypeInt) ||
          ( _imp->type == CurvePrivate::eCurveTypeIntConstantInterp) ) {
         key.setInterpolation(eKeyframeTypeConstant);
     }
-
 
     std::pair<KeyFrameSet::iterator, bool> it = addKeyFrameNoUpdate(key);
 

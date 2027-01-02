@@ -318,6 +318,14 @@ The exported file has this layout:
   ``getIconPath()`` and ``getPluginDescription()`` if you gave an icon and a description;
 - ``createInstance(app, group)``, which creates the user parameters of the group, then each node
   with its parameters, then the connections and the expressions. Viewer nodes are not exported.
+  A parameter of the Group (a user parameter, or one exposed from a node inside it) keeps the
+  interpolation of its new keyframes when the OpenFX plug-in of that node chose one, or a script
+  set it. So does a parameter of a node inside the Group that the script writes (one with
+  keyframes or a changed value) when its plug-in or a script chose one. The exported script sets it with
+  :func:`setDefaultInterpolation()<NatronEngine.DoubleParam.setDefaultInterpolation>`, before the
+  keyframes, which keep their own interpolation. The keyframes that a PyPlug exported by Natron 2.5
+  sets keep the interpolation that they had there, Natron's default, even on a parameter whose
+  plug-in chose another one since.
   A link to a parameter of a node outside the Group names that node by its path in the project
   (``app.getNode("Transform1")``), so it works only in a project that has that node.
   A PyPlug node inside the Group is written with all its nodes, then made that PyPlug again with
@@ -449,7 +457,10 @@ nodes or the project, and what it prints is printed once for each node; if it fa
 printed and written to the error log, and the report says so. If the new version renamed or
 changed a parameter, define ``upgradeInstance()`` in its Ext file: the upgrade calls it once the new
 node is made, with ``old``, the node of the old version, which can still be read. While it runs,
-the new node has a temporary name, which it replaces with the name of ``old`` afterwards::
+the new node has a temporary name, which it replaces with the name of ``old`` afterwards. It runs
+while the upgrade is being made, as ``createInstance()`` does: the data that depend on the inputs
+(regions of definition, metadata, layer menus) are computed, and the plug-ins are told of their
+inputs, once the upgrade is done::
 
     # In MyEffect_v2Ext.py: version 1 had one size for both directions
     def upgradeInstance(app, group, fromVersion, old):

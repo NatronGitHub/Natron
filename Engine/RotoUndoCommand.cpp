@@ -40,6 +40,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
+#include "Engine/Curve.h"
 #include "Engine/FeatherPoint.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
@@ -520,7 +521,7 @@ RemovePointUndoCommand::redo()
             }
         }
         isBezier->setAutoOrientationComputation(true);
-        isBezier->refreshPolygonOrientation(true);
+        isBezier->refreshPolygonOrientation(false);
     }
 
     for (std::list<BezierPtr>::iterator it = toRemove.begin(); it != toRemove.end(); ++it) {
@@ -1127,11 +1128,10 @@ RemoveFeatherUndoCommand::RemoveFeatherUndoCommand(const RotoPaintInteractPtr& r
     , _roto(roto)
     , _firstRedocalled(false)
     , _datas(datas)
+    , _shapes()
 {
-    for (std::list<RemoveFeatherData>::iterator it = _datas.begin(); it != _datas.end(); ++it) {
-        for (std::list<BezierCPPtr>::const_iterator it2 = it->newPoints.begin(); it2 != it->newPoints.end(); ++it2) {
-            it->oldPoints.push_back( BezierCPPtr( new BezierCP(**it2) ) );
-        }
+    for (std::list<RemoveFeatherData>::const_iterator it = _datas.begin(); it != _datas.end(); ++it) {
+        _shapes.record(it->curve);
     }
     setText( tr("Remove feather").toStdString() );
 }
@@ -1143,14 +1143,7 @@ RemoveFeatherUndoCommand::~RemoveFeatherUndoCommand()
 void
 RemoveFeatherUndoCommand::undo()
 {
-    for (std::list<RemoveFeatherData>::iterator it = _datas.begin(); it != _datas.end(); ++it) {
-        std::list<BezierCPPtr>::const_iterator itOld = it->oldPoints.begin();
-        for (std::list<BezierCPPtr>::const_iterator itNew = it->newPoints.begin();
-             itNew != it->newPoints.end(); ++itNew, ++itOld) {
-            (*itNew)->clone(**itOld);
-        }
-        it->curve->incrementNodesAge();
-    }
+    _shapes.restore();
     RotoPaintInteractPtr roto = _roto.lock();
     if (!roto) {
         return;
@@ -1161,18 +1154,15 @@ RemoveFeatherUndoCommand::undo()
 void
 RemoveFeatherUndoCommand::redo()
 {
-    for (std::list<RemoveFeatherData>::iterator it = _datas.begin(); it != _datas.end(); ++it) {
-        std::list<BezierCPPtr>::const_iterator itOld = it->oldPoints.begin();
-        for (std::list<BezierCPPtr>::const_iterator itNew = it->newPoints.begin();
-             itNew != it->newPoints.end(); ++itNew, ++itOld) {
-            (*itOld)->clone(**itNew);
-            try {
-                it->curve->removeFeatherAtIndex( it->curve->getFeatherPointIndex(*itNew) );
-            } catch (...) {
-                ///the point doesn't exist anymore, just do nothing
-                return;
+    for (std::list<RemoveFeatherData>::const_iterator it = _datas.begin(); it != _datas.end(); ++it) {
+        for (std::list<BezierCPPtr>::const_iterator it2 = it->points.begin(); it2 != it->points.end(); ++it2) {
+            const int index = it->curve->getFeatherPointIndex(*it2);
+            if (index >= 0) {
+                it->curve->removeFeatherAtIndex(index);
             }
         }
+        // the orientation is the one of the feather polygon
+        it->curve->refreshPolygonOrientation(false);
     }
     RotoPaintInteractPtr roto = _roto.lock();
     if (!roto) {
@@ -1183,6 +1173,110 @@ RemoveFeatherUndoCommand::redo()
 
 
     _firstRedocalled = true;
+}
+
+////////////////////////////
+
+namespace {
+// Whether an expression, or a link that the user or a script made, gives the value of knob, the parameter of a Roto item.
+// The parameter of a selected item also follows that of its node, whose value it has: that link is not one of them, but
+// the node's parameter may itself be driven.
+bool
+isDriven(const KnobIPtr& knob)
+{
+    const KnobIPtr master = knob->getMaster(0).second;
+
+    if ( !knob->getExpression(0).empty() ) {
+        return true;
+    }
+
+    return master && ( !RotoContext::isSelectionLink(knob, master) || !master->getExpression(0).empty() || master->getMaster(0).second );
+}
+
+// A copy of knob with the opposite value, at each keyframe if it is animated; NULL if that is the same value.
+KnobIPtr
+createNegatedCopy(const KnobDoublePtr& knob)
+{
+    const KnobDoublePtr copy = std::dynamic_pointer_cast<KnobDouble>( createKnobCopy(knob) );
+
+    if (!copy) {
+        return KnobIPtr();
+    }
+    // 0. - x: no negative zero
+    const CurvePtr curve = copy->getCurve(ViewIdx(0), 0, true);
+    if ( !curve || !curve->isAnimated() ) {
+        const double value = copy->getRawValue(0);
+        copy->setValue(0. - value);
+
+        return (value != 0.) ? copy : KnobIPtr();
+    }
+    const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+    bool changed = false;
+    curve->clearKeyFrames();
+    for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        changed = changed || (it->getValue() != 0.) || (it->getLeftDerivative() != 0.) || (it->getRightDerivative() != 0.);
+        curve->addKeyFrame( KeyFrame( it->getTime(), 0. - it->getValue(), 0. - it->getLeftDerivative(), 0. - it->getRightDerivative(), it->getInterpolation() ) );
+    }
+
+    return changed ? copy : KnobIPtr();
+}
+} // anonymous namespace
+
+bool
+ReverseFeatherUndoCommand::canReverse(const BezierPtr& curve)
+{
+    const KnobDoublePtr feather = curve->getFeatherKnob();
+
+    return curve->hasFeatherPointsOffShape() || ( feather && !isDriven(feather) && createNegatedCopy(feather) );
+}
+
+ReverseFeatherUndoCommand::ReverseFeatherUndoCommand(const std::list<BezierPtr>& curves)
+    : UndoCommand()
+    , _curves(curves)
+    , _parameters()
+    , _shapes()
+{
+    for (std::list<BezierPtr>::const_iterator it = _curves.begin(); it != _curves.end(); ++it) {
+        _shapes.record(*it);
+        FeatherParameter parameter;
+        parameter.knob = (*it)->getFeatherKnob();
+        if ( !parameter.knob || isDriven(parameter.knob) ) {
+            continue;
+        }
+        parameter.before = createKnobCopy(parameter.knob);
+        parameter.after = createNegatedCopy(parameter.knob);
+        if (parameter.after) {
+            _parameters.push_back(parameter);
+        }
+    }
+    setText( tr("Reverse feather").toStdString() );
+}
+
+ReverseFeatherUndoCommand::~ReverseFeatherUndoCommand()
+{
+}
+
+void
+ReverseFeatherUndoCommand::undo()
+{
+    // the recorded points, not a second reversal: exact, and without the keyframes that a feather point may have got
+    _shapes.restore();
+    for (std::list<FeatherParameter>::const_iterator it = _parameters.begin(); it != _parameters.end(); ++it) {
+        it->knob->cloneAndUpdateGui( it->before.get() );
+    }
+    _shapes.evaluate();
+}
+
+void
+ReverseFeatherUndoCommand::redo()
+{
+    for (std::list<BezierPtr>::const_iterator it = _curves.begin(); it != _curves.end(); ++it) {
+        (*it)->reverseFeather();
+    }
+    for (std::list<FeatherParameter>::const_iterator it = _parameters.begin(); it != _parameters.end(); ++it) {
+        it->knob->cloneAndUpdateGui( it->after.get() );
+    }
+    _shapes.evaluate();
 }
 
 ////////////////////////////

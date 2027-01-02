@@ -2380,12 +2380,7 @@ TEST(ProjectPythonRoundTrip, MaskChannelIsKept)
         NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
         NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
         ASSERT_TRUE(merge && constant);
-        int maskInput = -1;
-        for (int i = 0; i < merge->getNInputs(); ++i) {
-            if (merge->getInputLabel(i) == "Mask") {
-                maskInput = i;
-            }
-        }
+        const int maskInput = NatronTest::inputNamed(merge, "Mask");
         ASSERT_GE(maskInput, 0);
         ASSERT_TRUE( merge->connectInput(constant, maskInput) );
         KnobChoicePtr channel = std::dynamic_pointer_cast<KnobChoice>( merge->getKnobByName("maskChannel_Mask") );
@@ -2962,4 +2957,370 @@ TEST(ProjectPythonRoundTrip, AliasMenuReadByExpressionsIsWrittenWithoutItsOption
     EXPECT_FALSE( lines[created + 1].trimmed().startsWith( QString::fromUtf8("entries = [") ) )
             << "the options of the alias are written:\n" << saved.toStdString();
     EXPECT_TRUE( saved.contains( QString::fromUtf8("getParam(\"menu\").setAsAlias(param)") ) ) << saved.toStdString();
+}
+
+namespace {
+// The sublabel and the label of a Merge node
+struct MergeText
+{
+    std::string sublabel;
+    std::string label;
+};
+
+MergeText
+textOf(const NodePtr& merge)
+{
+    const KnobStringPtr sublabel = merge ? std::dynamic_pointer_cast<KnobString>( merge->getKnobByName(kNatronOfxParamStringSublabelName) ) : KnobStringPtr();
+    const KnobStringPtr label = merge ? std::dynamic_pointer_cast<KnobString>( merge->getKnobByName(kUserLabelKnobName) ) : KnobStringPtr();
+
+    if (!sublabel || !label) {
+        ADD_FAILURE() << "no Merge node, or no sublabel or label";
+
+        return MergeText();
+    }
+
+    return MergeText { sublabel->getValue(), label->getValue() };
+}
+
+bool
+setOperation(const NodePtr& merge,
+             const char* operation)
+{
+    const KnobChoicePtr menu = merge ? std::dynamic_pointer_cast<KnobChoice>( merge->getKnobByName("operation") ) : KnobChoicePtr();
+
+    if (!menu) {
+        return false;
+    }
+    menu->setValueFromID(operation, 0);
+
+    return menu->getActiveEntry().id == operation;
+}
+
+const char* const kMergeFont = "<font size=\"6\" color=\"#000000\" face=\"Droid Sans\">";
+
+std::string
+mergeLabel(const char* operation)
+{
+    return std::string(NATRON_CUSTOM_HTML_TAG_START) + '(' + operation + ')' + NATRON_CUSTOM_HTML_TAG_END;
+}
+} // anonymous namespace
+
+// The text that a plug-in shows on its node from a parameter, here the operation of a Merge: the plug-in makes it when it
+// is created, from the saved values in an .ntp, but from its defaults in a Python project, whose script sets the values
+// later. A Merge in "difference" was then labelled "(over)", with the icon of over, and a Merge whose label has a font
+// kept "(difference)" when the user set it back to over (#2001).
+TEST(ProjectPythonRoundTrip, SublabelIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        project->resetProject();
+        NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+        ASSERT_TRUE(group);
+        NodePtr plain = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr withFont = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr inGroup = NatronTest::createNode(PLUGINID_OFX_MERGE, group);
+        ASSERT_TRUE(plain && withFont && inGroup);
+        ASSERT_EQ( mergeLabel("over"), textOf(plain).label );
+        KnobStringPtr fontLabel = std::dynamic_pointer_cast<KnobString>( withFont->getKnobByName(kUserLabelKnobName) );
+        ASSERT_TRUE(fontLabel);
+        fontLabel->setValue(kMergeFont + mergeLabel("over") + "</font>"); // as Natron 2.0 to 2.3 saved it
+        fontLabel.reset();
+        const std::string names[] = { plain->getFullyQualifiedName(), withFont->getFullyQualifiedName(), inGroup->getFullyQualifiedName() };
+        for (const NodePtr& merge : { plain, withFont, inGroup }) {
+            ASSERT_TRUE( setOperation(merge, "difference") );
+        }
+        ASSERT_EQ( kMergeFont + mergeLabel("difference") + "</font>", textOf(withFont).label );
+        groupNode.reset();
+        group.reset();
+        plain.reset();
+        withFont.reset();
+        inGroup.reset();
+        project.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        project = appPTR->getTopLevelInstance()->getProject();
+        for (const std::string& name : names) {
+            SCOPED_TRACE(name);
+            const bool hasFont = (name == names[1]);
+            const std::string before = hasFont ? kMergeFont : "";
+            const std::string after = hasFont ? "</font>" : "";
+            const NodePtr merge = project->getNodeByFullySpecifiedName(name);
+            EXPECT_EQ( "difference", textOf(merge).sublabel );
+            EXPECT_EQ( before + mergeLabel("difference") + after, textOf(merge).label );
+            // and it follows the next change
+            ASSERT_TRUE( setOperation(merge, "over") );
+            EXPECT_EQ( "over", textOf(merge).sublabel );
+            EXPECT_EQ( before + mergeLabel("over") + after, textOf(merge).label );
+        }
+    }
+}
+
+namespace {
+// What SublabelOfAPyPlug* needs: a PyPlug made from a Group, by Export as PyPlug
+class SublabelPyPlug
+{
+public:
+    explicit SublabelPyPlug(const QTemporaryDir& tmpDir)
+        : _dir( tmpDir.path() + QLatin1Char('/') )
+        , _env( tmpDir.path() )
+    {
+        _env.setLoadFromPyFile(true);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+    }
+
+    // Exports groupNode as the PyPlug id, or as another one, id + suffix
+    bool install(const NodePtr& groupNode,
+                 const std::string& suffix = std::string())
+    {
+        const std::string pluginID = id + suffix;
+        const std::string module = _module + suffix;
+        const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+        QString script;
+        group->exportGroupToPython( QString::fromStdString(pluginID), QString::fromStdString(module), QString(), QString(), QString::fromUtf8("Other/Test"), 1, script );
+
+        return NatronTest::writeFile( _dir + QString::fromStdString(module) + QString::fromUtf8(".py"), script.toUtf8() ) &&
+               (_env.registerPyPlug(pluginID, module) != nullptr);
+    }
+
+    const char* const id = "net.natron.test.SublabelPyPlug";
+
+private:
+    const char* const _module = "NatronTestSublabelPyPlug";
+    const QString _dir;
+    NatronTest::ScopedPyPlugTestEnv _env;
+    // destroyed first: the nodes of the PyPlug go before its environment
+    const NatronTest::ProjectResetScope _resetProject;
+};
+
+// Saves the project as text in dir, with other names for the nodes called names, so that those that the script of a
+// PyPlug makes get no saved values, and loads it
+bool
+saveRenameAndLoad(const QString& dir,
+                  const std::vector<std::string>& names)
+{
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString file = QString::fromUtf8("PyPlug.ntp");
+    QString savedPath;
+
+    if ( !project->saveProject(dir, file, &savedPath, eProjectFileFormatText) ) {
+        return false;
+    }
+    QByteArray saved = NatronTest::readFile(dir + file);
+    for (const std::string& name : names) {
+        const QByteArray tag = QByteArray("<Plugin_script_name>") + name.c_str();
+        EXPECT_EQ( 1, saved.count(tag + "</Plugin_script_name>") ) << name;
+        saved.replace(tag + "</Plugin_script_name>", tag + "Other</Plugin_script_name>");
+    }
+
+    return NatronTest::writeFile(dir + file, saved) && project->loadProject(dir, file);
+}
+} // anonymous namespace
+
+// The same for a group exported as a PyPlug: when its node is created; when a project that has it loads and its script
+// makes a node that the project didn't save, so that only the script gives that node its text (also a Precomp,
+// whose sublabel the project saves); and when the project saved another value than the script's, which here is the
+// default of the plug-in.
+TEST(ProjectPythonRoundTrip, SublabelOfAPyPlugIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    SublabelPyPlug pyPlug(tmpDir);
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        const NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        const NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+        ASSERT_TRUE(group);
+        const NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE, group);
+        const NodePtr precomp = NatronTest::createNode(PLUGINID_NATRON_PRECOMP, group);
+        ASSERT_TRUE(merge && precomp);
+        merge->setScriptName("InPyPlug");
+        precomp->setScriptName("Precomp");
+        ASSERT_TRUE( setOperation(merge, "difference") );
+        // as it does when it loads its project, which it doesn't have here
+        const KnobStringPtr sublabel = std::dynamic_pointer_cast<KnobString>( precomp->getKnobByName(kNatronOfxParamStringSublabelName) );
+        ASSERT_TRUE( sublabel && sublabel->getIsPersistent() );
+        sublabel->setValue("first");
+        ASSERT_EQ( mergeLabel("first"), textOf(precomp).label );
+        ASSERT_TRUE( pyPlug.install(groupNode) );
+    }
+    project->resetProject();
+    std::string name;
+    {
+        const NodePtr node = NatronTest::createNode(pyPlug.id);
+        ASSERT_TRUE(node);
+        name = node->getScriptName();
+    }
+    const auto inner = [&project, &name](const char* child) {
+        return project->getNodeByFullySpecifiedName(name + '.' + child);
+    };
+    EXPECT_EQ( "difference", textOf( inner("InPyPlug") ).sublabel );
+    EXPECT_EQ( mergeLabel("difference"), textOf( inner("InPyPlug") ).label );
+    EXPECT_EQ( mergeLabel("first"), textOf( inner("Precomp") ).label );
+
+    ASSERT_TRUE( saveRenameAndLoad( dir, { "InPyPlug", "Precomp" } ) );
+    EXPECT_EQ( "difference", textOf( inner("InPyPlug") ).sublabel );
+    EXPECT_EQ( mergeLabel("difference"), textOf( inner("InPyPlug") ).label );
+    EXPECT_EQ( "first", textOf( inner("Precomp") ).sublabel );
+    EXPECT_EQ( mergeLabel("first"), textOf( inner("Precomp") ).label );
+
+    ASSERT_TRUE( setOperation(inner("InPyPlug"), "over") );
+    ASSERT_TRUE( saveRenameAndLoad( dir, {} ) );
+    EXPECT_EQ( "over", textOf( inner("InPyPlug") ).sublabel );
+    EXPECT_EQ( mergeLabel("over"), textOf( inner("InPyPlug") ).label );
+    ASSERT_TRUE( setOperation(inner("InPyPlug"), "difference") );
+    EXPECT_EQ( mergeLabel("difference"), textOf( inner("InPyPlug") ).label );
+}
+
+// The same for a Write, which shows its file. Natron tells it of the file when the script of the PyPlug ends, but not in a
+// project load. Also in a PyPlug inside another one: an expression gives a parameter of the Write, so that the function of
+// the inner PyPlug leaves the text to its caller.
+TEST(ProjectPythonRoundTrip, SublabelOfAWriteInAPyPlug)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    SublabelPyPlug pyPlug(tmpDir);
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        const NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        const NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+        ASSERT_TRUE(group);
+        CreateNodeArgs args(PLUGINID_NATRON_WRITE, group);
+        args.addParamDefaultValue<std::string>(kOfxImageEffectFileParamName, dir.toStdString() + "written.exr");
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+        const NodePtr write = appPTR->getTopLevelInstance()->createNode(args);
+        ASSERT_TRUE(write);
+        write->setScriptName("InPyPlug");
+        const KnobIPtr quality = write->getKnobByName("quality");
+        ASSERT_TRUE(quality);
+        quality->setExpression(0, "90", false, true);
+        ASSERT_TRUE( pyPlug.install(groupNode) );
+    }
+    project->resetProject();
+    std::string name;
+    {
+        const NodePtr node = NatronTest::createNode(pyPlug.id);
+        ASSERT_TRUE(node);
+        name = node->getScriptName() + ".InPyPlug";
+    }
+    EXPECT_EQ( "written.exr", textOf( project->getNodeByFullySpecifiedName(name) ).sublabel );
+    EXPECT_EQ( mergeLabel("written.exr"), textOf( project->getNodeByFullySpecifiedName(name) ).label );
+
+    ASSERT_TRUE( saveRenameAndLoad( dir, { "InPyPlug" } ) );
+    EXPECT_EQ( "written.exr", textOf( project->getNodeByFullySpecifiedName(name) ).sublabel );
+    EXPECT_EQ( mergeLabel("written.exr"), textOf( project->getNodeByFullySpecifiedName(name) ).label );
+
+    const auto setFile = [&](const char* file) {
+        const KnobOutputFilePtr knob = std::dynamic_pointer_cast<KnobOutputFile>( project->getNodeByFullySpecifiedName(name)->getKnobByName(kOfxImageEffectFileParamName) );
+        ASSERT_TRUE(knob);
+        knob->setValue(dir.toStdString() + file);
+    };
+    setFile("other.exr");
+    ASSERT_EQ( mergeLabel("other.exr"), textOf( project->getNodeByFullySpecifiedName(name) ).label );
+    ASSERT_TRUE( saveRenameAndLoad( dir, {} ) );
+    EXPECT_EQ( "other.exr", textOf( project->getNodeByFullySpecifiedName(name) ).sublabel );
+    EXPECT_EQ( mergeLabel("other.exr"), textOf( project->getNodeByFullySpecifiedName(name) ).label );
+    setFile("written.exr");
+    EXPECT_EQ( mergeLabel("written.exr"), textOf( project->getNodeByFullySpecifiedName(name) ).label );
+
+    project->resetProject();
+    {
+        const NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        const NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+        ASSERT_TRUE(group);
+        const NodePtr inner = NatronTest::createNode(pyPlug.id, group);
+        ASSERT_TRUE(inner);
+        inner->setScriptName("Inner");
+        ASSERT_TRUE( pyPlug.install(groupNode, "Outer") );
+    }
+    EXPECT_TRUE( NatronTest::readFile( dir + QString::fromUtf8("NatronTestSublabelPyPlugOuter.py") ).contains("\ndef _natronPyPlug_") );
+    project->resetProject();
+    {
+        const NodePtr node = NatronTest::createNode(pyPlug.id + std::string("Outer"));
+        ASSERT_TRUE(node);
+        name = node->getScriptName() + ".Inner.InPyPlug";
+    }
+    ASSERT_TRUE( saveRenameAndLoad( dir, { "InPyPlug" } ) );
+    EXPECT_EQ( "written.exr", textOf( project->getNodeByFullySpecifiedName(name) ).sublabel );
+    EXPECT_EQ( mergeLabel("written.exr"), textOf( project->getNodeByFullySpecifiedName(name) ).label );
+}
+
+// A PyPlug that shows the operation of its Merge as its own parameter, as Fill does: a Python project writes the nodes of
+// the PyPlug once, in a function, whatever the operations of its nodes, and each keeps its own text, also inside
+// another Group
+TEST(ProjectPythonRoundTrip, SublabelOfAPyPlugParameterIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    SublabelPyPlug pyPlug(tmpDir);
+    const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    {
+        const NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        const NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+        ASSERT_TRUE(group);
+        const NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE, group);
+        ASSERT_TRUE(merge);
+        merge->setScriptName("InPyPlug");
+        const std::string script = "g = app." + groupNode->getFullyQualifiedName() + "\n"
+                                   "g.userNatron = g.createPageParam('userNatron', 'User')\n"
+                                   "p = g.createChoiceParam('operation', 'Operation')\n"
+                                   "g.userNatron.addParam(p)\n"
+                                   "g.refreshUserParamsGUI()\n"
+                                   "p.setAsAlias(g.getNode('InPyPlug').getParam('operation'))\n";
+        std::string err;
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) << err;
+        ASSERT_TRUE( pyPlug.install(groupNode) );
+    }
+    project->resetProject();
+    std::map<std::string, const char*> operations; // by the name of the Merge
+    {
+        const NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        const NodeGroupPtr group = groupNode ? std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() ) : NodeGroupPtr();
+        ASSERT_TRUE(group);
+        const NodePtr first = NatronTest::createNode(pyPlug.id);
+        const NodePtr second = NatronTest::createNode(pyPlug.id);
+        const NodePtr inGroup = NatronTest::createNode(pyPlug.id, group);
+        ASSERT_TRUE(first && second && inGroup);
+        // (these enable the same parameters of the Merge, which the function also writes)
+        operations[first->getFullyQualifiedName()] = "max";
+        operations[second->getFullyQualifiedName()] = "multiply";
+        operations[inGroup->getFullyQualifiedName()] = "difference";
+    }
+    for (const auto& o : operations) {
+        ASSERT_TRUE( setOperation(project->getNodeByFullySpecifiedName(o.first), o.second) );
+        ASSERT_EQ( mergeLabel(o.second), textOf( project->getNodeByFullySpecifiedName(o.first + ".InPyPlug") ).label ) << o.first;
+    }
+
+    ASSERT_TRUE( saveAndLoad(dir, "PyPlugs.py", eProjectFileFormatPython) );
+    const QByteArray script = NatronTest::readFile( dir + QString::fromUtf8("PyPlugs.py") );
+    EXPECT_EQ( 1, script.count("\ndef _natronPyPlug_") ) << script.constData();
+    for (const auto& o : operations) {
+        const NodePtr merge = project->getNodeByFullySpecifiedName(o.first + ".InPyPlug");
+        EXPECT_EQ( o.second, textOf(merge).sublabel ) << o.first;
+        EXPECT_EQ( mergeLabel(o.second), textOf(merge).label ) << o.first;
+        EXPECT_TRUE( project->getNodeByFullySpecifiedName(o.first)->isPyPlug() ) << o.first;
+    }
 }

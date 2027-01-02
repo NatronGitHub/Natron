@@ -42,6 +42,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Global/Enums.h"
 
+#include "Engine/Curve.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/RotoContext.h"
 #include "Engine/Transform.h"
@@ -161,6 +162,7 @@ private:
     double _dt;
     DopeSheetEditor *_model;
     RotoItemsByNode _rotoItems;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -251,6 +253,7 @@ private:
     DSNodeWPtr _readerContext;
     double _oldTime;
     double _newTime;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -290,6 +293,7 @@ private:
     DSNodeWPtr _readerContext;
     double _oldTime;
     double _newTime;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 /**
@@ -327,6 +331,7 @@ private:
     DSNodeWPtr _readerContext;
     double _dt;
     DopeSheetEditor *_model;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -359,6 +364,7 @@ private:
     std::vector<DopeSheetKey> _keys;
     DopeSheetEditor *_model;
     ChoiceKeyframeOptionStates _options; // the missing options that the removed keyframes kept
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -409,6 +415,7 @@ private:
 private:
     std::list<DSKeyInterpolationChange> _changes;
     DopeSheetEditor *_model;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 
@@ -446,6 +453,22 @@ private:
      */
     void addOrRemoveKeyframe(bool add);
 
+    /// Whether the keyframe _keys[i] is pasted to knob (string keyframes only to string params), and at what time
+    bool pastesTo(const KnobIPtr& knob, std::size_t i) const;
+    double pasteTime(std::size_t i) const;
+
+    /// Records the keyframes that the paste replaces, and the options that those of a choice param keep
+    void recordReplacedKeys();
+    /// Sets them back, after the undo has removed the pasted keyframes
+    void restoreReplacedKeys();
+
+    struct ReplacedKey
+    {
+        KnobIWPtr knob;
+        int dimension = 0;
+        KeyFrame key;
+    };
+
 private:
 
     int _refTime;
@@ -456,7 +479,10 @@ private:
     bool _setValuesFromDestination;
     std::vector<DopeSheetKey> _keys;
     std::list<DSKnobWPtr> _dstKnobs;
+    std::vector<ReplacedKey> _replaced; // the keyframes that were at the times of the pasted ones
+    ChoiceKeyframeOptionStates _replacedOptions; // the missing options that the keyframes of the params kept
     DopeSheetEditor *_model;
+    bool _redone = false; // redo() ran once: the later calls are an undo command that runs (UndoCommandRunning_RAII)
 };
 
 NATRON_NAMESPACE_EXIT

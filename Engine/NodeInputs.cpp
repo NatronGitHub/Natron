@@ -897,9 +897,12 @@ Node::getNodesOnPathsUpstreamTo(const Node* target) const
 
 
 
+// Whether input can be connected to the input inputNumber of output, which doesn't support multi-resolution. The node
+// that input replaces there, if any, is left out of the comparison.
 static Node::CanConnectInputReturnValue
 checkCanConnectNoMultiRes(const Node* output,
-                          const NodePtr& input)
+                          const NodePtr& input,
+                          int inputNumber)
 {
     //http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#kOfxImageEffectPropSupportsMultiResolution
     //Check that the input has the same RoD that another input and that its rod is set to 0,0
@@ -930,7 +933,7 @@ checkCanConnectNoMultiRes(const Node* output,
        }*/
 
     for (int i = 0; i < output->getNInputs(); ++i) {
-        NodePtr inputNode = output->getInput(i);
+        const NodePtr inputNode = (i == inputNumber) ? NodePtr() : output->getGuiInput(i);
         if (inputNode) {
             RectD inputRod;
             stat = inputNode->getEffectInstance()->getRegionOfDefinition_public(inputNode->getHashValue(),
@@ -999,7 +1002,7 @@ Node::canConnectInput(const NodePtr& input,
     }
 
     if ( !_imp->effect->supportsMultiResolution() ) {
-        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input);
+        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input, inputNumber);
         if (ret != eCanConnectInput_ok) {
             return ret;
         }
@@ -1051,7 +1054,7 @@ Node::connectInput(const NodePtr & input,
     ///For effects that do not support multi-resolution, make sure the input effect is correct
     ///otherwise the rendering might crash
     if ( !_imp->effect->supportsMultiResolution() && !getApp()->getProject()->isLoadingProject() ) {
-        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input);
+        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input, inputNumber);
         if (ret != eCanConnectInput_ok) {
             return false;
         }
@@ -1069,7 +1072,12 @@ Node::connectInput(const NodePtr & input,
              ( useGuiInputs && _imp->guiInputs[inputNumber].lock() ) ) {
             return false;
         }
+    }
 
+    _imp->recordInputChange(inputNumber, useGuiInputs);
+
+    {
+        QMutexLocker l(&_imp->inputsMutex);
         ///Set the input
         NodePtr oldGuiInput;
         if (!useGuiInputs) {
@@ -1135,8 +1143,25 @@ Node::Implementation::ifGroupForceHashChangeOfInputs()
     }
 }
 
+void
+Node::Implementation::recordInputChange(int inputNumber,
+                                        bool queued)
+{
+    const AppInstancePtr app = _publicInterface->getApp();
+    if ( !queued || !app || !app->isCreatingNodeTree() ) {
+        inputsQueuedInNodeTree.erase(inputNumber);
+
+        return;
+    }
+    QMutexLocker l(&inputsMutex);
+    // (not a change of the user that waits already: the effect is told of the input as of the user's)
+    if ( inputs[inputNumber].lock() == guiInputs[inputNumber].lock() ) {
+        inputsQueuedInNodeTree.insert(inputNumber);
+    }
+}
+
 bool
-Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInputs)
+Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInputs, bool checkSize)
 {
     assert(_imp->inputsInitialized);
     assert(input);
@@ -1152,8 +1177,8 @@ Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInp
 
     ///For effects that do not support multi-resolution, make sure the input effect is correct
     ///otherwise the rendering might crash
-    if ( !_imp->effect->supportsMultiResolution() ) {
-        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input);
+    if ( checkSize && !_imp->effect->supportsMultiResolution() ) {
+        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input, inputNumber);
         if (ret != eCanConnectInput_ok) {
             return false;
         }
@@ -1166,6 +1191,8 @@ Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInp
             return false;
         }
     }
+
+    _imp->recordInputChange(inputNumber, useGuiInputs);
 
     NodePtr replacedInput, replacedGuiInput;
     {
@@ -1233,6 +1260,18 @@ Node::replaceInput(const NodePtr& input,
     return replaceInputInternal(input, inputNumber, useGuiInputs);
 } // Node::replaceInput
 
+bool
+Node::restoreInput(const NodePtr& input,
+                   int inputNumber)
+{
+    if ( refuseChangeIfDeleted( input.get() ) ) {
+        return false;
+    }
+    _imp->effect->abortAnyEvaluation();
+
+    return replaceInputInternal(input, inputNumber, isNodeRendering(), false);
+}
+
 void
 Node::switchInput0And1()
 {
@@ -1278,6 +1317,8 @@ Node::switchInput0And1()
 
     bool useGuiInputs = isNodeRendering();
     _imp->effect->abortAnyEvaluation();
+    _imp->recordInputChange(inputAIndex, useGuiInputs);
+    _imp->recordInputChange(inputBIndex, useGuiInputs);
 
     {
         QMutexLocker l(&_imp->inputsMutex);
@@ -1443,7 +1484,7 @@ Node::disconnectInput(int inputNumber)
         guiInputShared = _imp->guiInputs[inputNumber].lock();
     }
 
-
+    _imp->recordInputChange(inputNumber, useGuiValues);
     removeFromOutputsOf(useGuiValues ? NodePtr() : inputShared, guiInputShared);
 
     {
@@ -1494,14 +1535,12 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
         throw std::logic_error(__func__);
     }
     int found = -1;
-    NodePtr inputShared;
     {
         QMutexLocker l(&_imp->inputsMutex);
         if (!useGuiValues) {
             for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
                 NodePtr curInput = _imp->inputs[i].lock();
                 if (curInput.get() == input) {
-                    inputShared = curInput;
                     found = (int)i;
                     break;
                 }
@@ -1510,7 +1549,6 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
             for (std::size_t i = 0; i < _imp->guiInputs.size(); ++i) {
                 NodePtr curInput = _imp->guiInputs[i].lock();
                 if (curInput.get() == input) {
-                    inputShared = curInput;
                     found = (int)i;
                     break;
                 }
@@ -1518,46 +1556,53 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
         }
     }
     if (found != -1) {
-        NodePtr guiInputShared;
-        {
-            QMutexLocker l(&_imp->inputsMutex);
-            // (the GUI input of a render input may differ from it, see disconnectInput())
-            guiInputShared = _imp->guiInputs[found].lock();
-            if (!useGuiValues) {
-                _imp->inputs[found].reset();
-                _imp->guiInputs[found].reset();
-            } else {
-                _imp->guiInputs[found].reset();
-            }
-        }
-        removeFromOutputsOf(useGuiValues ? NodePtr() : inputShared, guiInputShared);
-        stopFollowingInputLabelUnlessInput(inputShared);
-        stopFollowingInputLabelUnlessInput(guiInputShared);
-        Q_EMIT inputChanged(found);
-        bool mustCallEnd = false;
-        if (!useGuiValues) {
-            beginInputEdition();
-            mustCallEnd = true;
-            onInputChanged(found);
-        }
-        AppInstancePtr app = getApp();
-        if ( app && !app->getProject()->isProjectClosing() ) {
-            computeHashAfterInputChange();
-        }
-
-        std::string inputChangedCB = getInputChangedCallback();
-        if ( !inputChangedCB.empty() ) {
-            _imp->runInputChangedCallback(found, inputChangedCB);
-        }
-
-        if (mustCallEnd) {
-            endInputEdition(true);
-        }
-
-        return found;
+        disconnectInputInternal(found, useGuiValues);
     }
 
-    return -1;
+    return found;
+}
+
+void
+Node::disconnectInputInternal(int inputNumber,
+                              bool useGuiValues)
+{
+    _imp->recordInputChange(inputNumber, useGuiValues);
+    NodePtr inputShared, guiInputShared;
+    {
+        QMutexLocker l(&_imp->inputsMutex);
+        inputShared = useGuiValues ? _imp->guiInputs[inputNumber].lock() : _imp->inputs[inputNumber].lock();
+        // (the GUI input of a render input may differ from it, see disconnectInput())
+        guiInputShared = _imp->guiInputs[inputNumber].lock();
+        if (!useGuiValues) {
+            _imp->inputs[inputNumber].reset();
+            _imp->guiInputs[inputNumber].reset();
+        } else {
+            _imp->guiInputs[inputNumber].reset();
+        }
+    }
+    removeFromOutputsOf(useGuiValues ? NodePtr() : inputShared, guiInputShared);
+    stopFollowingInputLabelUnlessInput(inputShared);
+    stopFollowingInputLabelUnlessInput(guiInputShared);
+    Q_EMIT inputChanged(inputNumber);
+    bool mustCallEnd = false;
+    if (!useGuiValues) {
+        beginInputEdition();
+        mustCallEnd = true;
+        onInputChanged(inputNumber);
+    }
+    AppInstancePtr app = getApp();
+    if ( app && !app->getProject()->isProjectClosing() ) {
+        computeHashAfterInputChange();
+    }
+
+    std::string inputChangedCB = getInputChangedCallback();
+    if ( !inputChangedCB.empty() ) {
+        _imp->runInputChangedCallback(inputNumber, inputChangedCB);
+    }
+
+    if (mustCallEnd) {
+        endInputEdition(true);
+    }
 }
 
 int
@@ -1589,8 +1634,8 @@ Node::inputIndex(const NodePtr& n) const
     }
 
     ///No need to lock this is only called by the main-thread
-    for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
-        if (_imp->inputs[i].lock() == n) {
+    for (std::size_t i = 0; i < _imp->guiInputs.size(); ++i) {
+        if (_imp->guiInputs[i].lock() == n) {
             return i;
         }
     }
@@ -1637,6 +1682,27 @@ Node::getOutputsConnectedToThisNode(std::list<std::pair<NodePtr, int> >* outputs
 }
 
 
+std::vector<std::pair<NodePtr, int> >
+Node::getGuiOutputLinks() const
+{
+    std::vector<std::pair<NodePtr, int> > links;
+    std::set<NodePtr> visited; // as in getOutputsConnectedToThisNode()
+    for ( const NodeWPtr& weakOutput : getGuiOutputs() ) {
+        const NodePtr output = weakOutput.lock();
+        if ( !output || !visited.insert(output).second ) {
+            continue;
+        }
+        const int nInputs = output->getNInputs();
+        for (int i = 0; i < nInputs; ++i) {
+            if (output->getRealGuiInput(i).get() == this) {
+                links.push_back( std::make_pair(output, i) );
+            }
+        }
+    }
+
+    return links;
+}
+
 const NodesWList &
 Node::getOutputs() const
 {
@@ -1677,10 +1743,15 @@ Node::getInputNames(std::map<std::string, std::string> & inputNames) const
         return;
     }
 
+    // one lock after the other: the main thread may change the inputs meanwhile
+    InputsV inputs;
+    {
+        QMutexLocker l(&_imp->inputsMutex);
+        inputs = _imp->guiInputs;
+    }
     QMutexLocker l(&_imp->inputsLabelsMutex);
-    assert( _imp->inputs.size() == _imp->inputLabels.size() );
-    for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
-        NodePtr input = _imp->inputs[i].lock();
+    for (std::size_t i = 0; i < std::min( inputs.size(), _imp->inputLabels.size() ); ++i) {
+        const NodePtr input = inputs[i].lock();
         if (input) {
             inputNames.insert( std::make_pair( _imp->inputLabels[i], input->getScriptName_mt_safe() ) );
         }
@@ -1711,7 +1782,7 @@ Node::getPreferredInputInternal(bool connected) const
             std::string inputLabel = getInputLabel(i);
             //printf("%d->%s\n", i, inputLabel.c_str());
             if (inputLabel == kOfxImageEffectSimpleSourceClipName) {
-                inputs[i] = getInput(i);
+                inputs[i] = (connected ? getInput(i) : getGuiInput(i));
                 if ( (connected && inputs[i]) || (!connected && !inputs[i]) ) {
                     return i;
                 }
@@ -1742,13 +1813,13 @@ Node::getPreferredInputInternal(bool connected) const
         foundOther = inputA;
     }
     if (inputToFind != -1) {
-        inputs[inputToFind] = getInput(inputToFind);
+        inputs[inputToFind] = (connected ? getInput(inputToFind) : getGuiInput(inputToFind));
         if ( (connected && inputs[inputToFind]) || (!connected && !inputs[inputToFind]) ) {
             return inputToFind;
         }
     }
     if (foundOther != -1) {
-        inputs[foundOther] = getInput(foundOther);
+        inputs[foundOther] = (connected ? getInput(foundOther) : getGuiInput(foundOther));
         if ( (connected && inputs[foundOther]) || (!connected && !inputs[foundOther]) ) {
             return foundOther;
         }
@@ -1757,7 +1828,7 @@ Node::getPreferredInputInternal(bool connected) const
 
     for (int i = 0; i < nInputs; ++i) {
         if (!inputs[i]) {
-            inputs[i] = getInput(i);
+            inputs[i] = (connected ? getInput(i) : getGuiInput(i));
         }
     }
 
@@ -1903,7 +1974,8 @@ Node::endInputEdition(bool triggerRender)
 
 void
 Node::onInputChanged(int inputNb,
-                     bool isInputA)
+                     bool isInputA,
+                     bool byUser)
 {
     // The app is gone if the node outlived it (see doDestroyNodeInternalEnd()): nothing to refresh.
     AppInstancePtr app = getApp();
@@ -1922,7 +1994,12 @@ Node::onInputChanged(int inputNb,
 
     InspectorNode* isInspector = dynamic_cast<InspectorNode*>(this);
     if (isInspector) {
-        isInspector->refreshActiveInputs(inputNb, isInputA);
+        int a, b;
+        isInspector->getActiveInputs(a, b);
+        // (a Viewer that shows no input shows this one)
+        if ( byUser || (a == -1) || !getRealInput(inputNb) ) {
+            isInspector->refreshActiveInputs(inputNb, isInputA);
+        }
     }
 
     bool shouldDoInputChanged = ( !getApp()->getProject()->isProjectClosing() && !getApp()->isCreatingNodeTree() ) ||
@@ -1945,6 +2022,7 @@ Node::onInputChanged(int inputNb,
          * above): the tree is refreshed once complete, as in endInputEdition().
          */
         if ( !getApp()->isCreatingNodeTree() ) {
+            clearErrorOfRenderToDisk(false);
             markAllInputRelatedDataDirty();
             InputRelatedDataRefresh refresh;
             refreshInputRelatedDataInternal(refresh);
@@ -1985,7 +2063,11 @@ Node::onInputChanged(int inputNb,
         KnobHolder::ValueChanges changesInAction;
         {
             KnobHolder::ValueChangesRecorder recorder(&changesInAction);
-            _imp->effect->onInputChanged(inputNb);
+            if ( byUser || _imp->effect->isRotoPaintNode() ) {
+                _imp->effect->onInputChanged(inputNb);
+            } else if ( _imp->effect->wantsInputsRestoredAfterProjectLoad() ) {
+                _imp->effect->onInputsRestoredAfterProjectLoad();
+            }
         }
         // and for the recording around this call, if any (the recorders nest without forwarding)
         KnobHolder::ValueChanges* const outer = KnobHolder::ValueChangesRecorder::current();
@@ -2019,7 +2101,7 @@ Node::onInputChanged(int inputNb,
             std::list<std::pair<NodePtr, int> > inputOutputs;
             groupInputs[inputNb]->getOutputsConnectedToThisNode(&inputOutputs);
             for (std::list<std::pair<NodePtr, int> >::iterator it = inputOutputs.begin(); it != inputOutputs.end(); ++it) {
-                it->first->onInputChanged(it->second);
+                it->first->onInputChanged(it->second, true, byUser);
             }
         }
     }
@@ -2034,7 +2116,7 @@ Node::onInputChanged(int inputNb,
             std::list<std::pair<NodePtr, int> > groupOutputs;
             containerGroup->getNode()->getOutputsConnectedToThisNode(&groupOutputs);
             for (std::list<std::pair<NodePtr, int> >::iterator it = groupOutputs.begin(); it != groupOutputs.end(); ++it) {
-                it->first->onInputChanged(it->second);
+                it->first->onInputChanged(it->second, true, byUser);
             }
         }
     }
@@ -2047,7 +2129,7 @@ Node::onInputChanged(int inputNb,
         std::list<std::pair<NodePtr, int> > inputOutputs;
         isInPrecomp->getNode()->getOutputsConnectedToThisNode(&inputOutputs);
         for (std::list<std::pair<NodePtr, int> >::iterator it = inputOutputs.begin(); it != inputOutputs.end(); ++it) {
-            it->first->onInputChanged(it->second);
+            it->first->onInputChanged(it->second, true, byUser);
         }
     }
 
@@ -2239,7 +2321,7 @@ InspectorNode::connectInput(const NodePtr& input,
     ///For effects that do not support multi-resolution, make sure the input effect is correct
     ///otherwise the rendering might crash
     if ( !getEffectInstance()->supportsMultiResolution() ) {
-        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input);
+        CanConnectInputReturnValue ret = checkCanConnectNoMultiRes(this, input, inputNumber);
         if (ret != eCanConnectInput_ok) {
             return false;
         }
@@ -2360,7 +2442,7 @@ InspectorNode::getPreferredInputInternal(bool connected) const
     for (int i = 0; i < maxinputs; ++i) {
         std::string inputLabel = getInputLabel(i);
         if (inputLabel == inputNameToFind) {
-            NodePtr inp = getInput(i);
+            NodePtr inp = (connected ? getInput(i) : getGuiInput(i));
             if ( (connected && inp) || (!connected && !inp) ) {
                 return i;
             }
@@ -2369,7 +2451,7 @@ InspectorNode::getPreferredInputInternal(bool connected) const
         }
     }
     if (foundOther != -1) {
-        NodePtr inp = getInput(foundOther);
+        NodePtr inp = (connected ? getInput(foundOther) : getGuiInput(foundOther));
         if ( (connected && inp) || (!connected && !inp) ) {
             return foundOther;
         }
@@ -2377,7 +2459,7 @@ InspectorNode::getPreferredInputInternal(bool connected) const
 
     int maxInputs = getNInputs();
     for (int i = 0; i < maxInputs; ++i) {
-        NodePtr inp = getInput(i);
+        NodePtr inp = (connected ? getInput(i) : getGuiInput(i));
         if ( (!inp && !connected) || (inp && connected) ) {
             return i;
         }
@@ -2406,6 +2488,20 @@ InspectorNode::getActiveInputs(int & a,
 
     a = _activeInputs[0];
     b = _activeInputs[1];
+}
+
+void
+InspectorNode::setActiveInputs(int a,
+                               int b)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    {
+        QMutexLocker l(&_activeInputsMutex);
+        _activeInputs[0] = a;
+        _activeInputs[1] = b;
+    }
+    Q_EMIT activeInputsChanged();
+    Q_EMIT refreshOptionalState();
 }
 
 void

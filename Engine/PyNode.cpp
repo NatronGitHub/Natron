@@ -1165,6 +1165,12 @@ NodeUpgradeReport::getParamsNotCarriedOver() const
 }
 
 std::list<QString>
+NodeUpgradeReport::getParamsConverted() const
+{
+    return toQStrings(_result.paramsConverted);
+}
+
+std::list<QString>
 NodeUpgradeReport::getNewParams() const
 {
     return toQStrings(_result.newParams);
@@ -2023,7 +2029,7 @@ Effect::addUserPlane(const QString& planeName,
         compsGlobal.append(c);
         chans[i] = c;
     }
-    ImagePlaneDesc comp(planeName.toStdString(),planeName.toStdString(), compsGlobal, chans);
+    ImagePlaneDesc comp(planeName.toStdString(), planeName.toStdString(), compsGlobal, chans);
 
     return getInternalNode()->addUserComponents(comp);
 }

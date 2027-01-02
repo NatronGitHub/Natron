@@ -43,6 +43,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 
 #include <QDataStream>
 #include <QEvent>
@@ -273,8 +274,8 @@ findMaster(const KnobIPtr & knob,
             // first, replace the last past of the full name
             if (!masterNodeNameFull.empty()) {
                 std::size_t found = masterNodeNameFullToFind.find_last_of('.');
-                if (found != std::string::npos && masterNodeNameFullToFind.substr(found+1) == masterNodeName) {
-                    masterNodeNameFullToFind = masterNodeNameFullToFind.substr(0, found+1) + foundMapping->second;
+                if (found != std::string::npos && masterNodeNameFullToFind.substr(found + 1) == masterNodeName) {
+                    masterNodeNameFullToFind = masterNodeNameFullToFind.substr(0, found + 1) + foundMapping->second;
                 }
             }
             // then update masterNodeNameToFind
@@ -448,15 +449,6 @@ KnobI::removeAnimation(ViewSpec view,
 }
 
 void
-KnobI::removeAnimationFromPlugin(ViewSpec view,
-                                 int dimension)
-{
-    if ( canAnimate() ) {
-        removeAnimationWithReason(view, dimension, eValueChangedReasonPluginEdited);
-    }
-}
-
-void
 KnobI::onAnimationRemoved(ViewSpec view,
                           int dimension)
 {
@@ -567,6 +559,9 @@ struct KnobHelperPrivate
     std::string tooltipHint;
     bool hintIsMarkdown;
     bool isAnimationEnabled;
+    // see setDefaultKeyFrameInterpolation(): a KeyframeTypeEnum, or -1 if it was never called (read by any thread
+    // that sets a value)
+    std::atomic<int> defaultKeyFrameInterpolation;
     int dimension;
     /* the keys for a specific dimension*/
     CurvesMap curves;
@@ -694,6 +689,7 @@ struct KnobHelperPrivate
         , tooltipHint()
         , hintIsMarkdown(false)
         , isAnimationEnabled(true)
+        , defaultKeyFrameInterpolation(-1)
         , dimension(dimension_)
         , curves(dimension_)
         , mastersMutex()
@@ -815,7 +811,7 @@ KnobHelper::readDimensionsAsOne(const std::function<void()>& read,
             }
         }
     }
-    for (const KnobHelper* k : knobs) {
+    for (const KnobHelper * k : knobs) {
         if ( KnobDimensionsChange_RAII::marksWrites(k) ) {
             // this thread writes the knob or one of its masters: the values it reads are its own (another thread that
             // writes the same knob at the same time may still tear them)
@@ -1201,6 +1197,12 @@ KnobHelper::deleteValuesAtTime(CurveChangeReason curveChangeReason,
 
     // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
     const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if (!useGuiCurve) {
+        // as deleteValueAtTimeWithReason()
+        for (std::list<double>::const_iterator it = times.begin(); it != times.end(); ++it) {
+            removeQueuedKeyFrames(dimension, *it);
+        }
+    }
     if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return;
     }
@@ -1275,12 +1277,77 @@ KnobHelper::deleteValueAtTime(CurveChangeReason curveChangeReason,
                                 eValueChangedReasonNatronInternalEdited);
 }
 
+bool
+KnobHelper::appendKeyDeletionToEditBlock(double time,
+                                         ViewSpec view,
+                                         int dimension,
+                                         bool allKeys)
+{
+    KnobHolder* holder = getHolder();
+
+#ifdef DEBUG
+    // as for a value that the plug-in sets (Knob<T>::setValueAtTime())
+    EffectInstance* isEffect = dynamic_cast<EffectInstance*>(holder);
+    if (isEffect) {
+        isEffect->checkCanSetValueAndWarn();
+    }
+#endif
+
+    // In an edit block of the plug-in (paramEditBegin()), the deletion is a change of the block's undo command, as a
+    // value set is (Knob<T>::setValueAtTime()): the GUI deletes the keys, and the undo sets them back. The GUI's
+    // deletion comes back to the caller, inside the signal (isInsideSetValue()), and deletes them. The signal's slot
+    // runs inside it only on the main thread (a direct connection): elsewhere, the keys are deleted at once, without an
+    // undo command, and nothing of the GUI is read.
+    const QCoreApplication* const application = QCoreApplication::instance();
+    if ( !application || ( QThread::currentThread() != application->thread() ) ||
+         !holder || !getKnobGuiPointer() || !getCanUndo() || !_signalSlotHandler || isInsideSetValue() ) {
+        return false;
+    }
+    // the first change of a block creates its undo command (as in Knob<T>::setValue())
+    const KnobHolder::MultipleParamsEditEnum paramEditLevel = holder->takeMultipleParamsEditCreateNewCommand();
+    if (paramEditLevel == KnobHolder::eMultipleParamsEditOff) {
+        return false;
+    }
+    // inside the signal, also if its slot throws
+    struct InsideSetValue
+    {
+        KnobHelper* const knob;
+        explicit InsideSetValue(KnobHelper* k) : knob(k) { knob->addToSetValueRecursionLevel(1); }
+        ~InsideSetValue() { knob->addToSetValueRecursionLevel(-1); }
+        InsideSetValue(const InsideSetValue&) = delete;
+        InsideSetValue& operator=(const InsideSetValue&) = delete;
+    } const inside(this);
+    _signalSlotHandler->s_appendParamEditKeyDeleted(view, dimension, time,
+                                                    paramEditLevel == KnobHolder::eMultipleParamsEditOnCreateNewCommand,
+                                                    allKeys);
+
+    return true;
+}
+
 void
 KnobHelper::deleteValueAtTimeFromPlugin(double time,
                                         ViewSpec view,
                                         int dimension)
 {
+    if ( appendKeyDeletionToEditBlock(time, view, dimension, false) ) {
+        return;
+    }
     deleteValueAtTimeWithReason(eCurveChangeReasonInternal, time, view, dimension, false, eValueChangedReasonPluginEdited);
+}
+
+void
+KnobHelper::removeAnimationFromPlugin(ViewSpec view,
+                                      int dimension)
+{
+    if ( !canAnimate() ) {
+        return;
+    }
+    // a dimension without keys makes no change, and no undo command (as in removeAnimationWithReason())
+    if ( isEditedCurveAnimated(useGuiCurveForKeyframeEdit(), view, dimension) &&
+         appendKeyDeletionToEditBlock(0., view, dimension, true) ) {
+        return;
+    }
+    removeAnimationWithReason(view, dimension, eValueChangedReasonPluginEdited);
 }
 
 void
@@ -1295,6 +1362,11 @@ KnobHelper::deleteValueAtTimeWithReason(CurveChangeReason curveChangeReason,
 
     // before the check: the keys queued during the last render may animate it, on the curve that the edit changes
     const bool useGuiCurve = useGuiCurveForKeyframeEdit();
+    if (!useGuiCurve) {
+        // during a render that edits the internal curve, a key queued at this time would come back when it ends
+        // (the GUI curve has the queued keys, addQueuedKeyFrameToGuiCurve())
+        removeQueuedKeyFrames(dimension, time);
+    }
     if ( !isEditedCurveAnimated(useGuiCurve, view, dimension) ) {
         return;
     }
@@ -1928,6 +2000,18 @@ KnobHelper::clearExpressionsResultsIfNeeded(std::map<int, ValueChangedReasonEnum
     }
 }
 
+CurvePtr
+KnobHelper::guiCurveEditedDuringRender(int dimension) const
+{
+    QMutexLocker k(&_imp->mustCloneGuiCurvesMutex);
+    if ( ( dimension < 0 ) || ( dimension >= (int)_imp->mustCloneGuiCurves.size() ) || !_imp->mustCloneGuiCurves[dimension] ) {
+        return CurvePtr();
+    }
+    KnobGuiIPtr hasGui = getKnobGuiPointer();
+
+    return hasGui ? hasGui->getCurve(ViewIdx(0), dimension) : CurvePtr();
+}
+
 void
 KnobHelper::cloneInternalCurvesIfNeeded(std::map<int, ValueChangedReasonEnum>& modifiedDimensions)
 {
@@ -2084,6 +2168,13 @@ KnobHelper::useGuiCurveForKeyFrameSet()
     return useGuiCurve;
 }
 
+CurvePtr
+KnobHelper::getCurveForKeyFrameSet(ViewSpec view,
+                                   int dimension)
+{
+    return useGuiCurveForKeyFrameSet() ? getGuiCurve(view, dimension) : getCurve(view, dimension);
+}
+
 // Only when a set would set them (Knob<T>::setValue()): not during a render, which edits the internal curve of a
 // parameter without a GUI (e.g. in NatronRenderer) and keeps the queued values for its end
 void
@@ -2115,8 +2206,8 @@ KnobHelper::isEditedCurveAnimated(bool useGuiCurve,
 }
 
 CurvePtr KnobHelper::getCurve(ViewSpec view,
-                                              int dimension,
-                                              bool byPassMaster) const
+                              int dimension,
+                              bool byPassMaster) const
 {
     if ( (dimension < 0) || ( dimension >= (int)_imp->curves.size() ) ) {
         return CurvePtr();
@@ -2468,6 +2559,7 @@ sameViewSpec(ViewSpec a,
 
 KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     : _knob( dynamic_cast<KnobHelper*>(knob) )
+    , _marksOnly(0)
     , _previous(gDimensionsChange)
     , _ended(false)
     , _reporting(false)
@@ -2486,8 +2578,15 @@ KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     , _queuedReason(eValueChangedReasonNatronInternalEdited)
     , _queuedRecording(0)
 {
-    if ( _knob && find(_knob) ) {
-        // the outer one collects the changes of the knob
+    const KnobDimensionsChange_RAII* outer = _knob ? find(_knob) : 0;
+    if (outer) {
+        // the outer one collects the changes of the knob; if it has ended its writes (endWrites()), this one marks
+        // its own (it is in the chain so that this thread reads them, marksWrites())
+        if (!outer->_marking) {
+            _marksOnly = _knob;
+            gDimensionsChange = this;
+            _marksOnly->beginMultiDimensionWrite();
+        }
         _knob = 0;
     }
     if (_knob) {
@@ -2518,6 +2617,15 @@ KnobDimensionsChange_RAII::~KnobDimensionsChange_RAII()
 void
 KnobDimensionsChange_RAII::end()
 {
+    if (_marksOnly) {
+        KnobHelper* const knob = _marksOnly;
+        _marksOnly = 0;
+        assert(gDimensionsChange == this);
+        gDimensionsChange = _previous;
+        knob->endMultiDimensionWrite();
+
+        return;
+    }
     if (!_knob || _ended) {
         return;
     }
@@ -2532,6 +2640,14 @@ KnobDimensionsChange_RAII::end()
     reportCollected();
     reportQueued();
     _knob = 0;
+}
+
+void
+KnobDimensionsChange_RAII::endWrites()
+{
+    if (_knob && !_ended) {
+        endMark();
+    }
 }
 
 // While the collector reports: the changes of its knob are reported at once, and the knob's setValue() recursion level
@@ -2585,8 +2701,8 @@ KnobDimensionsChange_RAII::endMark()
 bool
 KnobDimensionsChange_RAII::marksWrites(const KnobHelper* knob)
 {
-    for (const KnobDimensionsChange_RAII* c = gDimensionsChange; c; c = c->_previous) {
-        if ( (c->_knob == knob) && c->_marking ) {
+    for (const KnobDimensionsChange_RAII * c = gDimensionsChange; c; c = c->_previous) {
+        if ( ( (c->_knob == knob) && c->_marking ) || (c->_marksOnly == knob) ) {
             return true;
         }
     }
@@ -2706,6 +2822,47 @@ KnobDimensionsChange_RAII::reportQueued()
     if ( holder && !_knob->isValueChangesBlocked() ) {
         ReportingScope reporting(this, false);
         holder->onKnobValueChanged_public(_knob, _queuedReason, _queuedTime, _queuedView, true);
+    }
+}
+
+KnobDimensionsChanges::Writes::Writes(KnobDimensionsChanges* changes,
+                                      const KnobIPtr& knob,
+                                      double time,
+                                      ViewSpec view,
+                                      ValueChangedReasonEnum reason)
+    : _collector( changes ? changes->add(knob, time, view, reason) : 0 )
+{
+}
+
+KnobDimensionsChanges::Writes::~Writes()
+{
+    if (_collector) {
+        _collector->endWrites();
+    }
+}
+
+KnobDimensionsChanges::~KnobDimensionsChanges()
+{
+    end();
+}
+
+KnobDimensionsChange_RAII*
+KnobDimensionsChanges::add(const KnobIPtr& knob,
+                           double time,
+                           ViewSpec view,
+                           ValueChangedReasonEnum reason)
+{
+    _changes.push_back( std::make_unique<KnobDimensionsChange_RAII>(knob, time, view, reason) );
+
+    return _changes.back().get();
+}
+
+void
+KnobDimensionsChanges::end()
+{
+    while ( !_changes.empty() ) {
+        _changes.back()->end();
+        _changes.pop_back();
     }
 }
 
@@ -3461,7 +3618,7 @@ parseTokenFrom(int fromDim,
     // that registers the dependencies was invalid. A string literal or a comment is skipped whole: the characters
     // inside it are not counted. They are found by the forward scan above (skipped): a comment can't be found from its
     // end, and "# don't" is not a string.
-    const int symbolEnd = (int)*tokenStart - 1; // the '.' before the token, outside the skipped ranges
+    const int symbolEnd = (int) * tokenStart - 1; // the '.' before the token, outside the skipped ranges
     std::size_t nBefore = 0; // the skipped ranges before the symbol
     while ( ( nBefore < skipped.size() ) && ( (int)skipped[nBefore].first < symbolEnd ) ) {
         ++nBefore;
@@ -3939,7 +4096,7 @@ KnobHelper::validateExpressionInternal(const std::string& expression,
 
     ///Try to compile the expression and evaluate it, if it doesn't have a good syntax, throw an exception
     ///with the error.
-   {
+    {
         EXPR_RECURSION_LEVEL();
 
         // The scripts get the global variables of __main__, but store their variables (the function
@@ -4800,6 +4957,79 @@ KnobHelper::isAnimationEnabled() const
 }
 
 void
+KnobHelper::setDefaultKeyFrameInterpolation(KeyframeTypeEnum interp)
+{
+    _imp->defaultKeyFrameInterpolation = static_cast<int>(interp);
+}
+
+bool
+KnobHelper::getDefaultKeyFrameInterpolation(KeyframeTypeEnum* interp) const
+{
+    const int value = _imp->defaultKeyFrameInterpolation;
+    if (value < 0) {
+        return false;
+    }
+    *interp = static_cast<KeyframeTypeEnum>(value);
+
+    return true;
+}
+
+bool
+KnobI::isDefaultKeyFrameInterpolation(KeyframeTypeEnum interp)
+{
+    switch (interp) {
+    case eKeyframeTypeConstant:
+    case eKeyframeTypeLinear:
+    case eKeyframeTypeSmooth:
+    case eKeyframeTypeCatmullRom:
+    case eKeyframeTypeCubic:
+    case eKeyframeTypeHorizontal:
+
+        return true;
+    case eKeyframeTypeFree:
+    case eKeyframeTypeBroken:
+    case eKeyframeTypeNone:
+        break;
+    }
+
+    return false;
+}
+
+KeyframeTypeEnum
+KnobI::getBaseKeyFrameInterpolation() const
+{
+    return dynamic_cast<const KnobInt*>(this) ? eKeyframeTypeConstant : eKeyframeTypeSmooth;
+}
+
+KeyframeTypeEnum
+KnobI::getKeyFrameInterpolationForNewKey() const
+{
+    // the keyframes that the script of a PyPlug of Natron 2.5 sets get the interpolation of Natron 2.5, whatever the
+    // plug-in chose since (kOfxParamInterpType)
+    const KnobHolder* holder = getHolder();
+    const AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    KeyframeTypeEnum interp = eKeyframeTypeNone;
+    if ( ( app && app->isCreatingPyPlugExportedBefore26() ) || !getDefaultKeyFrameInterpolation(&interp) ) {
+        return getBaseKeyFrameInterpolation();
+    }
+
+    return interp;
+}
+
+KeyFrame
+KnobI::keyFrameForValue(const Curve& curve,
+                        double time,
+                        double value) const
+{
+    KeyFrame existing;
+    if ( curve.getKeyFrameWithTime(time, &existing) ) {
+        return KeyFrame( time, value, existing.getLeftDerivative(), existing.getRightDerivative(), existing.getInterpolation() );
+    }
+
+    return KeyFrame( time, value, 0., 0., getKeyFrameInterpolationForNewKey() );
+}
+
+void
 KnobHelper::setName(const std::string & name,
                     bool throwExceptions)
 {
@@ -4832,6 +5062,7 @@ KnobHelper::setName(const std::string & name,
     } while (foundItem);
 
     _imp->name = finalName;
+    getHolder()->onKnobRenamed(this, oldName);
 #ifndef NATRON_RUN_WITHOUT_PYTHON
     EffectInstance* effect = dynamic_cast<EffectInstance*>(_imp->holder);
     const NodePtr node = effect ? effect->getNode() : NodePtr();
@@ -4845,6 +5076,7 @@ KnobHelper::setName(const std::string & name,
             if (throwExceptions) {
                 _imp->name = oldName;
                 _imp->originalName = oldOriginalName;
+                getHolder()->onKnobRenamed(this, finalName);
                 throw std::runtime_error( tr("A Python attribute with the name %1 already exists in %2.").arg( QString::fromUtf8( finalName.c_str() ) ).arg( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) ).toStdString() );
             }
             // The names that projects and scripts give their parameters are kept, as in Natron 2.5: the parameter then
@@ -5155,6 +5387,13 @@ KnobHelper::setCustomInteract(const OfxParamOverlayInteractPtr & interactDesc)
 {
     assert( QThread::currentThread() == qApp->thread() );
     _imp->customInteract = interactDesc;
+    // Only when an interact is set: removing one (OfxEffectInstance::destroyInteracts(), from the destructor of an
+    // effect that may outlive the holder of the knob) leaves the knob in the holder's list, harmlessly
+    // (KnobHolder::onKnobCustomInteractChanged()).
+    KnobHolder* holder = getHolder();
+    if (interactDesc && holder) {
+        holder->onKnobCustomInteractChanged();
+    }
 }
 
 OfxParamOverlayInteractPtr KnobHelper::getCustomInteract() const
@@ -5349,7 +5588,7 @@ KnobI::shouldDrawOverlayInteract() const
     if (getIsSecretRecursive()) {
         return false;
     }
-    
+
     KnobPagePtr page = getTopLevelPage();
     if (!page) {
         return false;
@@ -6589,7 +6828,9 @@ KnobHelper::hasModificationsForSerialization() const
     const KnobHolder* holder = getHolder();
     const bool secretChanged = ( getIsSecret() != getDefaultIsSecret() ) && !( holder && holder->isProject() );
 
-    return hasModifications() || secretChanged || enabledChanged || defValueChanged;
+    // a value set during a render, which waits for its end (dequeueValuesSet()): a save writes the value that the
+    // parameter will have (Knob::getValueWithQueuedSets()), also when it changes the default value (#3143)
+    return hasModifications() || hasQueuedValues() || secretChanged || enabledChanged || defValueChanged;
 }
 
 bool
@@ -6832,6 +7073,10 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
     if ( canAnimate() ) {
         output->setAnimationEnabled( isAnimationEnabled() );
     }
+    KeyframeTypeEnum interp;
+    if ( getDefaultKeyFrameInterpolation(&interp) ) {
+        output->setDefaultKeyFrameInterpolation(interp);
+    }
     output->setEvaluateOnChange( getEvaluateOnChange() );
     output->setHintToolTip(newToolTip);
     output->setAddNewLine(true);
@@ -6864,7 +7109,7 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         }
         // get(frame), not get(): get() returns the value at the current time, so a link
         // to an animated parameter would not be animated (#1336)
-        if ( (output->getDimension() > 1) && dynamic_cast<KnobChoice*>( output.get() ) ) {
+        if ( (output->getDimension() > 1) && dynamic_cast<KnobChoice * >( output.get() ) ) {
             // ChoiceParam.get() returns the value of the first dimension only (a view pair has two)
             ss << ".getValueAtTime(frame, dimension)";
         } else if (output->getDimension() > 1) {
@@ -6941,7 +7186,7 @@ KnobI::getLinkExpression(const KnobIPtr& source,
         return std::string();
     }
     EffectInstance* targetEffect = dynamic_cast<EffectInstance*>( target->getHolder() );
-    if ( !targetEffect && !dynamic_cast<Project*>( target->getHolder() ) ) {
+    if ( !targetEffect && !dynamic_cast<Project * >( target->getHolder() ) ) {
         // e.g. a parameter of a Python panel, or a preference: its expressions have no curve() (see
         // KnobHelperPrivate::declarePythonVariables()), or it cannot have one
         return std::string();
@@ -7172,11 +7417,113 @@ KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nod
 
 /***************************KNOB HOLDER******************************************/
 
+namespace {
+// the knobs that KnobHolder::getKnobs_mt_safe() copied since the start of the process (KnobHolder::knobsCopied())
+std::atomic<unsigned long long> gKnobsCopied(0);
+} // anonymous namespace
+
 struct KnobHolder::KnobHolderPrivate
 {
     AppInstanceWPtr app;
-    QMutex knobsMutex;
+    mutable QMutex knobsMutex; // (a render clone copies knobs under its original's)
     std::vector<KnobIPtr> knobs;
+    // The knobs of knobs by their names (KnobI::getName(), kept by onKnobRenamed()), under knobsMutex: getKnobByName()
+    // looks a name up without a pass over knobs, which made the creation and the load of a node with thousands of
+    // parameters take seconds. The first of several knobs of the same name in knobs is found by a pass over knobs.
+    // Invariant: each knob of knobs is in it once. A knob is told of its renames by its own holder (getHolder()) only,
+    // so in another holder that lists it (the decoder or encoder of a Read or Write node, whose knobs the node holds),
+    // it stays under the name that it had when it was added: knobNamed() skips such an entry, and
+    // removeFromNameIndex() finds it by its pointer. The same holds for a render clone (createRenderClone()), which
+    // lists the knobs of its original. Plug-in parameters are named before they are added to another holder.
+    std::unordered_multimap<std::string, KnobI*> knobsByName;
+    // The parametric knobs of knobs and those with a custom interact, in their order (getParametricKnobs() and
+    // getKnobsWithCustomInteract(), which each edit of a parameter reads), under knobsMutex: found again by a pass over
+    // knobs only after knobs or a custom interact changed (invalidateKnobsOfKind()), instead of once per edit, which
+    // made editing every parameter of a node with thousands of parameters take seconds.
+    std::vector<KnobParametricPtr> parametricKnobs;
+    bool parametricKnobsValid = false;
+    KnobsVec knobsWithCustomInteract; // main thread only, as KnobI::getCustomInteract()
+    bool knobsWithCustomInteractValid = false;
+
+    void invalidateKnobsOfKind()
+    {
+        parametricKnobsValid = false;
+        knobsWithCustomInteractValid = false;
+    }
+
+    void addToNameIndex(KnobI* knob)
+    {
+        knobsByName.emplace(knob->getName(), knob);
+    }
+
+    void removeFromNameIndex(const KnobI* knob,
+                             const std::string& name)
+    {
+        const auto range = knobsByName.equal_range(name);
+        for (auto it = range.first; it != range.second; ++it) {
+            if (it->second == knob) {
+                knobsByName.erase(it);
+
+                return;
+            }
+        }
+        // a knob renamed without this holder knowing (see knobsByName)
+        for (auto it = knobsByName.begin(); it != knobsByName.end(); ++it) {
+            if (it->second == knob) {
+                knobsByName.erase(it);
+
+                return;
+            }
+        }
+        assert(false); // a knob of knobs is in knobsByName
+    }
+
+    void rebuildNameIndex()
+    {
+        knobsByName.clear();
+        for (const KnobIPtr& knob : knobs) {
+            addToNameIndex( knob.get() );
+        }
+    }
+
+    // whether knob is one of knobs (its name is the one under which it was indexed)
+    bool hasKnob(const KnobIPtr& knob) const
+    {
+        const auto range = knobsByName.equal_range( knob->getName() );
+        for (auto it = range.first; it != range.second; ++it) {
+            if ( it->second == knob.get() ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // the first knob of knobs named name, other than caller (if not null)
+    KnobIPtr knobNamed(const std::string& name,
+                       const KnobI* caller) const
+    {
+        const auto range = knobsByName.equal_range(name);
+        KnobI* found = nullptr;
+        int count = 0;
+        for (auto it = range.first; it != range.second; ++it) {
+            // (not a knob renamed without this holder knowing, see knobsByName)
+            if ( (it->second != caller) && (it->second->getName() == name) ) {
+                found = it->second;
+                ++count;
+            }
+        }
+        if (count <= 1) {
+            return found ? found->shared_from_this() : KnobIPtr();
+        }
+        for (const KnobIPtr& knob : knobs) {
+            if ( (knob.get() != caller) && (knob->getName() == name) ) {
+                return knob;
+            }
+        }
+
+        return KnobIPtr(); // (not reached)
+    }
     // the knobs that retireKnob() keeps alive, main thread only
     std::vector<KnobIPtr> retiredKnobs;
 
@@ -7193,7 +7540,6 @@ struct KnobHolder::KnobHolderPrivate
     QMutex overlayRedrawStackMutex;
     int overlayRedrawStack;
     bool isDequeingValuesSet;
-    std::multiset<const KnobI*> unchangedValuesKnobs; // (main thread only, UnchangedValuesScope)
     mutable QMutex paramsEditLevelMutex;
     KnobHolder::MultipleParamsEditEnum paramsEditLevel;
     int paramsEditRecursionLevel;
@@ -7226,7 +7572,6 @@ struct KnobHolder::KnobHolderPrivate
         , overlayRedrawStackMutex()
         , overlayRedrawStack(0)
         , isDequeingValuesSet(false)
-        , unchangedValuesKnobs()
         , paramsEditLevel(eMultipleParamsEditOff)
         , paramsEditRecursionLevel(0)
         , paramsEditLabel()
@@ -7247,33 +7592,35 @@ struct KnobHolder::KnobHolderPrivate
     }
 
     KnobHolderPrivate(const KnobHolderPrivate& other)
-    : app(other.app)
-    , knobsMutex()
-    , knobs(other.knobs)
-    , knobsInitialized(other.knobsInitialized)
-    , isInitializingKnobs(other.isInitializingKnobs)
-    , isSlave(other.isSlave)
-    , overlayRedrawStackMutex()
-    , overlayRedrawStack(0)
-    , isDequeingValuesSet(other.isDequeingValuesSet)
-    , unchangedValuesKnobs()
-    , paramsEditLevel(other.paramsEditLevel)
-    , paramsEditRecursionLevel(other.paramsEditRecursionLevel)
-    , paramsEditLabel(other.paramsEditLabel)
-    , evaluationBlockedMutex()
-    , evaluationBlocked(0)
-    , canCurrentlySetValue(other.canCurrentlySetValue)
-    , knobChanged()
-    , nbSignificantChangesDuringEvaluationBlock(0)
-    , nbChangesDuringEvaluationBlock(0)
-    , nbChangesRequiringMetadataRefresh(0)
-    , knobsFrozenMutex()
-    , knobsFrozen(false)
-    , hasAnimationMutex()
-    , hasAnimation(other.hasAnimation)
-    , settingsPanel() // a render clone, maybe created in a render thread, has no panel
+        : app(other.app)
+        , knobsMutex()
+        , knobs()
+        , knobsInitialized(other.knobsInitialized)
+        , isInitializingKnobs(other.isInitializingKnobs)
+        , isSlave(other.isSlave)
+        , overlayRedrawStackMutex()
+        , overlayRedrawStack(0)
+        , isDequeingValuesSet(other.isDequeingValuesSet)
+        , paramsEditLevel(other.paramsEditLevel)
+        , paramsEditRecursionLevel(other.paramsEditRecursionLevel)
+        , paramsEditLabel(other.paramsEditLabel)
+        , evaluationBlockedMutex()
+        , evaluationBlocked(0)
+        , canCurrentlySetValue(other.canCurrentlySetValue)
+        , knobChanged()
+        , nbSignificantChangesDuringEvaluationBlock(0)
+        , nbChangesDuringEvaluationBlock(0)
+        , nbChangesRequiringMetadataRefresh(0)
+        , knobsFrozenMutex()
+        , knobsFrozen(false)
+        , hasAnimationMutex()
+        , hasAnimation(other.hasAnimation)
+        , settingsPanel() // a render clone, maybe created in a render thread, has no panel
     {
-
+        // a render thread may copy other while the main thread adds a knob to it (a user parameter)
+        QMutexLocker k(&other.knobsMutex);
+        knobs = other.knobs;
+        rebuildNameIndex();
     }
 
     // null once the panel is being deleted (from its QWidget destructor on)
@@ -7290,8 +7637,8 @@ KnobHolder::KnobHolder(const AppInstancePtr& appInstance)
 }
 
 KnobHolder::KnobHolder(const KnobHolder& other)
-: QObject()
-, _imp (new KnobHolderPrivate(*other._imp))
+    : QObject()
+    , _imp (new KnobHolderPrivate(*other._imp))
 {
 }
 
@@ -7316,7 +7663,7 @@ KnobHolder::addKnobToViewerUI(const KnobIPtr& knob)
 bool
 KnobHolder::isInViewerUIKnob(const KnobIPtr& knob) const
 {
-    for (std::vector<KnobIWPtr>::const_iterator it = _imp->knobsWithViewerUI.begin(); it!=_imp->knobsWithViewerUI.end(); ++it) {
+    for (std::vector<KnobIWPtr>::const_iterator it = _imp->knobsWithViewerUI.begin(); it != _imp->knobsWithViewerUI.end(); ++it) {
         KnobIPtr p = it->lock();
         if (p == knob) {
             return true;
@@ -7361,12 +7708,12 @@ KnobHolder::addKnob(const KnobIPtr& k)
 {
     assert( QThread::currentThread() == qApp->thread() );
     QMutexLocker kk(&_imp->knobsMutex);
-    for (KnobsVec::iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
-        if (*it == k) {
-            return;
-        }
+    if ( _imp->hasKnob(k) ) {
+        return;
     }
     _imp->knobs.push_back(k);
+    _imp->addToNameIndex( k.get() );
+    _imp->invalidateKnobsOfKind();
 }
 
 void
@@ -7377,10 +7724,8 @@ KnobHolder::insertKnob(int index,
         return;
     }
     QMutexLocker kk(&_imp->knobsMutex);
-    for (KnobsVec::iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
-        if (*it == k) {
-            return;
-        }
+    if ( _imp->hasKnob(k) ) {
+        return;
     }
     if ( index >= (int)_imp->knobs.size() ) {
         _imp->knobs.push_back(k);
@@ -7389,6 +7734,8 @@ KnobHolder::insertKnob(int index,
         std::advance(it, index);
         _imp->knobs.insert(it, k);
     }
+    _imp->addToNameIndex( k.get() );
+    _imp->invalidateKnobsOfKind();
 }
 
 void
@@ -7399,6 +7746,26 @@ KnobHolder::removeKnobFromList(const KnobI* knob)
     for (KnobsVec::iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
         if (it->get() == knob) {
             _imp->knobs.erase(it);
+            _imp->removeFromNameIndex( knob, knob->getName() );
+            _imp->invalidateKnobsOfKind();
+
+            return;
+        }
+    }
+}
+
+void
+KnobHolder::onKnobRenamed(const KnobI* knob,
+                          const std::string& oldName)
+{
+    QMutexLocker kk(&_imp->knobsMutex);
+    const auto range = _imp->knobsByName.equal_range(oldName);
+
+    for (auto it = range.first; it != range.second; ++it) {
+        if (it->second == knob) {
+            KnobI* const renamed = it->second;
+            _imp->knobsByName.erase(it);
+            _imp->addToNameIndex(renamed);
 
             return;
         }
@@ -7480,6 +7847,8 @@ KnobHolder::deleteKnob(KnobI* knob,
         for (KnobsVec::iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
             if (it2->get() == knob) {
                 _imp->knobs.erase(it2);
+                _imp->removeFromNameIndex( knob, knob->getName() );
+                _imp->invalidateKnobsOfKind();
                 break;
             }
         }
@@ -7499,7 +7868,7 @@ KnobHolder::deleteKnob(KnobI* knob,
 bool
 KnobHolder::moveKnobOneStepUp(KnobI* knob)
 {
-    if ( !knob->isUserKnob() && !dynamic_cast<KnobPage*>(knob) ) {
+    if ( !knob->isUserKnob() && !dynamic_cast<KnobPage * >(knob) ) {
         return false;
     }
     KnobIPtr parent = knob->getParentKnob();
@@ -7534,6 +7903,7 @@ KnobHolder::moveKnobOneStepUp(KnobI* knob)
                         KnobIPtr tmp = _imp->knobs[prevInPage];
                         _imp->knobs[prevInPage] = _imp->knobs[i];
                         _imp->knobs[i] = tmp;
+                        _imp->invalidateKnobsOfKind();
                     }
                     break;
                 } else {
@@ -7550,6 +7920,7 @@ KnobHolder::moveKnobOneStepUp(KnobI* knob)
                         KnobIPtr tmp = _imp->knobs[prevInPage];
                         _imp->knobs[prevInPage] = _imp->knobs[i];
                         _imp->knobs[i] = tmp;
+                        _imp->invalidateKnobsOfKind();
                         foundPrevPage = true;
                     }
                     break;
@@ -7571,7 +7942,7 @@ KnobHolder::moveKnobOneStepUp(KnobI* knob)
 bool
 KnobHolder::moveKnobOneStepDown(KnobI* knob)
 {
-    if ( !knob->isUserKnob() && !dynamic_cast<KnobPage*>(knob) ) {
+    if ( !knob->isUserKnob() && !dynamic_cast<KnobPage * >(knob) ) {
         return false;
     }
     KnobIPtr parent = knob->getParentKnob();
@@ -7616,6 +7987,7 @@ KnobHolder::moveKnobOneStepDown(KnobI* knob)
                     KnobIPtr tmp = _imp->knobs[foundIndex];
                     _imp->knobs[foundIndex] = _imp->knobs[i];
                     _imp->knobs[i] = tmp;
+                    _imp->invalidateKnobsOfKind();
                     break;
                 }
             }
@@ -7626,6 +7998,7 @@ KnobHolder::moveKnobOneStepDown(KnobI* knob)
                     KnobIPtr tmp = _imp->knobs[foundIndex];
                     _imp->knobs[foundIndex] = _imp->knobs[i];
                     _imp->knobs[i] = tmp;
+                    _imp->invalidateKnobsOfKind();
                     foundNextPage = true;
                     break;
                 }
@@ -7860,7 +8233,7 @@ void
 KnobHolder::incrHashAndEvaluate(bool isSignificant,
                                 bool refreshMetadata)
 {
-    onSignificantEvaluateAboutToBeCalled(0, true);
+    onSignificantEvaluateAboutToBeCalled(0, true, true);
     evaluate(isSignificant, refreshMetadata);
 }
 
@@ -8044,8 +8417,10 @@ KnobHolder::endChanges(bool discardRendering)
     bool thisChangeSignificant = false;
     bool thisBracketHadChange = false;
     // a change of the project: not a knob that follows a link or an expression (its saved state is the link, which
-    // didn't change), nor values that a render queued and that leave the project as it was (UnchangedValuesScope)
+    // didn't change), nor values that leave the project as it was (UnchangedValuesScope)
     bool marksProjectModified = false;
+    // the same, and the knobs that follow a link or an expression: they change what the node renders
+    bool hasNewValues = false;
     KnobChanges knobChanged;
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
@@ -8054,8 +8429,11 @@ KnobHolder::endChanges(bool discardRendering)
         for (KnobChanges::iterator it = knobChanged.begin(); it != knobChanged.end(); ++it) {
             if ( it->knob->getEvaluateOnChange() ) {
                 thisChangeSignificant = true;
-                if ( (it->reason != eValueChangedReasonSlaveRefresh) && ( _imp->unchangedValuesKnobs.count( it->knob.get() ) == 0 ) ) {
-                    marksProjectModified = true;
+                if (!it->unchangedValue) {
+                    hasNewValues = true;
+                    if (it->reason != eValueChangedReasonSlaveRefresh) {
+                        marksProjectModified = true;
+                    }
                 }
             }
 
@@ -8100,7 +8478,7 @@ KnobHolder::endChanges(bool discardRendering)
 
     // Increment hash only if significant
     if (thisChangeSignificant && thisBracketHadChange && !isLoadingProject && !duringInputChangeAction && !isChangeDueToTimeChange) {
-        onSignificantEvaluateAboutToBeCalled(firstKnobChanged.get(), marksProjectModified);
+        onSignificantEvaluateAboutToBeCalled(firstKnobChanged.get(), marksProjectModified, hasNewValues);
     }
 
     bool guiFrozen = firstKnobChanged ? getApp() && firstKnobChanged->getKnobGuiPointer() && firstKnobChanged->getKnobGuiPointer()->isGuiFrozenForPlayback() : false;
@@ -8115,6 +8493,11 @@ KnobHolder::endChanges(bool discardRendering)
     for (KnobChanges::iterator it = knobChanged.begin(); it != knobChanged.end(); ++it) {
         if (it->knob && !it->valueChangeBlocked && !isLoadingProject) {
             group.setReason(it->originalReason);
+            // for the handler, also of a change made on another thread (Project::onKnobValueChanged())
+            std::optional<UnchangedValuesScope> unchangedScope;
+            if (it->unchangedValue) {
+                unchangedScope.emplace( it->knob.get() );
+            }
             ret |= onKnobValueChanged_public(it->knob.get(), it->originalReason, it->time, it->view, it->originatedFromMainThread);
         }
 
@@ -8203,6 +8586,10 @@ KnobHolder::appendValueChange(const KnobIPtr& knob,
     }
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
+        // On the main thread, knobChanged holds at most this knob's change: endChanges() clears it at every level, and
+        // each change has its own bracket (KnobHelper::reportValueChangeNow()). A bracket on another thread
+        // (endChangesOnAnotherThread()) keeps the changes of all its knobs until it closes, so setting N knobs there
+        // costs N²/2 steps of this pass.
         KnobChange* foundChange = 0;
         for (KnobChanges::iterator it = _imp->knobChanged.begin(); it != _imp->knobChanged.end(); ++it) {
             if (it->knob == knob) {
@@ -8210,10 +8597,14 @@ KnobHolder::appendValueChange(const KnobIPtr& knob,
                 break;
             }
         }
+        const bool unchangedValue = UnchangedValuesScope::contains( knob.get() );
         if (!foundChange) {
             KnobChange p;
+            p.unchangedValue = unchangedValue;
             _imp->knobChanged.push_back(p);
             foundChange = &_imp->knobChanged.back();
+        } else if (!unchangedValue) {
+            foundChange->unchangedValue = false;
         }
         assert(foundChange);
 
@@ -8513,13 +8904,7 @@ KnobHolder::getKnobByName(const std::string & name) const
 {
     QMutexLocker k(&_imp->knobsMutex);
 
-    for (U32 i = 0; i < _imp->knobs.size(); ++i) {
-        if (_imp->knobs[i]->getName() == name) {
-            return _imp->knobs[i];
-        }
-    }
-
-    return KnobIPtr();
+    return _imp->knobNamed(name, nullptr);
 }
 
 KnobIPtr
@@ -8547,16 +8932,7 @@ KnobHolder::getOtherKnobByName(const std::string & name,
 {
     QMutexLocker k(&_imp->knobsMutex);
 
-    for (U32 i = 0; i < _imp->knobs.size(); ++i) {
-        if (_imp->knobs[i].get() == caller) {
-            continue;
-        }
-        if (_imp->knobs[i]->getName() == name) {
-            return _imp->knobs[i];
-        }
-    }
-
-    return KnobIPtr();
+    return _imp->knobNamed(name, caller);
 }
 
 const std::vector<KnobIPtr> &
@@ -8572,7 +8948,60 @@ KnobHolder::getKnobs_mt_safe() const
 {
     QMutexLocker k(&_imp->knobsMutex);
 
+    gKnobsCopied.fetch_add(_imp->knobs.size(), std::memory_order_relaxed);
+
     return _imp->knobs;
+}
+
+unsigned long long
+KnobHolder::knobsCopied()
+{
+    return gKnobsCopied.load(std::memory_order_relaxed);
+}
+
+std::vector<KnobParametricPtr>
+KnobHolder::getParametricKnobs() const
+{
+    QMutexLocker k(&_imp->knobsMutex);
+
+    if (!_imp->parametricKnobsValid) {
+        _imp->parametricKnobs.clear();
+        for (const KnobIPtr& knob : _imp->knobs) {
+            if ( KnobParametricPtr parametric = std::dynamic_pointer_cast<KnobParametric>(knob) ) {
+                _imp->parametricKnobs.push_back(parametric);
+            }
+        }
+        _imp->parametricKnobsValid = true;
+    }
+
+    return _imp->parametricKnobs;
+}
+
+KnobsVec
+KnobHolder::getKnobsWithCustomInteract() const
+{
+    assert( QThread::currentThread() == qApp->thread() ); // (getCustomInteract())
+    QMutexLocker k(&_imp->knobsMutex);
+
+    if (!_imp->knobsWithCustomInteractValid) {
+        _imp->knobsWithCustomInteract.clear();
+        for (const KnobIPtr& knob : _imp->knobs) {
+            if ( knob->getCustomInteract() ) {
+                _imp->knobsWithCustomInteract.push_back(knob);
+            }
+        }
+        _imp->knobsWithCustomInteractValid = true;
+    }
+
+    return _imp->knobsWithCustomInteract;
+}
+
+void
+KnobHolder::onKnobCustomInteractChanged()
+{
+    QMutexLocker k(&_imp->knobsMutex);
+
+    _imp->invalidateKnobsOfKind();
 }
 
 void
@@ -8832,22 +9261,23 @@ KnobHolder::isDequeueingValuesSet() const
     }
 }
 
-KnobHolder::UnchangedValuesScope::UnchangedValuesScope(KnobHolder* holder,
-                                                       const KnobI* knob)
-    : _holder(holder)
-    , _knob(knob)
+// the knobs of the scopes of this thread, the innermost last
+static thread_local std::vector<const KnobI*> gUnchangedValuesKnobs;
+
+KnobHolder::UnchangedValuesScope::UnchangedValuesScope(const KnobI* knob)
 {
-    assert( QThread::currentThread() == qApp->thread() );
-    _holder->_imp->unchangedValuesKnobs.insert(_knob);
+    gUnchangedValuesKnobs.push_back(knob);
 }
 
 KnobHolder::UnchangedValuesScope::~UnchangedValuesScope()
 {
-    const std::multiset<const KnobI*>::iterator found = _holder->_imp->unchangedValuesKnobs.find(_knob);
-    assert( found != _holder->_imp->unchangedValuesKnobs.end() );
-    if ( found != _holder->_imp->unchangedValuesKnobs.end() ) {
-        _holder->_imp->unchangedValuesKnobs.erase(found);
-    }
+    gUnchangedValuesKnobs.pop_back();
+}
+
+bool
+KnobHolder::UnchangedValuesScope::contains(const KnobI* knob)
+{
+    return std::find(gUnchangedValuesKnobs.begin(), gUnchangedValuesKnobs.end(), knob) != gUnchangedValuesKnobs.end();
 }
 
 bool

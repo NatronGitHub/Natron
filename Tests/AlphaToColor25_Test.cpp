@@ -146,20 +146,6 @@ protected:
         return node;
     }
 
-    // The input of node labelled label, -1 if none
-    static int inputLabelled(const NodePtr& node,
-                             const std::string& label)
-    {
-        for (int i = 0; i < node->getNInputs(); ++i) {
-            if (node->getInputLabel(i) == label) {
-                return i;
-            }
-        }
-        ADD_FAILURE() << node->getPluginID() << " has no input " << label;
-
-        return -1;
-    }
-
     // A new node of pluginID (its latest version) with plate as its B and a as its A, and matte as its Mask if it has
     // one
     NodePtr makeMix(const std::string& pluginID,
@@ -173,11 +159,17 @@ protected:
 
             return node;
         }
-        EXPECT_TRUE( node->connectInput( plate, inputLabelled(node, "B") ) ) << pluginID;
-        EXPECT_TRUE( node->connectInput( a, inputLabelled(node, "A") ) ) << pluginID;
+        const int b = NatronTest::inputNamed(node, "B");
+        const int aInput = NatronTest::inputNamed(node, "A");
+        if ( (b < 0) || (aInput < 0) ) {
+            return node;
+        }
+        EXPECT_TRUE( node->connectInput(plate, b) ) << pluginID;
+        EXPECT_TRUE( node->connectInput(a, aInput) ) << pluginID;
         if (pluginID == kKeyMixID) {
             // KeyMix copies A where the mask is: a mask is alpha-only, never converted
-            EXPECT_TRUE( node->connectInput( matte, inputLabelled(node, "Mask") ) ) << pluginID;
+            const int mask = NatronTest::inputNamed(node, "Mask");
+            EXPECT_TRUE( (mask >= 0) && node->connectInput(matte, mask) ) << pluginID;
         }
 
         return node;

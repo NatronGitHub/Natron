@@ -222,15 +222,16 @@ TEST(UpdateCheck, AnswerEndsTheWait)
 }
 
 namespace {
-// the "INFO:" output of a check that gets the version file of version (in the background, the "New version" dialog
-// is printed)
+// the "INFO:" output of a check that gets the version file of version and status (in the background, the "New version"
+// dialog is printed)
 std::string
-checkOutputForVersion(const char* version)
+checkOutputForVersion(const char* version,
+                      const char* status = "Release")
 {
     const QByteArray file = QByteArray("# Natron version file\n"
                                        "File version: 1\n"
                                        "Software version: ") + version + "\n"
-                            "Development status: Release\n"
+                            "Development status: " + status + "\n"
                             "Build number: 1\n";
     AnsweringServer server( "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + QByteArray::number( file.size() ) +
                             "\r\nConnection: close\r\n\r\n" + file );
@@ -256,6 +257,16 @@ TEST(UpdateCheck, VersionFileIsRead)
     EXPECT_NE(std::string::npos, newer.find("New version") ) << newer;
     EXPECT_NE(std::string::npos, newer.find("99.0.0") ) << newer;
     EXPECT_EQ( std::string(), checkOutputForVersion("0.0.1") );
+}
+
+// the dialog links to the downloads: those of the site for a release, the page of the weekly builds for a snapshot
+TEST(UpdateCheck, DownloadLink)
+{
+    const std::string release = checkOutputForVersion("99.0.0", "Release");
+    EXPECT_NE(std::string::npos, release.find("<a href=\"https://natrongithub.github.io/#download\">") ) << release;
+    const std::string weekly = checkOutputForVersion("99.0.0", "Snapshot");
+    EXPECT_NE(std::string::npos,
+              weekly.find("<a href=\"https://github.com/NatronGitHub/Natron/releases/tag/natron-weekly\">") ) << weekly;
 }
 
 TEST(VersionFeed, Compare)

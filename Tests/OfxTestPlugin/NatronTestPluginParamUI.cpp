@@ -21,12 +21,15 @@
 //   "curvesPartial" (2 curves, the colour of the first one only: red) and "curvesSet" (1 curve, (0, 0.5, 1)).
 // - Custom parameters: "customPlain" (no interact) and "customInteract" (kOfxParamPropInteractV1, an interact that
 //   does nothing).
+// - In-viewer parameters: "viewerA", "viewerB" and "viewerC" (Double), listed in
+//   kNatronOfxImageEffectPropInViewerContextParamsOrder in the order viewerC, viewerA, viewerB.
 
 #include <cstring>
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
 #include <ofxInteract.h>
+#include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxParametricParam.h>
 #include <ofxProperty.h>
@@ -98,6 +101,22 @@ describeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetPointer(props, kOfxParamPropInteractV1, 0, (void*)&interactMain);
+    const char* const viewerParams[] = { "viewerA", "viewerB", "viewerC" };
+    for (const char * name : viewerParams) {
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, name, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+    }
+    // the viewer interface shows them in this order, not the order of their definitions
+    OfxPropertySetHandle effectProps;
+    stat = gEffectSuite->getPropertySet(effect, &effectProps);
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    const char* const viewerOrder[] = { "viewerC", "viewerA", "viewerB" };
+    for (int i = 0; i < 3; ++i) {
+        gPropSuite->propSetString(effectProps, kNatronOfxImageEffectPropInViewerContextParamsOrder, i, viewerOrder[i]);
+    }
 
     return kOfxStatOK;
 }

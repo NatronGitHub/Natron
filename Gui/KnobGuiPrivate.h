@@ -103,6 +103,9 @@ struct KnobGuiPrivate
     bool triggerNewLine;
     int spacingBetweenItems;
     bool widgetCreated;
+    // the row of the param is reserved in the layout (field and labelContainer), but its widgets are created only
+    // when it is first shown (see KnobGuiContainerHelper::createDeferredKnobWidgets())
+    bool widgetsDeferred;
     KnobGuiContainerI*  container;
     QMenu* copyRightClickMenu;
     QHBoxLayout* fieldLayout; //< the layout containing the widgets of the knob

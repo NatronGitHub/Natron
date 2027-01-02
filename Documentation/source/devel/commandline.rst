@@ -83,7 +83,7 @@ General options
 .. option:: --setting <name>=<value>
 
    Set the Natron setting (preference) *name* to *value*. The value is a Python expression, so
-   a string must be quoted, as in ``--setting enableOpenGLRendering='"enabled"'``; for a choice
+   a string must be quoted, as in ``--setting enableGPURendering='"enabled"'``; for a choice
    setting, the value may also be the index of the option. The names are the script names of the
    settings, as used by ``natron.getSettings().getParam(name)``. The option can be given several
    times. The settings are applied after the preferences are read and before the plug-ins are
@@ -147,9 +147,13 @@ General options
 
 .. option:: --opengl <enabled|disabled|foreground>
 
-   Select whether OpenGL rendering is used: ``enabled`` (if available), ``disabled`` (even if a
-   project enables GPU rendering), or ``foreground`` (only when not using NatronRenderer and when
-   rendering runs in the foreground). This is a shortcut for the ``enableOpenGLRendering`` setting.
+   Select whether the GPU renders, with any GPU API: ``enabled`` (if available), ``disabled`` (even
+   if a project enables GPU rendering), or ``foreground`` (only when not using NatronRenderer and
+   when rendering runs in the foreground). It is the same as ``--setting enableGPURendering``. To
+   choose the GPU APIs, set ``gpuAPIOrder`` too, as in
+   ``--opengl enabled --setting gpuAPIOrder='"OpenGL,CPU"'``, which renders with OpenGL only: the GPU
+   APIs are tried in this order, and those after ``CPU``, or not in the list, are not used
+   (see :ref:`gpu-api-order`).
 
 .. option:: --missing-plugins <fail|delete|placeholder>
 
@@ -174,15 +178,18 @@ General options
    the project to *filename* (a ``.ntp`` file, or a ``.py`` file for a Python project), without
    rendering. A node keeps its script name, label, position, colour and connections; its
    parameters are carried over by script name, with their values, animation, expressions and
-   links, unless the parameter is missing in the new version or has another type or number of
-   dimensions. A parameter left at its default gets the default of the new version. For each
-   node, the report lists the parameters that were not carried over, the new parameters (left
-   at their defaults), the parameters whose defaults changed, with both defaults, and the links,
-   expressions and inputs that could not be restored. PyPlugs are upgraded to the latest
-   installed version of the PyPlug. Read and Write nodes (choose their decoder or encoder again
-   in their *Decoder* or *Encoder* menu to get the latest version) and the multi-instance
-   trackers of Natron 2.0 are listed with the reason, and not upgraded; the nodes inside a
-   PyPlug are the PyPlug's, and are not listed. The project file
+   links, unless the parameter is missing in the new version or has another number of
+   dimensions, or another type that its values can't be converted to (integers and doubles
+   convert to each other, and so do a checkbox and a menu of two options). A parameter left at a
+   default that the new version changed keeps the old default, so that the node renders as before;
+   the other parameters left at their defaults get those of the new version. For each node, the
+   report lists the parameters that were not carried over, the parameters converted to another
+   type, the new parameters (left at their defaults), the parameters whose defaults changed, with
+   both defaults, and the links, expressions and inputs that could not be restored. PyPlugs are
+   upgraded to the latest installed version of the PyPlug. Read and Write nodes (choose their
+   decoder or encoder again in their *Decoder* or *Encoder* menu to get the latest version) and
+   the multi-instance trackers of Natron 2.0 are listed with the reason, and not upgraded; the
+   nodes inside a PyPlug are the PyPlug's, and are not listed. The project file
    that was loaded is not changed. This option needs NatronRenderer (or Natron in background
    mode), without :option:`-t`, and without the render options (:option:`-w`, :option:`-i`,
    :option:`-o`, :option:`--proxy-file`, :option:`--render-scale`, :option:`-s`, a frame range):

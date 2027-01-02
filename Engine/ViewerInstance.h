@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <array>
 #include <string>
 
 #include "Engine/OutputEffectInstance.h"
@@ -118,12 +119,19 @@ public:
     };
 
 
+    /**
+     * @brief Starts a request to render the input textureIndex and gives it its age. For a render of the current frame,
+     * call it when the render is requested, on the main thread, not when it starts: an image is then older than another
+     * one (see ViewerInstancePrivate::checkAgeNoUpdate()) if and only if it was requested before.
+     **/
+    AbortableRenderInfoPtr createRenderRequest(int textureIndex, bool canAbort);
+
     ViewerRenderRetCode getRenderViewerArgsAndCheckCache_public(SequenceTime time,
                                                                 bool isSequential,
                                                                 ViewIdx view,
                                                                 int textureIndex,
                                                                 U64 viewerHash,
-                                                                bool canAbort,
+                                                                const AbortableRenderInfoPtr& abortInfo,
                                                                 const NodePtr& rotoPaintNode,
                                                                 const RenderStatsPtr& stats,
                                                                 ViewerArgs* outArgs);
@@ -214,11 +222,20 @@ public:
                                                      U64 viewerHash,
                                                      const NodePtr& rotoPaintNode,
                                                      const RotoStrokeItemPtr& strokeItem,
+                                                     const AbortableRenderInfoPtr abortInfo[2],
                                                      const RenderStatsPtr& stats,
                                                      ViewerArgsPtr* argsA,
                                                      ViewerArgsPtr* argsB);
 
     void aboutToUpdateTextures();
+
+    /**
+     * @brief Whether the image of a render of the current frame must be dropped: a more recent request is already
+     * displayed, e.g. another frame, from the cache, and the image would replace it, and stay. An image that is not the
+     * last one requested is displayed otherwise, as feedback while the newer ones render. Not for a playback, which
+     * displays its images in order. Main thread only.
+     **/
+    bool isOlderThanDisplayed(const UpdateViewerParams& params) const;
 
     void updateViewer(UpdateViewerParamsPtr & frame);
 
@@ -233,6 +250,17 @@ public:
     void disconnectViewer();
 
     void disconnectTexture(int index, bool clearRod);
+
+    /**
+     * @brief The same after a render of the current frame that failed or is black, whose request of the input i has the
+     * age renderAges[i] (renderAge). The main thread does it, unless a more recent request of one of the inputs (of
+     * the input) is then displayed, or has failed. A request fails as soon as it is made for an input without an
+     * image, such as B without a wipe: disconnectViewerUnlessNewer() then does nothing if any more recent request
+     * exists, which displays its image or clears the viewer when it ends.
+     **/
+    void disconnectViewerUnlessNewer(const std::array<U64, 2>& renderAges);
+
+    void disconnectTextureUnlessNewer(int index, bool clearRod, U64 renderAge);
 
     int getLutType() const WARN_UNUSED_RETURN;
 
@@ -282,6 +310,28 @@ public:
     virtual void onInputChanged(int inputNb) OVERRIDE FINAL;
 
     void getActiveInputs(int & a, int &b) const;
+
+    /**
+     * @brief The input of the node that the viewer shows: what the viewer would show with this node disabled. The Dots
+     * between the viewer and the node are skipped. A Group is one node.
+     * @param textureIndex The input of the viewer: 0 for A, 1 for B
+     * @return NULL if the node has no input.
+     **/
+    EffectInstancePtr getInputOfViewedNode(int textureIndex) const;
+
+    /**
+     * @brief Renders, in the calling thread, a region of getInputOfViewedNode().
+     * @param textureIndex The input of the viewer: 0 for A, 1 for B
+     * @param roi In canonical coordinates
+     * @param plane The plane to render. For a color plane, the color plane of the input, whatever its components.
+     * @return NULL if the node has no input, or if the render fails.
+     **/
+    ImagePtr renderInputOfViewedNode(int textureIndex,
+                                     double time,
+                                     ViewIdx view,
+                                     unsigned int mipmapLevel,
+                                     const RectD& roi,
+                                     const ImagePlaneDesc& plane);
 
     void setInputA(int inputNb);
 

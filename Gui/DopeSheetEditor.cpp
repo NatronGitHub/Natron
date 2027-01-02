@@ -25,9 +25,11 @@
 
 #include "DopeSheetEditor.h"
 
+#include <algorithm> // max
 #include <stdexcept>
 
 #include <QHBoxLayout>
+#include <QTimer>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSplitter>
@@ -203,9 +205,20 @@ DopeSheetEditor::getHierarchyView() const
 void
 DopeSheetEditor::setTreeWidgetWidth(int width)
 {
+    // QSplitter::setSizes() shares the splitter in proportion to the sizes it gets: they must add up to its width.
+    // A splitter never shown (the editor in a tab not shown yet) has no width: the width is given when it is shown
+    // (showEvent()). A size of 0 would collapse the view, which then stays collapsed.
+    const QList<int> current = _imp->splitter->sizes();
+    int total = 0;
+    for (int i = 0; i < current.size(); ++i) {
+        total += current[i];
+    }
+    if (total <= 0) {
+        return;
+    }
     _imp->hierarchyView->setCanResizeOtherWidget(false);
     QList<int> sizes;
-    sizes << width << _imp->dopeSheetView->width();
+    sizes << width << std::max(1, total - width);
     _imp->splitter->setSizes(sizes);
     _imp->hierarchyView->setCanResizeOtherWidget(true);
 }
@@ -213,10 +226,9 @@ DopeSheetEditor::setTreeWidgetWidth(int width)
 int
 DopeSheetEditor::getTreeWidgetWidth() const
 {
-    QList<int> sizes = _imp->splitter->sizes();
-    assert(sizes.size() > 0);
+    const QList<int> sizes = _imp->splitter->sizes();
 
-    return sizes.front();
+    return sizes.empty() ? 0 : sizes.front();
 }
 
 void
@@ -264,6 +276,24 @@ DopeSheetEditor::keyPressEvent(QKeyEvent* e)
         handleUnCaughtKeyPressEvent(e);
         QWidget::keyPressEvent(e);
     }
+}
+
+void
+DopeSheetEditor::showEvent(QShowEvent* e)
+{
+    QWidget::showEvent(e);
+    // the layout of the tree, shown, must not give the other one its width first (the tree gives it no width until
+    // then)
+    _imp->hierarchyView->setCanResizeOtherWidget(false);
+    // with the sync on, the tree takes the width of the Curve Editor's, which it could not take while never shown; once
+    // the splitter has laid out its widgets (when the event loop runs again)
+    QTimer::singleShot(0, this, [this]() {
+        Gui* gui = getGui();
+        if ( gui && gui->isTripleSyncEnabled() ) {
+            gui->syncTreeWidgetWidths(true);
+        }
+        _imp->hierarchyView->setCanResizeOtherWidget(true);
+    });
 }
 
 void

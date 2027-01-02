@@ -59,13 +59,13 @@ public:
     // public constructors
 
     static FileSystemItemPtr create( const FileSystemModelPtr& model,
-                                                     bool isDir,
-                                                     const QString& filename,
-                                                     const QString& userFriendlySequenceName,
-                                                     const SequenceParsing::SequenceFromFilesPtr& sequence,
-                                                     const QDateTime& dateModified,
-                                                     quint64 size,
-                                                    const FileSystemItemPtr& parent = FileSystemItemPtr() );
+                                     bool isDir,
+                                     const QString& filename,
+                                     const QString& userFriendlySequenceName,
+                                     const SequenceParsing::SequenceFromFilesPtr& sequence,
+                                     const QDateTime& dateModified,
+                                     quint64 size,
+                                     const FileSystemItemPtr& parent = FileSystemItemPtr() );
 
     ~FileSystemItem();
 
@@ -119,7 +119,7 @@ public:
      * @param path The path of the directory/file that has been split by QDir::separator()
      **/
     FileSystemItemPtr matchPath(const QStringList& path,
-                                                int startIndex = 0) const;
+                                int startIndex = 0) const;
 
 
 private:
@@ -132,9 +132,9 @@ struct FileGathererThreadPrivate;
 class FileGathererThread
     : public QThread
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -148,7 +148,6 @@ public:
 
     void fetchDirectory(const FileSystemItemPtr& item);
 
-    bool isWorking() const;
 Q_SIGNALS:
 
     void directoryLoaded(QString);
@@ -193,9 +192,9 @@ class FileSystemModel
     : public QAbstractItemModel
     , public std::enable_shared_from_this<FileSystemModel>
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -224,6 +223,11 @@ public:
     FileSystemModel();
 
     void initialize(SortableViewI* view);
+
+    /// Stops the thread that lists the directories, and waits for it. The owner calls it on the main thread before
+    /// it lets go of the model: the thread holds the model while it lists a directory, and the destructor must not
+    /// run there (it would wait for that thread to stop).
+    void quitGatherer();
 
     ////////////////////////////////////// Overridden from QAbstractItemModel ///////////////////////////////
 
@@ -340,7 +344,7 @@ public:
 
     void resetCompletly(bool rebuild);
 
-    static bool filesListFromPattern(const std::string& pattern,  std::map<int,std::map<int,std::string> >* sequence);
+    static bool filesListFromPattern(const std::string& pattern,  std::map<int, std::map<int, std::string> >* sequence);
 
 
 public Q_SLOTS:

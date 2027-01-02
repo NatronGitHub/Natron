@@ -82,11 +82,7 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/RectDSerialization.h"
 #include "Engine/RectISerialization.h"
 #include "Engine/StandardPaths.h"
-
-
-// Don't forget to update glad.h and glad.c as well when updating these
-#define NATRON_OPENGL_VERSION_REQUIRED_MAJOR 2
-#define NATRON_OPENGL_VERSION_REQUIRED_MINOR 0
+#include "Engine/OpenGLStartup.h" // the viewer's OpenGL requirements
 
 BOOST_CLASS_EXPORT(NATRON_NAMESPACE::FrameParams)
 BOOST_CLASS_EXPORT(NATRON_NAMESPACE::ImageParams)
@@ -843,11 +839,13 @@ AppManagerPrivate::softwareOpenGLAdvice(const QString& natronDir)
     }
     if (installed) {
         return tr("To fix this, use the software OpenGL renderer that comes with %1 (much slower than a graphics card): "
-                  "run %1's Setup.exe again and select the \"OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)\" component.").arg(appName);
+                  "set the environment variable NATRON_OPENGL to \"software\", or run %1's Setup.exe again and select the "
+                  "\"OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)\" component.").arg(appName);
     }
 
     return tr("To fix this, use the software OpenGL renderer that comes with %1 (much slower than a graphics card): "
-              "copy %2 from the \"bin\\mesa\" folder of %1 to its \"bin\" folder.").arg( appName, dlls.join( QLatin1String(", ") ) );
+              "set the environment variable NATRON_OPENGL to \"software\", or copy %2 from the \"bin\\mesa\" folder of %1 to "
+              "its \"bin\" folder.").arg( appName, dlls.join( QLatin1String(", ") ) );
 }
 
 void
@@ -1088,11 +1086,10 @@ AppManagerPrivate::initGl()
     }
 
 
+    // (the same requirements as the probe of Natron.exe's OpenGL on Windows, OpenGLStartup.h)
     if ( !glLoaded ||
-        GLVersion.major < NATRON_OPENGL_VERSION_REQUIRED_MAJOR ||
-        (GLVersion.major == NATRON_OPENGL_VERSION_REQUIRED_MAJOR && GLVersion.minor < NATRON_OPENGL_VERSION_REQUIRED_MINOR) ||
-        !GLAD_GL_ARB_pixel_buffer_object ||
-        !GLAD_GL_ARB_vertex_buffer_object) {
+         !OpenGLStartup::meetsViewerRequirements(GLVersion.major, GLVersion.minor, GLAD_GL_ARB_vertex_buffer_object != 0,
+                                                 GLAD_GL_ARB_pixel_buffer_object != 0) ) {
 
         viewerReq.error = tr("Failed to load OpenGL.");
         addOpenGLRequirementsString(viewerReq.error, eOpenGLRequirementsTypeViewer);
@@ -1113,7 +1110,7 @@ AppManagerPrivate::probeOpenGLRendering()
     // the renderers without OpenGL 2.0, framebuffer objects or float textures are not listed
     // (OpenGL's backend of the GPU APIs, GPURender.h, on the pool)
     gpuBackends[static_cast<int>(GPUApi::OpenGL)].reset( new OpenGLBackend( renderingContextPool.get() ) );
-    const bool ok = gpuBackends[static_cast<int>(GPUApi::OpenGL)]->probe(&error);
+    const bool ok = probeGPUApi(*gpuBackends[static_cast<int>(GPUApi::OpenGL)], &error);
     QMutexLocker k(&openGLFunctionsMutex);
     OpenGLRequirementsData& renderingReq = glRequirements[eOpenGLRequirementsTypeRendering];
     renderingReq.hasRequirements = ok;
@@ -1123,7 +1120,6 @@ AppManagerPrivate::probeOpenGLRendering()
         // The reason names the requirements that the renderers don't meet.
         renderingReq.error = error.empty() ? tr("No usable OpenGL renderer was found.") :
                              tr("No usable OpenGL renderer: %1.").arg( QString::fromUtf8( error.c_str() ) );
-        qDebug() << "OpenGL rendering is disabled:" << renderingReq.error;
     }
 }
 
@@ -1138,10 +1134,7 @@ AppManagerPrivate::probeGPUApis()
         if (!backend) {
             continue; // not in this build, or not on this OS
         }
-        std::string why;
-        if ( !backend->probe(&why) ) {
-            qDebug() << gpuApiName(api) << "rendering is disabled:" << why.c_str();
-        }
+        probeGPUApi(*backend, nullptr);
         gpuBackends[static_cast<int>(api)] = std::move(backend);
     }
 }

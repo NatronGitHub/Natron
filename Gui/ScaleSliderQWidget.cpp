@@ -90,7 +90,7 @@ struct ScaleSliderQWidgetPrivate
                               ScaleSliderQWidget::DataTypeEnum dataType,
                               ScaleTypeEnum type)
         : gui(gui)
-        , zoomCtx( (max-min) * 1e-8, (max-min) * 1e8 )
+        , zoomCtx(1., 1.)
         , oldClick()
         , minimum(min)
         , maximum(max)
@@ -114,6 +114,15 @@ struct ScaleSliderQWidgetPrivate
     {
         font.setPointSize( (font.pointSize() * NATRON_FONT_SIZE_10) / NATRON_FONT_SIZE_13 );
         assert( std::isfinite(minimum) && std::isfinite(maximum) && std::isfinite(initialPos) );
+        updateZoomLimits();
+    }
+
+    // The zoom limits follow the range: a slider can be created with an empty one (min == max), and get another later
+    void updateZoomLimits()
+    {
+        const double range = maximum > minimum ? maximum - minimum : 1.;
+
+        zoomCtx.setZoomLimits(range * 1e-8, range * 1e8);
     }
 };
 
@@ -403,6 +412,7 @@ ScaleSliderQWidget::setMinimumAndMaximum(double min,
     assert(std::isfinite(min) && std::isfinite(max) && min < max);
     _imp->minimum = min;
     _imp->maximum = max;
+    _imp->updateZoomLimits();
     if (_imp->minimum < _imp->maximum) {
         centerOn(_imp->minimum, _imp->maximum);
     }

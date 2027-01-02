@@ -7,8 +7,7 @@ import NatronGuiTest
 from natrontest import *
 
 ROTO = "fr.inria.built-in.Roto"
-require_plugin(GENERATOR)
-require_plugin("net.sf.openfx.RotoPlugin")
+require_plugin(GENERATOR, "net.sf.openfx.RotoPlugin")
 
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)
@@ -16,6 +15,7 @@ roto = app.createNode(ROTO)
 roto.connectInput(0, gen)
 viewer.connectInput(0, roto)
 open_settings_panel(roto)
+give_viewer_room()  # room for the image and the overlays on a small screen
 fit_viewer()
 context = roto.getRotoContext()
 panel = roto.getScriptName()
@@ -121,3 +121,14 @@ check_soft(displayed_red(*NEAR), "the feather after the undo of Remove Feather")
 redo("Viewer1")
 check_no_feather_points(shape, "the redo of Remove Feather")
 check(displayed_red(*NEAR) == outside, "the feather is still rendered after the redo of Remove Feather")
+
+# the same with all the points of the shape selected (Ctrl+A), not the shape: its undo used to leave the feather removed
+undo("Viewer1")
+NatronGuiTest.sendKey("Viewer1", "Ctrl+A")
+wait_idle()
+NatronGuiTest.sendKey("Viewer1", "Shift+E")
+wait_idle()
+check_no_feather_points(shape, "Remove Feather with all the points selected")
+undo("Viewer1")
+check_close(feather_offsets(shape)[index][0], 40.0, TOL, "the feather point x after the undo, all the points selected")
+check_soft(displayed_red(*NEAR), "the feather after the undo, all the points selected")

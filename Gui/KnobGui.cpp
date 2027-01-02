@@ -87,11 +87,21 @@ KnobGui::initialize()
         QObject::connect( handler, SIGNAL(knobSlaved(int,bool)), this, SLOT(onKnobSlavedChanged(int,bool)) );
         QObject::connect( handler, SIGNAL(animationAboutToBeRemoved(ViewSpec,int)), this, SLOT(onInternalAnimationAboutToBeRemoved(ViewSpec,int)) );
         QObject::connect( handler, SIGNAL(animationRemoved(ViewSpec,int)), this, SLOT(onInternalAnimationRemoved()) );
-        QObject::connect( handler, SIGNAL(setValueWithUndoStack(Variant,ViewSpec,int)), this, SLOT(onSetValueUsingUndoStack(Variant,ViewSpec,int)) );
         QObject::connect( handler, SIGNAL(dirty(bool)), this, SLOT(onSetDirty(bool)) );
         QObject::connect( handler, SIGNAL(animationLevelChanged(ViewSpec,int)), this, SLOT(onAnimationLevelChanged(ViewSpec,int)) );
-        QObject::connect( handler, SIGNAL(appendParamEditChange(int,Variant,ViewSpec,int,double,bool,bool)), this,
-                          SLOT(onAppendParamEditChanged(int,Variant,ViewSpec,int,double,bool,bool)) );
+        // The plug-in's changes that go through the undo stack make one undo command, pushed by the KnobGui of the
+        // settings panel: the knob's getKnobGuiPointer(), which Knob<T>::setValue(), Knob<T>::setValueAtTime() and
+        // KnobHelper::appendKeyDeletionToEditBlock() check before they take that path. Otherwise the KnobGui of a
+        // parameter also shown in the viewer's toolbar would push a second one for each change: an edit block would
+        // make two undo steps, the second listing the parameter twice, and an overlay's setValue twice as many steps.
+        if (!_imp->isInViewerUIKnob) {
+            QObject::connect( handler, SIGNAL(setValueWithUndoStack(Variant,ViewSpec,int)), this,
+                              SLOT(onSetValueUsingUndoStack(Variant,ViewSpec,int)) );
+            QObject::connect( handler, SIGNAL(appendParamEditChange(int,Variant,ViewSpec,int,double,bool,bool)), this,
+                              SLOT(onAppendParamEditChanged(int,Variant,ViewSpec,int,double,bool,bool)) );
+            QObject::connect( handler, SIGNAL(appendParamEditKeyDeleted(ViewSpec,int,double,bool,bool)), this,
+                              SLOT(onAppendParamEditKeyDeleted(ViewSpec,int,double,bool,bool)) );
+        }
         QObject::connect( handler, SIGNAL(frozenChanged(bool)), this, SLOT(onFrozenChanged(bool)) );
         QObject::connect( handler, SIGNAL(helpChanged()), this, SLOT(onHelpChanged()) );
         QObject::connect( handler, SIGNAL(expressionChanged(int)), this, SLOT(onExprChanged(int)) );
@@ -145,6 +155,8 @@ KnobGui::removeGui()
         }
     }
     removeSpecificGui();
+    // widgetsDeferred stays set: the slots that it guards must still not reach the widgets that were never made, and
+    // show() makes none once the reserved row is deleted (guiRemoved)
     _imp->guiRemoved = true;
 }
 
@@ -152,6 +164,12 @@ void
 KnobGui::setGuiRemoved()
 {
     _imp->guiRemoved = true;
+}
+
+bool
+KnobGui::isGuiRemoved() const
+{
+    return _imp->guiRemoved;
 }
 
 Gui*
@@ -189,6 +207,8 @@ KnobGui::createGUI(QWidget* fieldContainer,
                    const std::vector<KnobIPtr> & knobsOnSameLine)
 {
     _imp->guiRemoved = false;
+    const bool wasDeferred = _imp->widgetsDeferred;
+    _imp->widgetsDeferred = false;
     KnobIPtr knob = getKnob();
 
     _imp->fieldLayout = layout;
@@ -281,12 +301,22 @@ KnobGui::createGUI(QWidget* fieldContainer,
             onAnimationLevelChanged(ViewSpec::all(), i);
            }*/
     }
+
+    if (wasDeferred) {
+        // what the param was told while its row was reserved and that createWidget() doesn't read from it
+        refreshKnobWarningIndicatorVisibility();
+        if ( isGuiFrozenForPlayback() ) {
+            onFrozenChanged(true);
+        }
+    }
 } // KnobGui::createGUI
 
 void
 KnobGui::updateGuiInternal(int dimension)
 {
-    if (!_imp->customInteract) {
+    if (_imp->widgetsDeferred) {
+        // no widgets to update; createGUI() reads the current state
+    } else if (!_imp->customInteract) {
         updateGUI(dimension);
     } else {
         _imp->customInteract->update();
@@ -320,7 +350,7 @@ KnobGui::enableRightClickMenu(QWidget* widget,
 bool
 KnobGui::isRightClickMenu(const QWidget* popup) const
 {
-    for (const QWidget* w = popup; w; w = w->parentWidget()) {
+    for (const QWidget * w = popup; w; w = w->parentWidget()) {
         if (w == _imp->copyRightClickMenu) {
             return true;
         }
@@ -851,9 +881,9 @@ KnobGui::createDuplicateOnNode(EffectInstance* effect,
             std::string expr = knob->getExpression(i);
             if ( !expr.empty() ) {
                 StandardButtonEnum rep = Dialogs::questionDialog( tr("Expression").toStdString(), tr("This operation will create "
-                                                                                                     "an expression link between this parameter and the new parameter on the group"
-                                                                                                     " which will wipe the current expression(s).\n"
-                                                                                                     "Continue anyway?").toStdString(), false,
+                                                                     "an expression link between this parameter and the new parameter on the group"
+                                                                     " which will wipe the current expression(s).\n"
+                                                                     "Continue anyway?").toStdString(), false,
                                                                   StandardButtons(eStandardButtonOk | eStandardButtonCancel) );
                 if (rep != eStandardButtonYes) {
                     return KnobIPtr();

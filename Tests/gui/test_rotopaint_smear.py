@@ -10,8 +10,7 @@ CONSTANT = "net.sf.openfx.ConstantPlugin"
 RECTANGLE = "net.sf.openfx.Rectangle"
 # the background and the strokes are made of openfx-misc nodes (RotoDrawableItem::createNodes()); X selects the Blur
 # tool first, whose stroke needs CImgBlur (#2457)
-for plugin in (CONSTANT, RECTANGLE, "net.sf.openfx.MergePlugin", "net.sf.openfx.RotoPlugin", "net.sf.cimg.CImgBlur"):
-    require_plugin(plugin)
+require_plugin(CONSTANT, RECTANGLE, "net.sf.openfx.MergePlugin", "net.sf.openfx.RotoPlugin", "net.sf.cimg.CImgBlur")
 
 viewer = viewer_node(app)
 dark = app.createNode(CONSTANT)
@@ -27,6 +26,7 @@ roto = app.createNode(ROTOPAINT)
 roto.connectInput(0, bright)
 viewer.connectInput(0, roto)
 open_settings_panel(roto)
+give_viewer_room()  # room for the smear across the edge on a small screen
 fit_viewer()
 context = roto.getRotoContext()
 DARK = srgb8(0.1)

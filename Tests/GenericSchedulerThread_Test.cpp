@@ -918,16 +918,21 @@ TEST(GenericSchedulerThread, QuitWithoutRestartsDuringPendingQuitForbidsRestarts
 // refused, or the thread starts and the quit stops it. Before, the quit could find the thread not yet started, forbid
 // the restarts, and the thread then started with the task and ran on, idle, with nothing asked to quit it: a wait for
 // it never ended. The window is short: this repeats the race, the quit a little later each time, until a thread is
-// still running 10 s after both calls returned.
+// still running 10 s after both calls returned. Under valgrind, which runs one thread at a time, the starter yields
+// while it waits for the go: a starter that spun until the go used up whole time slices.
 TEST(GenericSchedulerThread, QuitWithoutRestartsDuringStartLeavesNoThreadRunning)
 {
+    const bool yieldToMain = NatronTest::runningOnValgrind();
     int runningOn = 0;
     for (int i = 0; i < 2000; ++i) {
         std::unique_ptr<QuickThread> thread(new QuickThread);
         QuickThread* t = thread.get();
         std::atomic<bool> go{false};
-        std::thread starter([t, &go]() {
+        std::thread starter([t, &go, yieldToMain]() {
             while (!go) {
+                if (yieldToMain) {
+                    std::this_thread::yield();
+                }
             }
             t->startTask( std::make_shared<GenericThreadStartArgs>() );
         });

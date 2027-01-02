@@ -18,7 +18,8 @@
 
 // What the host shows of the parameters of an OpenFX plug-in (net.natron.test.ParamUI,
 // Tests/OfxTestPlugin/NatronTestPluginParamUI.cpp): the colours of the curves of a parametric parameter, and the
-// custom parameters with and without an interact.
+// custom parameters with and without an interact; the parameters of its viewer interface, and the viewer shortcuts
+// that plug-ins declare for their parameters (Tests/OfxTestPlugin/NatronTestPluginViewerShortcuts.cpp).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -45,11 +46,16 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/Plugin.h"
+#include "Engine/PluginActionShortcut.h"
 #include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
 
 #define kNatronTestPluginParamUI "net.natron.test.ParamUI"
+// Tests/OfxTestPlugin/NatronTestPluginViewerShortcuts.cpp
+#define kNatronTestPluginViewerShortcutsOld "net.natron.test.ViewerShortcutsOld"
+#define kNatronTestPluginViewerShortcutsNew "net.natron.test.ViewerShortcutsNew"
 
 NATRON_NAMESPACE_USING
 
@@ -210,4 +216,95 @@ TEST(OfxParamUI, CustomParamStateNotRestored)
     EXPECT_FALSE( withInteract->getIsSecret() );
     EXPECT_TRUE( withInteract->isEnabled(0) );
     EXPECT_TRUE( plain->getIsSecret() );
+}
+
+// The parameters that a plug-in lists in kNatronOfxImageEffectPropInViewerContextParamsOrder are shown in the viewer
+// interface in that order ("the host will create the parameters in the viewer interface in this order", ofxNatron.h).
+// The host read the first name of the list for each of its items, so that the viewer showed the first parameter as
+// many times as the list has names.
+TEST(OfxParamUI, InViewerParamsOrder)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParamUI }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginParamUI);
+    ASSERT_TRUE( bool(node) );
+    std::vector<std::string> names;
+    for (const KnobIPtr& knob : node->getEffectInstance()->getViewerUIKnobs()) {
+        names.push_back( knob ? knob->getName() : std::string("(null)") );
+    }
+    const std::vector<std::string> expected = { "viewerC", "viewerA", "viewerB" };
+    EXPECT_EQ(expected, names);
+}
+
+// The viewer shortcuts that a plug-in declares for its parameters (kNatronOfxImageEffectPropInViewerContextDefaultShortcuts,
+// ofxNatron.h), in the two forms of openfx's Support library: before NatronGitHub/openfx#647, without the keypad
+// property and with the modifiers as bit masks; since, with the keypad property and the modifiers as 0 or 1. Natron
+// dropped all the shortcuts of the old form ("Invalid dimension setup"), and of both forms when the parameters are
+// defined in kOfxImageEffectActionDescribeInContext, as they usually are (the base descriptor has none): a shortcut
+// is now labelled with its parameter's name then. The key symbol is kept as declared (kp5: kOfxKey_KP_5).
+TEST(OfxParamUI, ViewerShortcutsBothForms)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginViewerShortcutsOld, kNatronTestPluginViewerShortcutsNew }) ) {
+        return;
+    }
+    struct Expected
+    {
+        const char* id;
+        Key key;
+        KeyboardModifiers modifiers;
+    };
+    struct Case
+    {
+        const char* plugin;
+        Expected shortcuts[3];
+    };
+    const Case cases[] = {
+        {   kNatronTestPluginViewerShortcutsOld,
+            {   { "nudge", Key_4, KeyboardModifiers(eKeyboardModifierShift) },
+                { "tool", Key_J, KeyboardModifiers(eKeyboardModifierControl) },
+                { "kp5", Key_KP_5, KeyboardModifiers(eKeyboardModifierNone) }
+            }
+        },
+        {   kNatronTestPluginViewerShortcutsNew,
+            {   { "nudge", Key_4, KeyboardModifiers(eKeyboardModifierKeypad) },
+                { "tool", Key_J, KeyboardModifiers(eKeyboardModifierControl) },
+                { "kp5", Key_KP_5, KeyboardModifiers(eKeyboardModifierNone) }
+            }
+        },
+    };
+    for (const Case& c : cases) {
+        Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(c.plugin), -1, -1, false);
+        ASSERT_TRUE(plugin != nullptr) << c.plugin;
+        const std::list<PluginActionShortcut>& shortcuts = plugin->getShortcuts();
+        ASSERT_EQ( 3u, shortcuts.size() ) << c.plugin;
+        std::list<PluginActionShortcut>::const_iterator it = shortcuts.begin();
+        for (const Expected& e : c.shortcuts) {
+            EXPECT_EQ(e.id, it->actionID) << c.plugin;
+            EXPECT_EQ(e.id, it->actionLabel) << c.plugin << " " << e.id;
+            EXPECT_EQ(e.key, it->key) << c.plugin << " " << e.id;
+            EXPECT_EQ( (int)e.modifiers, (int)it->modifiers ) << c.plugin << " " << e.id;
+            ++it;
+        }
+    }
+}
+
+// "PushButton parameters, Boolean Parameters with property kNatronOfxBooleanParamPropIsToggableButton, and Group
+// parameters with the property kNatronOfxParamPropInViewerContextIsInToolbar can have shortcuts" (ofxNatron.h): the
+// parameters with kNatronOfxParamPropInViewerContextCanHaveShortcut get their viewer shortcut. Natron read the property
+// for the toggable boolean buttons only, so that a plain push button never fired its shortcut.
+TEST(OfxParamUI, ViewerShortcutParams)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginViewerShortcutsNew }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginViewerShortcutsNew);
+    ASSERT_TRUE( bool(node) );
+    for (const char * name : { "nudge", "tool", "kp5" }) {
+        KnobIPtr knob = node->getKnobByName(name);
+        ASSERT_TRUE( bool(knob) ) << name;
+        EXPECT_TRUE( knob->getInViewerContextHasShortcut() ) << name;
+    }
 }

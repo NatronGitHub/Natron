@@ -41,6 +41,7 @@
 #include <QMutex>
 #include <QWaitCondition>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QString>
 #include <QStringList>
 #include <QThreadPool>
@@ -2604,6 +2605,36 @@ findSequentialOnlyNodesUpstream(const NodePtr& node,
     return isAffected;
 }
 
+// Adds to names, once each, node and the nodes upstream of it (through the inputs that Node::getInput() follows, into
+// groups) that are not disabled and whose plug-in rendered unlicensed (Node::setRenderedUnlicensed()), as "Script name
+// (Plug-in label)"; the reader of a Read node and the writer of a Write node count as theirs. Every input is followed,
+// rendered or not (e.g. the inputs of a Switch that are not selected): the warning says "may". visited: the nodes seen
+// (the graph may have diamonds).
+static void
+findUnlicensedNodesUpstream(const NodePtr& node,
+                            std::set<const Node*>& visited,
+                            QStringList& names)
+{
+    if ( !node || !visited.insert( node.get() ).second ) {
+        return;
+    }
+    const NodePtr embedded = node->getEmbeddedPluginNode();
+    const NodePtr rendered = embedded ? embedded : node;
+    // a disabled node is not rendered (it is the identity of an input, as in findSequentialOnlyNodesUpstream()): its
+    // inputs are
+    if ( !node->isNodeDisabled() && ( node->hasRenderedUnlicensed() || rendered->hasRenderedUnlicensed() ) ) {
+        names.push_back( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) + QString::fromUtf8(" (") +
+                         QString::fromUtf8( rendered->getPluginLabel().c_str() ) + QLatin1Char(')') );
+    }
+    const int nInputs = node->getNInputs();
+    for (int i = 0; i < nInputs; ++i) {
+        NodePtr input = node->getInput(i);
+        if ( input && input->isActivated() ) {
+            findUnlicensedNodesUpstream(input, visited, names);
+        }
+    }
+}
+
 FrameOrderRenderPtr
 DefaultScheduler::createFrameOrderRender() const
 {
@@ -2671,6 +2702,9 @@ DefaultScheduler::aboutToStartRender()
 {
     OutputSchedulerThreadStartArgsPtr args = getCurrentRunArgs();
     OutputEffectInstancePtr effect = _effect.lock();
+
+    // before this render can post a message on the node
+    clearUnlicensedWarning();
 
     {
         QMutexLocker k(&_currentTimeMutex);
@@ -2741,6 +2775,64 @@ DefaultScheduler::aboutToStartRender()
 } // DefaultScheduler::aboutToStartRender
 
 void
+DefaultScheduler::warnIfUnlicensedPluginsRendered()
+{
+    // Once per render to disk (a Write node or a DiskCache node, from the GUI, app.render() or NatronRenderer): the
+    // nodes upstream whose plug-in returned kOfxStatUnlicensed from a render action, which Natron calls with
+    // kOfxImageEffectPropBehaviourWhenUnlicensed set to kOfxUnlicensedContinue: they rendered, "typically watermarked
+    // or a placeholder" (ofxImageEffect.h, OFX after 1.5.1). Also for an aborted render, whose first frames were
+    // written. It goes to the error log, which prints it on stderr in background mode (NatronRenderer, and the render
+    // process of "Render in a separate process", whose stderr is in its process log); in the GUI, it is also the
+    // persistent warning of the output node, unless the render left another message there (the reason of a failure),
+    // until the next render to disk of the node starts (clearUnlicensedWarning()).
+    OutputEffectInstancePtr effect = _effect.lock();
+    if (!effect) {
+        return;
+    }
+    const NodePtr output = effect->getNode();
+    std::set<const Node*> visited;
+    QStringList names;
+    findUnlicensedNodesUpstream(output, visited, names);
+    if ( names.isEmpty() ) {
+        return;
+    }
+    const QString warning = tr("These plug-ins are not licensed: %1. The rendered frames may be degraded or watermarked.")
+                            .arg( names.join( QString::fromUtf8(", ") ) );
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( output->getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), warning );
+    // (in background mode, a persistent message is only printed: the log entry was)
+    if ( !appPTR->isBackground() && ( !output->hasAnyPersistentMessage() || hasUnlicensedWarning(*output) ) ) {
+        output->setPersistentMessage( eMessageTypeWarning, warning.toStdString() );
+        _unlicensedWarning = warning;
+    }
+}
+
+bool
+DefaultScheduler::hasUnlicensedWarning(const Node& output) const
+{
+    if ( _unlicensedWarning.isEmpty() ) {
+        return false;
+    }
+    QString message;
+    int type = eMessageTypeInfo;
+    output.getPersistentMessage(&message, &type, false);
+
+    return (type == eMessageTypeWarning) && (message == _unlicensedWarning);
+}
+
+void
+DefaultScheduler::clearUnlicensedWarning()
+{
+    // the warning of the last render, unless another message replaced it since: while it is there, the encoder of a
+    // Write node would post no message of its own (it posts one only when the node has none)
+    OutputEffectInstancePtr effect = _effect.lock();
+    const NodePtr output = effect ? effect->getNode() : NodePtr();
+    if ( output && hasUnlicensedWarning(*output) ) {
+        output->clearPersistentMessage(false);
+    }
+    _unlicensedWarning.clear();
+}
+
+void
 DefaultScheduler::onRenderStopped(bool aborted)
 {
     OutputEffectInstancePtr effect = _effect.lock();
@@ -2754,6 +2846,8 @@ DefaultScheduler::onRenderStopped(bool aborted)
         QString longText = QString::fromUtf8( effect->getScriptName_mt_safe().c_str() ) + tr(" ==> Rendering finished");
         appPTR->writeToOutputPipe(longText, QString::fromUtf8(kRenderingFinishedStringShort), true);
     }
+
+    warnIfUnlicensedPluginsRendered();
 
     // The values that afterRender sets are held too, after those set during the render, so they win (endRender())
     bool nameOnly = false;
@@ -2965,7 +3059,7 @@ private:
 
         for (int i = 0; i < 2; ++i) {
             args[i] = std::make_shared<ViewerArgs>();
-            status[i] = viewer->getRenderViewerArgsAndCheckCache_public( time, true, view, i, viewerHash, true, NodePtr(), stats, args[i].get() );
+            status[i] = viewer->getRenderViewerArgsAndCheckCache_public( time, true, view, i, viewerHash, viewer->createRenderRequest(i, true), NodePtr(), stats, args[i].get() );
             clearTexture[i] = status[i] == ViewerInstance::eViewerRenderRetCodeFail || status[i] == ViewerInstance::eViewerRenderRetCodeBlack;
             if (status[i] == ViewerInstance::eViewerRenderRetCodeFail) {
                 //Just clear the viewer, nothing to do
@@ -3206,21 +3300,19 @@ RenderEngine::onCurrentFrameRenderRequestPosted()
     assert( QThread::currentThread() == qApp->thread() );
 
     //Okay we are at the end of the event loop, concatenate all similar events
+    // Each request leaves the queue before its render: RotoContext::evaluateNeatStrokeRender() also calls this function,
+    // and must not find the request being rendered here, if the render serves events (a plug-in's message dialog).
     RenderEnginePrivate::RefreshRequest r;
     bool rSet = false;
     while ( !_imp->refreshQueue.empty() ) {
-        const RenderEnginePrivate::RefreshRequest& queueBegin = _imp->refreshQueue.front();
-        if (!rSet) {
-            rSet = true;
-        } else {
-            if ( (queueBegin.enableAbort == r.enableAbort) && (queueBegin.enableStats == r.enableStats) ) {
-                _imp->refreshQueue.pop_front();
-                continue;
-            }
-        }
-        r = queueBegin;
-        renderCurrentFrameInternal(r.enableStats, r.enableAbort);
+        const RenderEnginePrivate::RefreshRequest next = _imp->refreshQueue.front();
         _imp->refreshQueue.pop_front();
+        if ( rSet && (next.enableAbort == r.enableAbort) && (next.enableStats == r.enableStats) ) {
+            continue;
+        }
+        rSet = true;
+        r = next;
+        renderCurrentFrameInternal(r.enableStats, r.enableAbort);
     }
 }
 
@@ -3626,6 +3718,7 @@ public:
     NodePtr isRotoPaintRequest;
     RotoStrokeItemWPtr strokeItem;
     ViewerArgsPtr args[2];
+    AbortableRenderInfoPtr abortInfo[2]; // the request of each input, which has its age
     bool isRotoNeatRender;
 
     CurrentFrameFunctorArgs()
@@ -3641,6 +3734,7 @@ public:
         , isRotoPaintRequest()
         , strokeItem()
         , args()
+        , abortInfo()
         , isRotoNeatRender(false)
     {
     }
@@ -3667,6 +3761,7 @@ public:
         , isRotoPaintRequest(isRotoPaintRequest)
         , strokeItem(strokeItem)
         , args()
+        , abortInfo()
         , isRotoNeatRender(isRotoNeatRender)
     {
         if (isRotoPaintRequest && isRotoNeatRender) {
@@ -3809,7 +3904,7 @@ public:
                 stat = _args->viewer->renderViewer(_args->view, QThread::currentThread() == qApp->thread(), false, _args->viewerHash, _args->canAbort,
                                                    NodePtr(), true, _args->args, _args->request, _args->stats);
             } else {
-                stat = _args->viewer->getViewerArgsAndRenderViewer(_args->time, _args->canAbort, _args->view, _args->viewerHash, _args->isRotoPaintRequest, _args->strokeItem.lock(), _args->stats, &_args->args[0], &_args->args[1]);
+                stat = _args->viewer->getViewerArgsAndRenderViewer(_args->time, _args->canAbort, _args->view, _args->viewerHash, _args->isRotoPaintRequest, _args->strokeItem.lock(), _args->abortInfo, _args->stats, &_args->args[0], &_args->args[1]);
             }
         } catch (...) {
             stat = ViewerInstance::eViewerRenderRetCodeFail;
@@ -3818,7 +3913,7 @@ public:
         if (stat == ViewerInstance::eViewerRenderRetCodeFail) {
             ///Don't report any error message otherwise we will flood the viewer with irrelevant messages such as
             ///"Render failed", instead we let the plug-in that failed post an error message which will be more helpful.
-            _args->viewer->disconnectViewer();
+            _args->viewer->disconnectViewerUnlessNewer({ { _args->abortInfo[0]->getRenderAge(), _args->abortInfo[1]->getRenderAge() } });
             ret.clear();
         } else {
             for (int i = 0; i < 2; ++i) {
@@ -4021,16 +4116,17 @@ ViewerCurrentFrameRequestSchedulerPrivate::processProducedFrame(const RenderStat
 {
     assert( QThread::currentThread() == qApp->thread() );
 
-    if ( !frames.empty() ) {
-        viewer->aboutToUpdateTextures();
-    }
-
-    //bool hasDoneSomething = false;
+    bool isFirst = true;
     for (BufferableObjectPtrList::const_iterator it2 = frames.begin(); it2 != frames.end(); ++it2) {
         assert(*it2);
         UpdateViewerParamsPtr params = std::dynamic_pointer_cast<UpdateViewerParams>(*it2);
         assert(params);
-        if ( params && (params->tiles.size() >= 1) ) {
+        if ( params && (params->tiles.size() >= 1) && !viewer->isOlderThanDisplayed(*params) ) {
+            if (isFirst) {
+                // not for an image that is dropped: the partial rectangles displayed stay (a tracking)
+                viewer->aboutToUpdateTextures();
+                isFirst = false;
+            }
             if (stats) {
                 double timeSpent;
                 std::map<NodePtr, NodeRenderStats > ret = stats->getStats(&timeSpent);
@@ -4131,6 +4227,11 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
     }
 
     ViewerArgsPtr args[2];
+    // Here for the previews of a paint stroke too, although they get their arguments when they start: one that starts
+    // after the neat render of the stroke was requested is older than it
+    const AbortableRenderInfoPtr abortInfo[2] = {
+        _imp->viewer->createRenderRequest(0, canAbort), _imp->viewer->createRenderRequest(1, canAbort)
+    };
     if (!rotoPaintNode || isRotoNeatRender) {
         bool clearTexture[2] = {false, false};
 
@@ -4139,7 +4240,7 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
             // without the roto paint node, as RenderCurrentFrameFunctorRunnable renders these (a neat render too): with
             // it, the arguments would be made for a render without the texture cache, and renderViewer_internal(),
             // which uses the texture cache, would get no tile size
-            status[i] = _imp->viewer->getRenderViewerArgsAndCheckCache_public( frame, false, view, i, viewerHash, canAbort, NodePtr(), stats, args[i].get() );
+            status[i] = _imp->viewer->getRenderViewerArgsAndCheckCache_public( frame, false, view, i, viewerHash, abortInfo[i], NodePtr(), stats, args[i].get() );
 
             clearTexture[i] = status[i] == ViewerInstance::eViewerRenderRetCodeFail || status[i] == ViewerInstance::eViewerRenderRetCodeBlack;
             if (clearTexture[i] || args[i]->params->isViewerPaused) {
@@ -4213,8 +4314,10 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
                                                                                                          rotoPaintNode,
                                                                                                          curStroke,
                                                                                                          isRotoNeatRender);
-    functorArgs->args[0] = args[0];
-    functorArgs->args[1] = args[1];
+    for (int i = 0; i < 2; ++i) {
+        functorArgs->args[i] = args[i];
+        functorArgs->abortInfo[i] = abortInfo[i];
+    }
 
     if (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) {
         // Multi-threading off: the frame renders here, on the main thread, which holds the Python GIL when a script

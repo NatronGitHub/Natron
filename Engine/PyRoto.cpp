@@ -664,25 +664,11 @@ BezierCurve::setKeyframeInterpolation(double time,
     if ( raiseIfItemDeleted(_bezier) ) {
         return {};
     }
-    // as the Curve Editor (Bezier::setKeyFrameInterpolation(), which takes an index and only sets the internal
-    // curves), also on the GUI curves, which the Curve Editor and getKeyframes() read
-    const std::list<BezierCPPtr> cps = _bezier->getControlPoints_mt_safe();
-    const std::list<BezierCPPtr> fps = _bezier->getFeatherPoints_mt_safe();
-
-    if ( cps.empty() || (cps.front()->getKeyFrameIndex(false, time) < 0) ) {
+    const int index = _bezier->getKeyFrameIndex(time);
+    if (index < 0) {
         return false;
     }
-    for (const std::list<BezierCPPtr>* points : { &cps, &fps }) {
-        for (std::list<BezierCPPtr>::const_iterator it = points->begin(); it != points->end(); ++it) {
-            for (bool useGuiCurves : { false, true }) {
-                const int index = (*it)->getKeyFrameIndex(useGuiCurves, time);
-                if (index >= 0) {
-                    (*it)->setKeyFrameInterpolation(useGuiCurves, interpolation, index);
-                }
-            }
-        }
-    }
-    _bezier->incrementNodesAge();
+    _bezier->setKeyFrameInterpolation(interpolation, index);
 
     return true;
 }

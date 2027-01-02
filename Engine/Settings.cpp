@@ -30,6 +30,7 @@
 #include <cassert>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <stdexcept>
 
 #include <QDateTime>
@@ -45,6 +46,7 @@
 #include <tchar.h>
 #endif
 
+#include "Global/ProcInfo.h"
 #include "Global/StrUtils.h"
 
 #include "Engine/AppManager.h"
@@ -167,23 +169,26 @@ stdOFXPluginsLocationDocText()
 // Natron) inherits both: while OCIO is the value that Natron set, it is not an override, and that process uses the
 // configuration of the project it opens. A script that sets OCIO to another value for the process it starts makes it an
 // override. A render process gets the OCIO of its parent as an override (setOcioOfRenderProcess()). Both are "="
-// followed by the value (never empty: on Windows, an empty value unsets a variable).
+// followed by the value (never empty: on Windows, an empty value unsets a variable). On Windows, they are read and
+// written in the wide environment (qEnvironmentVariable(), ProcInfo::putenv_wrapper()), which OpenColorIO, the plug-ins
+// and the child processes read: qgetenv() and qputenv() would give the path in the ANSI code page, which changes a
+// character that is not ASCII, e.g. in a user folder's name.
 #define NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME "NATRON_OCIO_AT_STARTUP"
 #define NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME "NATRON_OCIO_SET_BY_NATRON"
 // *inherited: whether the value is the one of the process that started this one
 static QString
 ocioEnvAtStartup(bool* inherited)
 {
-    const QByteArray env = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
-    const QByteArray recorded = qgetenv(NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME);
-    const QByteArray setByNatron = qgetenv(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME);
-    *inherited = recorded.startsWith('=') && setByNatron.startsWith('=') && (setByNatron.mid(1) == env);
+    const QString env = qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
+    const QString recorded = qEnvironmentVariable(NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME);
+    const QString setByNatron = qEnvironmentVariable(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME);
+    *inherited = recorded.startsWith( QLatin1Char('=') ) && setByNatron.startsWith( QLatin1Char('=') ) && (setByNatron.mid(1) == env);
     if (*inherited) {
-        return QFile::decodeName( recorded.mid(1) );
+        return recorded.mid(1);
     }
-    qputenv( NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME, QByteArray("=") + env );
+    ProcInfo::putenv_wrapper( NATRON_OCIO_AT_STARTUP_ENV_VAR_NAME, '=' + env.toStdString() );
 
-    return QFile::decodeName(env);
+    return env;
 }
 
 void
@@ -249,7 +254,7 @@ getDefaultOcioConfigsDir()
 static QString
 getOcioConfigInUse()
 {
-    return QFile::decodeName( qgetenv(NATRON_OCIO_ENV_VAR_NAME) );
+    return qEnvironmentVariable(NATRON_OCIO_ENV_VAR_NAME);
 }
 
 void
@@ -521,34 +526,37 @@ Settings::initializeKnobsRendering()
                                                                "transformations.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
     _activateTransformConcatenationSupport->setName("transformCatSupport");
     _renderingPage->addKnob(_activateTransformConcatenationSupport);
+
+    // kOfxImageEffectPropBehaviourWhenUnlicensed (OFX after 1.5.1): the order of the choices is that of the values
+    // that isUnlicensedRenderContinued() reads
+    _unlicensedPlugins = AppManager::createKnob<KnobChoice>( this, tr("Unlicensed plug-ins") );
+    _unlicensedPlugins->setName("unlicensedPlugins");
+    _unlicensedPlugins->setHintToolTip( tr("What %1 asks an OpenFX plug-in that is not licensed (a demo, or a commercial "
+                                           "plug-in without its licence) to do when it renders. Plug-ins that don't "
+                                           "read this choice (OpenFX 1.4 and 1.5.1 plug-ins) render as before, "
+                                           "usually a watermark, and %1 neither warns nor fails. Frames rendered "
+                                           "before a change stay in the caches: use Cache > Clear All Caches after "
+                                           "changing it.")
+                                        .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    _unlicensedPlugins->appendChoice( ChoiceOption("continue",
+                                                   tr("Render and warn").toStdString(),
+                                                   tr("The plug-in renders, typically a watermarked or placeholder image, "
+                                                      "and the render goes on. A render to disk that used such a "
+                                                      "plug-in warns at its end that its frames may be degraded or "
+                                                      "watermarked.").toStdString() ) );
+    _unlicensedPlugins->appendChoice( ChoiceOption("fail",
+                                                   tr("Fail the render").toStdString(),
+                                                   tr("The plug-in may render nothing, and the render fails, saying "
+                                                      "that the plug-in is not licensed.").toStdString() ) );
+    _renderingPage->addKnob(_unlicensedPlugins);
 }
 
 namespace {
-/// the suffix of the QSettings key of a plug-in's switch for a GPU API
-const char*
-pluginGPUApiKeySuffix(GPUApi api)
-{
-    switch (api) {
-    case GPUApi::Metal:
-        return "_metal";
-    case GPUApi::CUDA:
-        return "_cuda";
-    case GPUApi::OpenCL:
-        return "_cl";
-    case GPUApi::OpenGL:
-        break;
-    }
-
-    return "_gl";
-}
-
 /// the names of the Preferences of each GPU API (OpenGL's are those of Natron 2.5 and RB-2.6, kept)
 struct GPUApiKnobNames
 {
     const char* active;
     const char* activeLabel;
-    const char* enable;
-    const char* enableLabel;
     const char* devices;
     const char* device;
 };
@@ -557,10 +565,10 @@ const GPUApiKnobNames&
 gpuApiKnobNames(GPUApi api)
 {
     static const GPUApiKnobNames names[kGPUApiCount] = {
-        { "activeMetalDevice", QT_TRANSLATE_NOOP("Settings", "Active Metal devices"), "enableMetalRendering", QT_TRANSLATE_NOOP("Settings", "Metal Rendering"), "metalDevices", "metalDevice" },
-        { "activeCUDADevice", QT_TRANSLATE_NOOP("Settings", "Active CUDA devices"), "enableCUDARendering", QT_TRANSLATE_NOOP("Settings", "CUDA Rendering"), "cudaDevices", "cudaDevice" },
-        { "activeOpenCLDevice", QT_TRANSLATE_NOOP("Settings", "Active OpenCL devices"), "enableOpenCLRendering", QT_TRANSLATE_NOOP("Settings", "OpenCL Rendering"), "openCLDevices", "openCLDevice" },
-        { "activeOpenGLRenderer", QT_TRANSLATE_NOOP("Settings", "Active OpenGL renderer"), "enableOpenGLRendering", QT_TRANSLATE_NOOP("Settings", "OpenGL Rendering"), "openGLDevices", "openGLDevice" },
+        { "activeMetalDevice", QT_TRANSLATE_NOOP("Settings", "Active Metal devices"), "metalDevices", "metalDevice" },
+        { "activeCUDADevice", QT_TRANSLATE_NOOP("Settings", "Active CUDA devices"), "cudaDevices", "cudaDevice" },
+        { "activeOpenCLDevice", QT_TRANSLATE_NOOP("Settings", "Active OpenCL devices"), "openCLDevices", "openCLDevice" },
+        { "activeOpenGLRenderer", QT_TRANSLATE_NOOP("Settings", "Active OpenGL renderer"), "openGLDevices", "openGLDevice" },
     };
 
     return names[static_cast<int>(api)];
@@ -573,7 +581,8 @@ Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& rendere
     if ( renderers.empty() ) {
         // no OpenGL rendering: the GPU settings are hidden, and the pool is never asked for a context
         _nOpenGLContexts->setSecret(true);
-        gpuKnobs(GPUApi::OpenGL).enable->setSecret(true);
+        gpuKnobs(GPUApi::OpenGL).available = false;
+        updateGPUSettingsVisibility();
 
         return;
     }
@@ -593,6 +602,14 @@ Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& rendere
 }
 
 void
+Settings::updateGPUSettingsVisibility()
+{
+    const bool available = std::any_of(_gpuApiKnobs.begin(), _gpuApiKnobs.end(), [](const GPUApiKnobs& knobs) { return knobs.available.load(); });
+    // (the GPU API order is the same on every computer: shown)
+    _gpuRendering->setSecret(!available);
+}
+
+void
 Settings::populateGPUDevices(GPUApi api)
 {
     GPUApiKnobs& knobs = gpuKnobs(api);
@@ -601,7 +618,8 @@ Settings::populateGPUDevices(GPUApi api)
     const bool available = backend && backend->hasUsableDevice();
 
     // no device that can render: the API's settings are hidden, and it never renders
-    knobs.enable->setSecret(!available);
+    knobs.available = available;
+    updateGPUSettingsVisibility();
     knobs.active->setSecret(!backend);
     if ( (api == GPUApi::Metal) && _preferMetalTextures ) {
         _preferMetalTextures->setSecret(!available);
@@ -743,13 +761,18 @@ Settings::restoreOpenGLDevices()
 }
 
 bool
+Settings::isGPUApiAvailable(GPUApi api) const
+{
+    return gpuKnobs(api).available;
+}
+
+bool
 Settings::isGPURenderingEnabled(GPUApi api) const
 {
-    const KnobChoicePtr& enable = gpuKnobs(api).enable;
-    if ( !enable || enable->getIsSecret() ) {
+    if ( !isGPUApiAvailable(api) ) {
         return false;
     }
-    const EnableOpenGLEnum value = (EnableOpenGLEnum)enable->getValue();
+    const EnableOpenGLEnum value = (EnableOpenGLEnum)_gpuRendering->getValue();
 
     return value == eEnableOpenGLEnabled || (value == eEnableOpenGLDisabledIfBackground && !appPTR->isBackground());
 }
@@ -764,6 +787,25 @@ Settings::isAnyGPURenderingEnabled() const
     }
 
     return false;
+}
+
+std::string
+Settings::getGPUApiOrder() const
+{
+    return _gpuApiOrder->getValue();
+}
+
+std::string
+Settings::getPluginGPUApiOrder(const std::string& pluginID) const
+{
+    return GPUApiList::ofPlugin(_pluginGPUApiOrder->getValue(), pluginID);
+}
+
+void
+Settings::setPluginGPUApiOrder(const std::string& pluginID,
+                               const std::string& list)
+{
+    _pluginGPUApiOrder->setValue( GPUApiList::withPlugin(_pluginGPUApiOrder->getValue(), pluginID, list) );
 }
 
 bool
@@ -825,28 +867,6 @@ Settings::initializeKnobsGPUApi(GPUApi api)
         _gpuPage->addKnob(_nOpenGLContexts);
     }
 
-    knobs.enable = AppManager::createKnob<KnobChoice>( this, tr(names.enableLabel) );
-    knobs.enable->setName(names.enable);
-    {
-        std::vector<ChoiceOption> entries;
-        assert(entries.size() == (int)Settings::eEnableOpenGLEnabled);
-        entries.push_back(ChoiceOption("enabled",
-                                       tr("Enabled").toStdString(),
-                                       tr("If a plug-in supports %1 rendering, prefer rendering with %1 if possible.").arg(apiName).toStdString()));
-        assert(entries.size() == (int)Settings::eEnableOpenGLDisabled);
-        entries.push_back(ChoiceOption("disabled",
-                                       tr("Disabled").toStdString(),
-                                       tr("Disable %1 rendering for all plug-ins.").arg(apiName).toStdString()));
-        assert(entries.size() == (int)Settings::eEnableOpenGLDisabledIfBackground);
-        entries.push_back(ChoiceOption("foreground",
-                                       tr("Disabled If Background").toStdString(),
-                                       tr("Disable %1 rendering when rendering with NatronRenderer but not in GUI mode.").arg(apiName).toStdString()));
-        knobs.enable->populateChoices(entries);
-    }
-    knobs.enable->setHintToolTip( tr("Select whether to activate %1 rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.").arg(apiName) );
-    knobs.enable->setSecret(true); // until populateGPUDevices()
-    _gpuPage->addKnob(knobs.enable);
-
     if (api == GPUApi::Metal) {
         _preferMetalTextures = AppManager::createKnob<KnobBool>( this, tr("Prefer Metal textures") );
         _preferMetalTextures->setName("preferMetalTextures");
@@ -870,10 +890,50 @@ Settings::initializeKnobsGPUApi(GPUApi api)
 }
 
 void
+Settings::initializeKnobsGPUApiOrder()
+{
+    _gpuRendering = AppManager::createKnob<KnobChoice>( this, tr("GPU Rendering") );
+    _gpuRendering->setName("enableGPURendering");
+    {
+        // in the order of EnableOpenGLEnum
+        std::vector<ChoiceOption> entries;
+        entries.push_back( ChoiceOption( "enabled", tr("Enabled").toStdString(),
+                                         tr("If a plug-in supports a GPU API that the GPU API Order allows, prefer rendering with it if possible.").toStdString() ) );
+        entries.push_back( ChoiceOption( "disabled", tr("Disabled").toStdString(),
+                                         tr("Disable GPU rendering for all plug-ins.").toStdString() ) );
+        entries.push_back( ChoiceOption( "foreground", tr("Disabled If Background").toStdString(),
+                                         tr("Disable GPU rendering when rendering with NatronRenderer but not in GUI mode.").toStdString() ) );
+        _gpuRendering->populateChoices(entries);
+    }
+    _gpuRendering->setHintToolTip( tr("Select whether to render with the GPU or not. If disabled, no GPU API is used, even if a project or a node enables GPU rendering.") );
+    _gpuPage->addKnob(_gpuRendering);
+
+    _gpuApiOrder = AppManager::createKnob<KnobString>( this, tr("GPU API Order") );
+    _gpuApiOrder->setName(kGPUApiOrderKnobName);
+    _gpuApiOrder->setAsGPUApiOrder(GPUApiList::error);
+    _gpuApiOrder->setHintToolTip( tr("The GPU APIs, in the order in which they are tried: a node renders with the first one that its plug-in "
+                                     "supports and that this computer has. Those below CPU are not used: to avoid a GPU API, for example one that "
+                                     "has a problem with this graphics card, move it below CPU. The plug-ins that can't render on the CPU also use those "
+                                     "below CPU, after the others. A plug-in (in the Plug-ins page) or a "
+                                     "node (in its Node tab) can have its own order, which is then used instead of this one.\n"
+                                     "In a script, a list such as \"OpenCL,OpenGL,CPU,CUDA,Metal\".") );
+    _gpuPage->addKnob(_gpuApiOrder);
+
+    // never shown, by default, so that the pages of the documentation leave them out
+    _pluginGPUApiOrder = AppManager::createKnob<KnobString>( this, tr("GPU API order of the plug-ins") );
+    _pluginGPUApiOrder->setName(kPluginGPUApiOrderKnobName);
+    _pluginGPUApiOrder->setValueError(GPUApiList::pluginsError);
+    _pluginGPUApiOrder->setHintToolTip( tr("The GPU API order of the plug-ins that have their own, one per line: <plug-in ID>=<list>. Set in the Plug-ins page.") );
+    _pluginGPUApiOrder->setSecretByDefault(true);
+    _gpuPage->addKnob(_pluginGPUApiOrder);
+}
+
+void
 Settings::initializeKnobsGPU()
 {
     _gpuPage = AppManager::createKnob<KnobPage>( this, tr("GPU Rendering") );
-    // OpenGL first, as in Natron 2.5, then the others in the order a node tries them
+    initializeKnobsGPUApiOrder();
+    // OpenGL first, as in Natron 2.5, then the others in their default order
     initializeKnobsGPUApi(GPUApi::OpenGL);
     for (GPUApi api : gpuApis()) {
         if (api != GPUApi::OpenGL) {
@@ -965,8 +1025,12 @@ Settings::initializeKnobsUserInterface()
 
     _renderOnEditingFinished = AppManager::createKnob<KnobBool>( this, tr("Refresh viewer only when editing is finished") );
     _renderOnEditingFinished->setName("renderOnEditingFinished");
-    _renderOnEditingFinished->setHintToolTip( tr("When checked, the viewer triggers a new render only when mouse is released when editing parameters, curves "
-                                                 " or the timeline. This setting doesn't apply to roto splines editing.") );
+    _renderOnEditingFinished->setHintToolTip( tr("When checked, the viewer triggers a new render only when mouse is released when editing parameters, curves, "
+                                                 "the timeline or the overlays of the viewer (handles, tracks), also those of the "
+                                                 "nodes whose Interactive parameter is checked. A playback pauses during the drag of "
+                                                 "an overlay. "
+                                                 "Roto shapes are always rendered when the mouse is released, and the strokes of "
+                                                 "RotoPaint while they are painted.") );
     _uiPage->addKnob(_renderOnEditingFinished);
 
 
@@ -1154,11 +1218,34 @@ Settings::initializeKnobsAppearance()
                                          "it changes while %1 runs. Custom uses the colours set in the Appearance pages (Main "
                                          "Window, Curve Editor, Dope Sheet, Node Graph, Script Editor), which can be changed only "
                                          "with Custom: with the other themes they keep their values, unused. Custom starts from "
-                                         "those colours, the default ones until they are changed. A script that sets one of them "
+                                         "those colours, the default ones until they are changed, or from those of Dark or Light "
+                                         "with Start from Dark or Start from Light (Discard gives the earlier colours back until "
+                                         "the preferences are saved). A script that sets one of them "
                                          "while another theme is selected selects Custom. The icons drawn for dark backgrounds get "
                                          "darker colours in a light theme: those of the toolbar at once, the others in the "
                                          "windows opened afterwards and at the next launch.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
+    _appearanceTheme->setAddNewLine(false);
     _appearanceTab->addKnob(_appearanceTheme);
+
+    // a custom theme made from one of the shipped themes: the buttons hold no value of their own
+    _appearanceStartFromDark = AppManager::createKnob<KnobButton>( this, tr("Start from Dark") );
+    _appearanceStartFromDark->setName("appearanceStartFromDark");
+    _appearanceStartFromDark->setHintToolTip( tr("Copies the colours of the Dark theme to the colours of the Appearance "
+                                                 "pages, then selects the Custom theme, to change them from there. With "
+                                                 "Custom already selected, this replaces the current custom colours. "
+                                                 "Discard gives the earlier colours and theme back until the preferences "
+                                                 "are saved.") );
+    _appearanceStartFromDark->setAddNewLine(false);
+    _appearanceTab->addKnob(_appearanceStartFromDark);
+
+    _appearanceStartFromLight = AppManager::createKnob<KnobButton>( this, tr("Start from Light") );
+    _appearanceStartFromLight->setName("appearanceStartFromLight");
+    _appearanceStartFromLight->setHintToolTip( tr("Copies the colours of the Light theme to the colours of the Appearance "
+                                                  "pages, then selects the Custom theme, to change them from there. With "
+                                                  "Custom already selected, this replaces the current custom colours. "
+                                                  "Discard gives the earlier colours and theme back until the preferences "
+                                                  "are saved.") );
+    _appearanceTab->addKnob(_appearanceStartFromLight);
 
     _systemFontChoice = AppManager::createKnob<KnobChoice>( this, tr("Font") );
     _systemFontChoice->setHintToolTip( tr("List of all fonts available on your system") );
@@ -1610,6 +1697,16 @@ Settings::initializeKnobsViewers()
 
     _viewersTab->addKnob(_autoProxyLevel);
 
+    _viewerPanPastScreenEdge = AppManager::createKnob<KnobBool>( this, tr("Continue a pan of the viewer past the edge of the screen") );
+    _viewerPanPastScreenEdge->setName("viewerPanPastScreenEdge");
+    _viewerPanPastScreenEdge->setHintToolTip( tr("When checked, a pan of the image with the mouse goes on when the mouse pointer "
+                                                 "reaches the edge of the screen: the pointer jumps to the opposite edge. "
+                                                 "When unchecked, the pan stops at the edge.\n"
+                                                 "This has no effect on macOS, on Wayland and with a tablet pen, where the pan "
+                                                 "always stops at the edge, nor on the Node Graph, the Curve Editor and the Dope "
+                                                 "Sheet.") );
+    _viewersTab->addKnob(_viewerPanPastScreenEdge);
+
     _maximumNodeViewerUIOpened = AppManager::createKnob<KnobInt>( this, tr("Max. opened node viewer interface") );
     _maximumNodeViewerUIOpened->setName("maxNodeUiOpened");
     _maximumNodeViewerUIOpened->setMinimum(1);
@@ -1980,14 +2077,14 @@ Settings::setDefaultValues()
     _pluginUseImageCopyForSource->setDefaultValue(false);
     _activateRGBSupport->setDefaultValue(true);
     _activateTransformConcatenationSupport->setDefaultValue(true);
+    _unlicensedPlugins->setDefaultValue(0);
 
     // General/GPU rendering
     _nOpenGLContexts->setDefaultValue(2);
     _preferMetalTextures->setDefaultValue(false);
-    // every GPU API: enabled in GUI sessions, disabled in background renders (NatronRenderer)
-    for (const GPUApiKnobs& knobs : _gpuApiKnobs) {
-        knobs.enable->setDefaultValue( (int)eEnableOpenGLDisabledIfBackground );
-    }
+    // enabled in GUI sessions, disabled in background renders (NatronRenderer)
+    _gpuRendering->setDefaultValue( (int)eEnableOpenGLDisabledIfBackground );
+    _gpuApiOrder->setDefaultValue( GPUApiList::defaultList() );
 
     // General/Projects setup
     _firstReadSetProjectFormat->setDefaultValue(true);
@@ -2041,6 +2138,7 @@ Settings::setDefaultValues()
     _autoWipe->setDefaultValue(true);
     _autoProxyWhenScrubbingTimeline->setDefaultValue(true);
     _autoProxyLevel->setDefaultValue(1);
+    _viewerPanPastScreenEdge->setDefaultValue(true);
     _maximumNodeViewerUIOpened->setDefaultValue(2);
     _viewerNumberKeys->setDefaultValue(true);
     _viewerOverlaysPath->setDefaultValue(true);
@@ -2101,9 +2199,9 @@ Settings::setDefaultValues()
     _textColor->setDefaultValue(0.78, 0);
     _textColor->setDefaultValue(0.78, 1);
     _textColor->setDefaultValue(0.78, 2);
-    _altTextColor->setDefaultValue(0.6, 0);
-    _altTextColor->setDefaultValue(0.6, 1);
-    _altTextColor->setDefaultValue(0.6, 2);
+    _altTextColor->setDefaultValue(0.71, 0);
+    _altTextColor->setDefaultValue(0.71, 1);
+    _altTextColor->setDefaultValue(0.71, 2);
     _timelinePlayheadColor->setDefaultValue(0.95, 0);
     _timelinePlayheadColor->setDefaultValue(0.54, 1);
     _timelinePlayheadColor->setDefaultValue(0., 2);
@@ -2377,17 +2475,6 @@ Settings::restorePluginSettings()
                 } else {
                     settings.setValue( mtKey, plugin->isMultiThreadingEnabled() );
                 }
-
-                // the switch of each GPU API ("_gl": OpenGL's, as in Natron 2.5)
-                for (GPUApi api : gpuApis()) {
-                    const QString gpuKey = pluginIDKey + QString::fromUtf8( pluginGPUApiKeySuffix(api) );
-                    if ( settings.contains(gpuKey) ) {
-                        plugin->setGPUApiEnabled( api, settings.value(gpuKey).toBool() );
-                    } else {
-                        settings.setValue( gpuKey, plugin->isGPUApiEnabled(api) );
-                    }
-                }
-
             }
         }
     }
@@ -2415,11 +2502,6 @@ Settings::savePluginsSettings()
 
             QString mtKey = pluginID + QString::fromUtf8("_mt");
             settings.setValue(mtKey, plugin->isMultiThreadingEnabled());
-
-            for (GPUApi api : gpuApis()) {
-                settings.setValue( pluginID + QString::fromUtf8( pluginGPUApiKeySuffix(api) ), plugin->isGPUApiEnabled(api) );
-            }
-
         }
     }
 }
@@ -2697,11 +2779,29 @@ Settings::restoreSettings(bool useDefault)
 } // restoreSettings
 
 void
+Settings::onGPURenderingChanged()
+{
+    // the idle device memory of the finished renders; when an API no longer renders, its Devices too, so that those of
+    // the renders still running go, with the buffers they give back, when these renders end. (A plug-in or a node whose
+    // own order has the API, or that can't render on the CPU, creates them again.)
+    const GPUApiOrder order = GPUApiList::order(getGPUApiOrder(), true);
+    for (GPUApi api : gpuApis()) {
+        if ( GPUApiBackend* backend = appPTR->getGPUBackend(api) ) {
+            backend->trimBufferPools();
+            if ( !isGPURenderingEnabled(api) || !order.allows(api) ) {
+                backend->dropDevices();
+            }
+        }
+    }
+}
+
+void
 Settings::restoreAppearanceTheme(SystemColorScheme scheme)
 {
     // a settings file of Natron 2.5 has no theme. This version saves the theme once it is chosen, and the colours can
-    // be changed only with Custom, so a file with colours other than the default ones and no theme is of 2.5: Custom,
-    // its colours; otherwise Dark, the default theme.
+    // be changed only with Custom, so a file with colours other than the default ones (of this version or of 2.5) and
+    // no theme is of 2.5: Custom, its colours; otherwise Dark, the default theme, and the colours at a default of 2.5
+    // take the current one.
     _systemColorScheme = scheme;
     // the file last read (restoreKnobsFromSettings()), once: none read (--no-settings, no file) keeps the theme
     const bool fileOf25 = !_settingsFileHasTheme && _settingsFileHasColors;
@@ -2712,17 +2812,50 @@ Settings::restoreAppearanceTheme(SystemColorScheme scheme)
         return;
     }
     const std::vector<KnobColor*> colors = getAppearanceColorKnobs();
+    // the defaults of Natron 2.5 that changed since, which a file of 2.5 may hold (it saved every preference after
+    // Restore Defaults, or from natron.settings.saveSettings()): each entry is a default colour of 2.5, a grey
+    struct Natron25Default
+    {
+        const char* name;
+        double value;
+    };
+    static const Natron25Default natron25Defaults[] = {
+        { "unmodifiedText", 0.6 }, // 0.71 since 2.6, readable on the fields of the Dark theme
+    };
     // the 8-bit colours of the interface: values within half a step are the same colour (a saved value comes back
     // rounded to its text)
     const double tolerance = 0.5 / 255.;
     bool isDefault = true;
+    std::vector<KnobColor*> withOldDefault; // the colours at a default of 2.5, reset to the current one with Dark
     for (KnobColor* knob : colors) {
+        const Natron25Default* old = nullptr;
+        for (const Natron25Default& d : natron25Defaults) {
+            if (knob->getName() == d.name) {
+                old = &d;
+            }
+        }
+        bool atOldDefault = old != nullptr;
         for (int j = 0; j < knob->getDimension(); ++j) {
-            isDefault = isDefault && ( std::abs( knob->getValue(j) - knob->getDefaultValue(j) ) <= tolerance );
+            const double value = knob->getValue(j);
+            const bool atDefault = std::abs( value - knob->getDefaultValue(j) ) <= tolerance;
+            // the alpha of a colour kept its default
+            const bool atOld = old && ( atDefault || (std::abs(value - old->value) <= tolerance) );
+            atOldDefault = atOldDefault && atOld;
+            isDefault = isDefault && (atDefault || atOld);
+        }
+        if (atOldDefault) {
+            withOldDefault.push_back(knob);
         }
     }
     const bool restoring = _restoringSettings;
     _restoringSettings = true; // the interface is styled after the settings are restored
+    if (isDefault) {
+        for (KnobColor * knob : withOldDefault) {
+            for (int j = 0; j < knob->getDimension(); ++j) {
+                knob->resetToDefaultValue(j);
+            }
+        }
+    }
     _appearanceTheme->setValue(isDefault ? NATRON_APPEARANCE_THEME_DARK : NATRON_APPEARANCE_THEME_CUSTOM);
     _restoringSettings = restoring;
     updateAppearanceColorsEnabled();
@@ -2872,7 +3005,7 @@ Settings::isBlenderOcioConfig(const QString& file) const
 
 // OCIO belongs to the process: every open project gets the [OCIO] path of the new configuration
 // (AppManager::onOCIOConfigPathChanged()), and the OpenColorIO nodes made afterwards in any of them use it. Natron
-// changes it only until the first OpenColorIO node is made (Project::useOcioConfig()): qputenv() on the main thread
+// changes it only until the first OpenColorIO node is made (Project::useOcioConfig()): setting it on the main thread
 // would otherwise race with the plug-ins' getenv() in render threads.
 void
 Settings::setCurrentOcioConfig(const QString& configFile)
@@ -2881,15 +3014,19 @@ Settings::setCurrentOcioConfig(const QString& configFile)
     qDebug() << "setting OCIO=" << configFile;
 #endif
     std::string stdConfigFile = configFile.toStdString();
-    qputenv( NATRON_OCIO_ENV_VAR_NAME, stdConfigFile.c_str() );
-    qputenv( NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME, QByteArray("=") + QByteArray( stdConfigFile.c_str() ) );
+    // (in the wide environment on Windows: see ocioEnvAtStartup())
+    ProcInfo::putenv_wrapper(NATRON_OCIO_ENV_VAR_NAME, stdConfigFile);
+    ProcInfo::putenv_wrapper(NATRON_OCIO_SET_BY_NATRON_ENV_VAR_NAME, '=' + stdConfigFile);
 
     std::string configPath;
     // a built-in config has no folder: the projects keep the value of their [OCIO] path variable
     // (Project::onOCIOConfigPathChanged())
     if ( !isOcioBuiltinConfigUri(configFile) ) {
+        // without its final "/", except a root's ("" would keep the previous [OCIO], see
+        // Project::onOCIOConfigPathChanged(), and "D:" is the current folder of drive D); a final backslash stays,
+        // as in 2.5, whose values in the folder of OCIO=C:\ocio\config.ocio are [OCIO]luts/a.cube
         configPath = SequenceParsing::removePath(stdConfigFile);
-        if ( !configPath.empty() && (configPath[configPath.size() - 1] == '/') ) {
+        if ( !configPath.empty() && (configPath[configPath.size() - 1] == '/') && !StrUtils::isRootFolder(configPath) ) {
             configPath.erase(configPath.size() - 1, 1);
         }
     }
@@ -2974,6 +3111,9 @@ Settings::onKnobValueChanged(KnobI* k,
         if (!_restoringSettings) {
             refreshAppearance();
         }
+    } else if ( ( (k == _appearanceStartFromDark.get()) || (k == _appearanceStartFromLight.get()) ) &&
+                !_restoringSettings && !_loadingSettings && (reason != eValueChangedReasonRestoreDefault) ) {
+        startCustomThemeFrom( (k == _appearanceStartFromDark.get()) ? NATRON_APPEARANCE_THEME_DARK : NATRON_APPEARANCE_THEME_LIGHT );
     } else if ( !customAppearance && !_restoringSettings && !_loadingSettings && (reason != eValueChangedReasonRestoreDefault) &&
                 dynamic_cast<KnobColor*>(k) ) {
         // a colour set while the theme is Dark, Light or System (from Python: the Preferences window shows it disabled)
@@ -2986,14 +3126,6 @@ Settings::onKnobValueChanged(KnobI* k,
 
     GPUApi deviceApi = GPUApi::OpenGL;
     const bool isDeviceKnob = isGPUDeviceKnob(k, &deviceApi);
-    GPUApi enableApi = GPUApi::OpenGL;
-    bool isEnableKnob = false;
-    for (GPUApi api : gpuApis()) {
-        if ( gpuKnobs(api).enable.get() == k ) {
-            enableApi = api;
-            isEnableKnob = true;
-        }
-    }
     if ( (reason == eValueChangedReasonUserEdited) && !isDeviceKnob ) {
         _sessionOnlyKnobs.erase(k); // the user chose this value: save it (the device checkboxes: <api>Devices is)
     }
@@ -3154,18 +3286,15 @@ Settings::onKnobValueChanged(KnobI* k,
             // keeps none)
             backend->trimBufferPools();
         }
-    } else if (isEnableKnob) {
+    } else if ( k == _gpuRendering.get() ) {
         appPTR->refreshOpenGLRenderingFlagOnAllInstances();
         if (!_restoringSettings) {
             appPTR->clearPluginsLoadedCache();
-            // the idle device memory of the finished renders; when the API no longer renders, its Devices too, so that
-            // those of the renders still running go, with the buffers they give back, when these renders end
-            if ( GPUApiBackend * backend = appPTR->getGPUBackend(enableApi) ) {
-                backend->trimBufferPools();
-                if ( !isGPURenderingEnabled(enableApi) ) {
-                    backend->dropDevices();
-                }
-            }
+            onGPURenderingChanged();
+        }
+    } else if ( k == _gpuApiOrder.get() ) {
+        if (!_restoringSettings) {
+            onGPURenderingChanged();
         }
     } else {
         ret = false;
@@ -3251,6 +3380,12 @@ unsigned int
 Settings::getAutoProxyMipmapLevel() const
 {
     return (unsigned int)_autoProxyLevel->getValue() + 1;
+}
+
+bool
+Settings::isViewerPanPastScreenEdgeEnabled() const
+{
+    return _viewerPanPastScreenEdge->getValue();
 }
 
 int
@@ -3554,7 +3689,7 @@ Settings::restoreDefault()
     // refreshTexturesModeVisibility()) are not hidden by default, so that the documentation page describes no machine:
     // the reset below, which gives each preference its default hidden state, must not show them.
     std::vector<std::pair<KnobIPtr, bool> > availability;
-    const KnobIPtr availabilityKnobs[] = { _nOpenGLContexts, _texturesMode, _preferMetalTextures };
+    const KnobIPtr availabilityKnobs[] = { _gpuRendering, _nOpenGLContexts, _texturesMode, _preferMetalTextures };
     for (const KnobIPtr& k : availabilityKnobs) {
         if (k) {
             availability.push_back( std::make_pair( k, k->getIsSecret() ) );
@@ -3562,10 +3697,8 @@ Settings::restoreDefault()
     }
     for (GPUApi api : gpuApis()) {
         const GPUApiKnobs& apiKnobs = gpuKnobs(api);
-        for (const KnobIPtr& k : { KnobIPtr(apiKnobs.enable), KnobIPtr(apiKnobs.active) }) {
-            if (k) {
-                availability.push_back( std::make_pair( k, k->getIsSecret() ) );
-            }
+        if (apiKnobs.active) {
+            availability.push_back( std::make_pair( KnobIPtr(apiKnobs.active), apiKnobs.active->getIsSecret() ) );
         }
     }
 
@@ -3931,6 +4064,12 @@ bool
 Settings::isTransformConcatenationEnabled() const
 {
     return _activateTransformConcatenationSupport->getValue();
+}
+
+bool
+Settings::isUnlicensedRenderContinued() const
+{
+    return _unlicensedPlugins->getValue() == 0;
 }
 
 bool
@@ -4764,7 +4903,7 @@ Settings::getAppearanceColorKnobs() const
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
 // The colours of the Light theme that differ from the defaults (the Dark theme), by preference name. The others (the
-// default node colours, the links, the slider) are the same in both themes.
+// default node colours except the backdrop colour, the links, the slider) are the same in both themes.
 struct ThemeColor
 {
     const char* name;
@@ -4788,6 +4927,9 @@ const ThemeColor kLightThemeColors[] = {
     { "keyframe", { 0.45, 0.65, 1., 1. } },
     { "trackUserKeyframe", { 0.45, 0.6, 0.1, 1. } },
     { "exprColor", { 0.78, 0.86, 0.5, 1. } },
+    // Node Graph: new backdrops lighter than the Dark theme's 0.45 grey, on the 0.85 node graph, so that the links
+    // (black by default) and the selected ones (the darker selection colour) show on them with a contrast of 3:1 or more
+    { "backdropColor", { 0.75, 0.75, 0.75, 1. } },
     // Curve Editor
     { "curveEditorBG", { 0.96, 0.96, 0.96, 1. } },
     { "curveditorGrid", { 0.3, 0.55, 0.2, 1. } },
@@ -4851,6 +4993,33 @@ Settings::appearanceValue(KnobColor* knob,
     const int theme = effectiveAppearanceTheme();
 
     return (theme == NATRON_APPEARANCE_THEME_CUSTOM) ? knob->getValue(dim) : themeValue(knob, theme, dim);
+}
+
+std::map<std::string, std::vector<double> >
+Settings::getThemeColors(bool light) const
+{
+    std::map<std::string, std::vector<double> > colors;
+    for (KnobColor * knob : getAppearanceColorKnobs()) {
+        std::vector<double>& values = colors[knob->getName()];
+        for (int dim = 0; dim < knob->getDimension(); ++dim) {
+            values.push_back( themeValue(knob, light ? NATRON_APPEARANCE_THEME_LIGHT : NATRON_APPEARANCE_THEME_DARK, dim) );
+        }
+    }
+
+    return colors;
+}
+
+void
+Settings::startCustomThemeFrom(int theme)
+{
+    // Custom first: the colours are then set as Custom colours (a colour set with another theme selects Custom anyway),
+    // and the interface is restyled once, at the next pass of the event loop, with all of them
+    _appearanceTheme->setValue(NATRON_APPEARANCE_THEME_CUSTOM);
+    for (KnobColor * knob : getAppearanceColorKnobs()) {
+        for (int dim = 0; dim < knob->getDimension(); ++dim) {
+            knob->setValue(themeValue(knob, theme, dim), ViewSpec::all(), dim);
+        }
+    }
 }
 
 void

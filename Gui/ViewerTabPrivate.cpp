@@ -160,6 +160,8 @@ ViewerTabPrivate::ViewerTabPrivate(ViewerTab* publicInterface,
     , sendingPenUp(false)
     , hasCaughtPenMotionWhileDragging(false)
     , draftRenderByDrag(false)
+    , holdsRenders(false)
+    , heldNodes()
     , overlaysFocused(false)
     , focusedOverlays()
     , loseFocusOnPenUp(false)
@@ -168,6 +170,24 @@ ViewerTabPrivate::ViewerTabPrivate(ViewerTab* publicInterface,
     , focusTracker(NULL)
 {
     infoWidget[0] = infoWidget[1] = NULL;
+}
+
+bool
+ViewerTabPrivate::endHoldingRenders()
+{
+    std::set<NodeWPtr, std::owner_less<NodeWPtr> > nodes;
+
+    holdsRenders = false;
+    nodes.swap(heldNodes);
+    for (const NodeWPtr& weakNode : nodes) {
+        const NodePtr node = weakNode.lock();
+        const EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
+        if (effect) { // (null once the node is destroyed)
+            node->refreshPreviewsRecursivelyDownstream( effect->getCurrentTime() );
+        }
+    }
+
+    return !nodes.empty();
 }
 
 #ifdef NATRON_TRANSFORM_AFFECTS_OVERLAYS

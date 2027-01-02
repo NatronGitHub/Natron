@@ -282,7 +282,7 @@ DockablePanel::DockablePanel(Gui* gui,
             currentColor.setRgbF( Image::clamp(r, 0., 1.),
                                   Image::clamp(g, 0., 1.),
                                   Image::clamp(b, 0., 1.) );
-            QPixmap p(NATRON_MEDIUM_BUTTON_ICON_SIZE, NATRON_MEDIUM_BUTTON_ICON_SIZE);
+            QPixmap p( mediumIconSize );
             p.fill(currentColor);
 
 
@@ -1511,7 +1511,8 @@ void
 DockablePanel::onColorDialogColorChanged(const QColor & color)
 {
     if ( (_imp->_mode != eHeaderModeReadOnlyName) && _imp->_colorButton ) {
-        QPixmap p(15, 15);
+        // the size of the icon made in the constructor, scaled to the screen (#770)
+        QPixmap p( TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), TO_DPIY(NATRON_MEDIUM_BUTTON_ICON_SIZE) );
         p.fill(color);
         _imp->_colorButton->setIcon( QIcon(p) );
         if (_imp->_verticalColorBar) {
@@ -1595,7 +1596,7 @@ DockablePanel::onColorButtonClicked()
     }
     QObject::connect( &dialog, SIGNAL(currentColorChanged(QColor)), this, SLOT(onColorDialogColorChanged(QColor)) );
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         QColor c = dialog.currentColor();
         Q_EMIT colorChanged(c);
     } else {
@@ -1628,7 +1629,7 @@ DockablePanel::onOverlayButtonClicked()
     }
     QObject::connect( &dialog, SIGNAL(currentColorChanged(QColor)), this, SLOT(onOverlayColorDialogColorChanged(QColor)) );
 
-    if ( dialog.exec() ) {
+    if ( GuiApplicationManager::execModalDialog(&dialog) ) {
         QColor c = dialog.currentColor();
         {
             QMutexLocker locker(&_imp->_currentColorMutex);
@@ -1642,7 +1643,7 @@ DockablePanel::onOverlayButtonClicked()
                 _imp->_hasOverlayColor = false;
             }
             QPixmap pixOverlay;
-            appPTR->getIcon(NATRON_PIXMAP_OVERLAY, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pixOverlay);
+            appPTR->getIcon(NATRON_PIXMAP_OVERLAY, TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), &pixOverlay);
             _imp->_overlayButton->setIcon( QIcon(pixOverlay) );
         }
     }
@@ -1697,7 +1698,7 @@ DockablePanel::resetHostOverlayColor()
         _imp->_hasOverlayColor = false;
     }
     QPixmap pixOverlay;
-    appPTR->getIcon(NATRON_PIXMAP_OVERLAY, NATRON_MEDIUM_BUTTON_ICON_SIZE, &pixOverlay);
+    appPTR->getIcon(NATRON_PIXMAP_OVERLAY, TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE), &pixOverlay);
     _imp->_overlayButton->setIcon( QIcon(pixOverlay) );
 
     Gui* gui = getGui();
@@ -1798,7 +1799,7 @@ DockablePanel::onManageUserParametersActionTriggered()
     }
     ManageUserParamsDialog dialog(this, this);
 
-    ignore_result( dialog.exec() );
+    ignore_result( GuiApplicationManager::execModalDialog(&dialog) );
 }
 
 void
@@ -1819,27 +1820,9 @@ DockablePanel::setKeyOnAllParameters()
                 std::list<CurveGuiPtr> curves = gui->getCurveEditor()->findCurve(it->second, i);
                 for (std::list<CurveGuiPtr>::iterator it2 = curves.begin(); it2 != curves.end(); ++it2) {
                     AddKeysCommand::KeyToAdd k;
-                    KeyFrame kf;
-                    kf.setTime(time);
-                    KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
-                    KnobBoolBase* isBool = dynamic_cast<KnobBoolBase*>( knob.get() );
-                    AnimatingKnobStringHelper* isString = dynamic_cast<AnimatingKnobStringHelper*>( knob.get() );
-                    KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>( knob.get() );
-
-                    if (isInt) {
-                        kf.setValue( isInt->getValueAtTime(time, i) );
-                    } else if (isBool) {
-                        kf.setValue( isBool->getValueAtTime(time, i) );
-                    } else if (isDouble) {
-                        kf.setValue( isDouble->getValueAtTime(time, i) );
-                    } else if (isString) {
-                        std::string v = isString->getValueAtTime(time, i);
-                        double dv;
-                        isString->stringToKeyFrameValue(time, ViewIdx(0), v, &dv);
-                        kf.setValue(dv);
-                    }
-
-                    k.keyframes.push_back(kf);
+                    // the value there, with the interpolation of the param's new keyframes, or that of the keyframe
+                    // there
+                    k.keyframes.push_back( knob->keyFrameForSetKey(time, ViewIdx(0), i) );
                     k.curveUI = *it2;
                     KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it2->get() );
                     if (isKnobCurve) {

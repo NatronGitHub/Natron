@@ -18,8 +18,7 @@ MERGE = "net.sf.openfx.MergePlugin"
 REFORMAT = "net.sf.openfx.Reformat"
 NOOP = "net.sf.openfx.NoOpPlugin"
 PYPLUG = "fr.natron.test.PassThrough"
-for p in (RECTANGLE, MERGE, REFORMAT, NOOP, PYPLUG):
-    require_plugin(p)
+require_plugin(RECTANGLE, MERGE, REFORMAT, NOOP, PYPLUG)
 
 QtCore, QtGui, QtWidgets = qt_modules()
 
@@ -39,6 +38,7 @@ def anamorphic_reformat(x, y, source):
     return node
 
 
+give_graph_room(width_share=0.8)  # room for the nodes and the drags on a small screen
 rect = app.createNode(RECTANGLE)
 rect.setPosition(0, 0)
 anamorphic = anamorphic_reformat(300, 0, rect)

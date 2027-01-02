@@ -28,6 +28,8 @@
 
 #include "Global/Macros.h"
 
+#include <unordered_map>
+
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QWidget>
@@ -187,6 +189,9 @@ private:
     // FIXME: PIMPL
     NodeGuiPtr _node;
     Elements _nodeElements;
+    // the element of each tree item, for findElement(QTreeWidgetItem*): a walk of the elements for each item made the
+    // selection of the row of a node with thousands of params quadratic
+    std::unordered_map<QTreeWidgetItem*, NodeCurveEditorElement*> _elementsByItem;
     QTreeWidgetItem* _nameItem;
 };
 
@@ -347,7 +352,11 @@ public:
     // commands hold the curves that they edit; QUndoStack can't remove one command)
     void forgetUndoHistoryOf(const Node* node);
 
+    // the width of the tree (its pane, with the filter field), the curves getting the rest of the width
     void setTreeWidgetWidth(int width);
+
+    // 0 until the editor has been shown
+    int getTreeWidgetWidth() const;
 
     void centerOn(const std::vector<CurvePtr> & curves);
 
@@ -393,9 +402,12 @@ private:
     virtual void leaveEvent(QEvent* e) OVERRIDE FINAL;
     virtual void keyPressEvent(QKeyEvent* e) OVERRIDE FINAL;
     virtual void keyReleaseEvent(QKeyEvent* e) OVERRIDE FINAL;
+    virtual void showEvent(QShowEvent* e) OVERRIDE FINAL;
 
 
-    void recursiveSelect(QTreeWidgetItem* cur, std::vector<CurveGuiPtr> *curves, bool inspectRotos = true);
+    // adds the curves of cur and of the items under it that are shown to curves (the items of the Roto nodes are
+    // selected)
+    void collectCurves(QTreeWidgetItem* cur, std::vector<CurveGuiPtr> *curves, bool inspectRotos);
 
     std::unique_ptr<CurveEditorPrivate> _imp;
 };

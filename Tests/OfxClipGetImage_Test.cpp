@@ -31,6 +31,9 @@
 
 #include <gtest/gtest.h>
 
+#include "Engine/ImagePlaneDesc.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 
 #include "OfxTestPlugin.h"
@@ -160,6 +163,50 @@ TEST(OfxClipGetImage, InstanceChangedOfAClipConnectedThroughAGroup)
         FetchCounts counts;
         ASSERT_TRUE( fetcher->connectInput(input, 0) );
         EXPECT_EQ( 1, counts.newFetched() ) << "the action got no image of the input of the Group";
+        EXPECT_EQ( 0, counts.newFailed() );
+    }
+}
+
+// "All Planes" checked (the default of the effects that render all the planes, e.g. LensDistortion), or a layer selected
+// that the input doesn't have: no layer of the input is selected then, and clipGetImage gave no image in
+// kOfxActionInstanceChanged, when the user changes a parameter or presses a button. It gives the image of the clip's
+// components, as when the input has the selected layer, and as in a render.
+TEST(OfxClipGetImage, InstanceChangedWithoutASelectedLayer)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginInputFetcher, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr fetcher = nodes.create(kNatronTestPluginInputFetcher);
+    ASSERT_TRUE( generator && fetcher );
+    ASSERT_TRUE( fetcher->getApp()->getProject()->connectNodes(0, generator, fetcher) );
+    KnobBoolPtr allPlanes = std::dynamic_pointer_cast<KnobBool>( fetcher->getKnobByName(kNodeParamProcessAllLayers) );
+    KnobIntPtr fetch = std::dynamic_pointer_cast<KnobInt>( fetcher->getKnobByName("fetch") );
+    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( fetcher->getKnobByName("Source_" kOutputChannelsKnobName) );
+    ASSERT_TRUE( allPlanes && fetch && layer );
+    const ChoiceOption inputLayer = layer->getActiveEntry();
+    const ChoiceOption missingLayer(kNatronDisparityLeftPlaneID);
+    ASSERT_FALSE( layer->hasOption_mt_safe(missingLayer.id) );
+    struct Case
+    {
+        const char* name;
+        bool allPlanes;
+        ChoiceOption layer;
+    };
+    const Case cases[] = {
+        { "a layer of the input", false, inputLayer },
+        { "All Planes checked", true, inputLayer },
+        { "a layer that the input lacks", false, missingLayer },
+    };
+    int value = fetch->getValue();
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        allPlanes->setValue(c.allPlanes);
+        layer->setActiveEntry(c.layer);
+        FetchCounts counts;
+        ignore_result( fetch->setValue(++value, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL) );
+        EXPECT_EQ( 1, counts.newFetched() ) << "the action got no image of its input";
         EXPECT_EQ( 0, counts.newFailed() );
     }
 }

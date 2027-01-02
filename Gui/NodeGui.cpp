@@ -38,12 +38,14 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QLayout>
 #include <QAction>
 #include <QThread>
+#include <QPointer>
 #include <QFontMetrics>
 #include <QTextBlockFormat>
 #include <QTextCursor>
 #include <QGridLayout>
 #include <QCursor>
 #include <QFile>
+#include <QRegularExpression>
 #include <QApplication>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
@@ -102,6 +104,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/SequenceFileDialog.h"
 #include "Gui/SequenceFileDialog.h"
 #include "Gui/SpinBox.h"
+#include "Gui/ThemeColors.h"
 #include "Gui/ViewerGL.h"
 #include "Gui/ViewerTab.h"
 
@@ -163,6 +166,7 @@ NodeGui::NodeGui(QGraphicsItem *parent)
     , _pluginIconFrame(NULL)
     , _presetIcon(NULL)
     , _nameItem(NULL)
+    , _nameColorFromLabel(false)
     , _nameFrame(NULL)
     , _resizeHandle(NULL)
     , _boundingBox(NULL)
@@ -1814,6 +1818,11 @@ void
 NodeGui::applyBrush(const QBrush & brush)
 {
     _boundingBox->setBrush(brush);
+    // the name is drawn on the node's colour, black or white, whichever reads better (white on the dark default
+    // colours of the merge and generator nodes, or on a dark node colour of the user), unless its label sets its colour
+    if (_nameItem && !_nameColorFromLabel) {
+        _nameItem->setDefaultTextColor( ThemeColors::blackOrWhiteOn( brush.color() ) );
+    }
     if ( mustFrameName() ) {
         _nameFrame->setBrush(brush);
     }
@@ -2432,7 +2441,7 @@ NodeGui::refreshStateIndicator()
     } else if (_mergeHintActive) {
         _stateIndicator->setBrush(Qt::green);
     } else if (isSelected) {
-        _stateIndicator->setBrush(Qt::white);
+        _stateIndicator->setBrush( selectedColor() );
     } else if ( !message.isEmpty() && ( (type == 1) || (type == 2) ) ) {
         if (type == 1) {
             _stateIndicator->setBrush( QColor(128, 0, 0, 255) ); //< error
@@ -2458,6 +2467,20 @@ NodeGui::refreshStateIndicator()
     } else {
         update();
     }
+}
+
+QColor
+NodeGui::selectedColor()
+{
+    if ( !appPTR->getCurrentSettings()->isLightAppearance() ) {
+        return QColor(Qt::white);
+    }
+
+    // the selection colour of the preferences, darker (the Light theme's orange alone gives 2.4:1 with the node graph,
+    // darker 4.8:1), and darker still if it needs it for a contrast of 3:1 with the node graph, whose background is the
+    // base colour (QGraphicsView in the stylesheet)
+    return ThemeColors::readableOn( ThemeColors::settingsColor(&Settings::getSelectionColor).darker(150),
+                                    ThemeColors::settingsColor(&Settings::getBaseColor), 3. );
 }
 
 void
@@ -2637,6 +2660,9 @@ NodeGui::onAllKnobsSlaved(bool b)
             _slaveMasterLink->setColor( QColor(200, 100, 100) );
             _slaveMasterLink->setArrowHeadColor( QColor(243, 137, 20) );
             _slaveMasterLink->setWidth(3);
+            if ( !node->isActivated() ) {
+                _slaveMasterLink->hide(); // a deleted clone, whose original is restored: showGui() shows it
+            }
         }
         if ( !node->isNodeDisabled() ) {
             if ( !isSelected() ) {
@@ -3318,11 +3344,7 @@ NodeGui::setNameItemHtml(const QString & name,
     finalText.prepend( QString::fromUtf8("<div align=\"center\">") );
     finalText.append( QString::fromUtf8("</div>") );
 
-    int startFontTag = finalText.indexOf( QString::fromUtf8("<font size=") );
-    int endFontTag = -1;
-    if (startFontTag != -1) {
-        startFontTag = finalText.indexOf(QString::fromUtf8("\">"), startFontTag);
-    }
+    const int startFontTag = finalText.indexOf( QString::fromUtf8("<font size=") );
 
     QString oldText = _nameItem->toHtml();
     if (finalText == oldText) {
@@ -3332,10 +3354,22 @@ NodeGui::setNameItemHtml(const QString & name,
 
     QFont f;
     QColor color = Qt::black;
+    // whether the label sets the colour of the name: the colour of the label's font tag, unless it is black, which the
+    // label editor writes when no colour was chosen (KnobGuiString::makeFontTag(), with its default colour): it
+    // writes that tag into the label of every node whose settings panel was opened
+    bool colorFromLabel = false;
     if (startFontTag != -1) {
         KnobGuiString::parseFont(finalText, &f, &color);
-        //Remove font from the HTML
-        finalText.remove(startFontTag, endFontTag - startFontTag);
+        colorFromLabel = ( color != QColor(Qt::black) );
+        if (!colorFromLabel) {
+            // the colour of the tag would override the default text colour of the name item
+            const int endFontTag = finalText.indexOf(QLatin1Char('>'), startFontTag);
+            if (endFontTag != -1) {
+                QString tag = finalText.mid(startFontTag, endFontTag - startFontTag);
+                tag.remove( QRegularExpression( QString::fromUtf8("\\s*color=\"[^\"]*\"") ) );
+                finalText.replace(startFontTag, endFontTag - startFontTag, tag);
+            }
+        }
     } else {
         f = QApplication::font();
     }
@@ -3343,7 +3377,8 @@ NodeGui::setNameItemHtml(const QString & name,
     if (!antialias) {
         f.setStyleStrategy(QFont::NoAntialias);
     }
-    _nameItem->setDefaultTextColor(color);
+    _nameColorFromLabel = colorFromLabel;
+    _nameItem->setDefaultTextColor( _nameColorFromLabel ? color : ThemeColors::blackOrWhiteOn( _boundingBox->brush().color() ) );
     _nameItem->setFont(f);
     _nameItem->setHtml(finalText);
     _nameItem->adjustSize();
@@ -3453,6 +3488,12 @@ NodeGui::getCurrentColor() const
     QMutexLocker k(&_currentColorMutex);
 
     return _currentColor;
+}
+
+QColor
+NodeGui::getFillColor() const
+{
+    return _boundingBox ? _boundingBox->brush().color() : getCurrentColor();
 }
 
 void
@@ -4180,6 +4221,7 @@ class NodeUndoRedoCommand
     : public QUndoCommand
 {
     UndoCommandPtr _command;
+    bool _redone = false; // redo() was called
 
 public:
 
@@ -4196,11 +4238,16 @@ public:
 
     virtual void redo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running(_redone);
+
+        _redone = true;
         _command->redo();
     }
 
     virtual void undo() OVERRIDE FINAL
     {
+        const UndoCommandRunning_RAII running;
+
         _command->undo();
     }
 
@@ -4342,14 +4389,20 @@ NodeGui::showGroupKnobAsDialog(KnobGroup* group)
     assert(group);
     bool showDialog = group->getValue();
     if (showDialog) {
-        _activeNodeCustomModalDialog = new GroupKnobDialog(getDagGui()->getGui(), group);
-        _activeNodeCustomModalDialog->move( GuiTest::cursorPos() );
-        int accepted = _activeNodeCustomModalDialog->exec();
-        Q_UNUSED(accepted);
+        // a QPointer: the group set to false while its dialog is open (by a plug-in or a callback) closes the dialog
+        // from a nested call (the else branch), which clears _activeNodeCustomModalDialog and deletes the dialog later
+        QPointer<NATRON_PYTHON_NAMESPACE::PyModalDialog> dialog = new GroupKnobDialog(getDagGui()->getGui(), group);
+        _activeNodeCustomModalDialog = dialog;
+        dialog->move( GuiTest::cursorPos() );
+        ignore_result( dialog->exec() ); // (PyModalDialog::exec() gives the activation back)
         // Notify dialog closed
         group->onValueChanged(false, ViewSpec::all(), 0, eValueChangedReasonUserEdited, 0);
-        _activeNodeCustomModalDialog->deleteLater();
-        _activeNodeCustomModalDialog = 0;
+        if (dialog) {
+            dialog->deleteLater();
+        }
+        if (_activeNodeCustomModalDialog == dialog) {
+            _activeNodeCustomModalDialog = 0;
+        }
     } else if (_activeNodeCustomModalDialog) {
         _activeNodeCustomModalDialog->close();
         _activeNodeCustomModalDialog->deleteLater();

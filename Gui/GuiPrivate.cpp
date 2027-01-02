@@ -191,7 +191,6 @@ GuiPrivate::GuiPrivate(const GuiAppInstancePtr& app,
     , _viewerTabsMutex()
     , _viewerTabs()
     , _newOverlaysFocusQueued(false)
-    , _masterSyncViewer(0)
     , _activeViewer(0)
     , _histogramsMutex()
     , _histograms()

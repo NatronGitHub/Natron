@@ -33,19 +33,25 @@
 #include <objc/message.h>
 #endif
 
+#include <cstring>
+
 ///gui
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QtGlobal> // for Q_OS_*
 #include <QDebug>
 #include <QSettings>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QStyleHints>
 #include <QFileInfo>
+#include <QAbstractButton>
 #include <QApplication>
 #include <QDialog>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QFileOpenEvent>
+#include <QMouseEvent> // QInputEvent
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLWidget>
@@ -73,8 +79,10 @@ CLANG_DIAG_ON(uninitialized)
 #include "Global/QtCompat.h"
 
 #include "Gui/CurveWidget.h"
+#include "Gui/DockablePanel.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
+#include "Gui/GuiDefines.h"
 #include "Gui/GuiTest.h"
 #include "Gui/KnobGuiFactory.h"
 #include "Gui/ScriptEditor.h"
@@ -181,7 +189,7 @@ GuiApplicationManager::registerGuiMetaTypes() const
 
 #ifdef Q_OS_DARWIN
 static bool
-dockClickHandler(id self,SEL _cmd,...)
+dockClickHandler(id self, SEL _cmd, ...)
 {
     Q_UNUSED(self)
     Q_UNUSED(_cmd)
@@ -231,21 +239,25 @@ public:
         id cls = (id)objc_getClass("NSApplication");
         id appInst = objc_msgSend(cls, sel_registerName("sharedApplication"));
 
-        if(appInst != NULL) {
+        if (appInst != NULL) {
             objc_object* delegate = objc_msgSend(appInst, sel_registerName("delegate"));
             Class delClass = (Class)objc_msgSend(delegate,  sel_registerName("class"));
             SEL shouldHandle = sel_registerName("applicationShouldHandleReopen:hasVisibleWindows:");
             if (class_getInstanceMethod(delClass, shouldHandle)) {
-                if (class_replaceMethod(delClass, shouldHandle, (IMP)dockClickHandler, "B@:"))
+                if (class_replaceMethod(delClass, shouldHandle, (IMP)dockClickHandler, "B@:")) {
                     qDebug() << "Registered dock click handler (replaced original method)";
-                else
+                }
+                else {
                     qWarning() << "Failed to replace method for dock click handler";
+                }
             }
             else {
-                if (class_addMethod(delClass, shouldHandle, (IMP)dockClickHandler,"B@:"))
+                if (class_addMethod(delClass, shouldHandle, (IMP)dockClickHandler, "B@:")) {
                     qDebug() << "Registered dock click handler";
-                else
+                }
+                else {
                     qWarning() << "Failed to register dock click handler";
+                }
             }
         }
 #  endif
@@ -325,7 +337,7 @@ public:
             QWidget* w = static_cast<QWidget*>(watched);
             if ( w->isWindow() ) {
                 w->setAttribute(Qt::WA_ShowWithoutActivating);
-                if ( QWindow* window = w->windowHandle() ) {
+                if ( QWindow * window = w->windowHandle() ) {
                     window->setProperty("_q_showWithoutActivating", true);
                 }
             }
@@ -336,18 +348,25 @@ public:
 };
 
 /**
- * @brief In GUI test mode (GuiApplicationManager::isGuiTestNoFocus()), drop the Enter and Leave events that the
- * window system sends to Natron's windows for the real pointer. The tests drive Natron with synthetic pointer
- * events, which send their own Enter and Leave events to the widgets (GuiTest), while the real pointer is wherever
- * the person using the desktop left it. Inside Natron the undo stack and the focus follow the pointer
- * (PanelWidget::enterEventBase()), so an Enter for the real pointer would make the stack of the panel under it
- * active in the middle of a test: Qt 6 on macOS sends one to the window under the pointer when a popup menu closes.
+ * @brief In GUI test mode (GuiApplicationManager::isGuiTestNoFocus()), drop the events that the window system sends
+ * to Natron's windows for the real pointer: Enter and Leave, and the mouse and wheel events. The tests drive Natron
+ * with synthetic pointer events, which send their own Enter and Leave events to the widgets (GuiTest), while the
+ * real pointer is wherever the person using the desktop left it, and moves and clicks there. Inside Natron the undo
+ * stack and the focus follow the pointer (PanelWidget::enterEventBase()), so an Enter for the real pointer would
+ * make the stack of the panel under it active in the middle of a test: Qt 6 on macOS sends one to the window under
+ * the pointer when a popup menu closes. On macOS, Qt also gives an open popup whose parent window is not active, as
+ * here, the presses and moves of the pointer in the other applications (QCocoaWindow's global event monitor): a
+ * click in another application would close the popup of a test (the node creation dialog of the node graph).
+ * The mouse events of NatronGuiTest.penEvent(windowSystem=True) still go through
+ * (GuiTest::isTestWindowSystemMouseEvent()). Only the delivery of the real pointer's events is dropped: Qt's own record
+ * of the pointer, its position and its buttons (QGuiApplicationPrivate::processMouseEvent() updates it before the
+ * event reaches the window), still follows the real pointer.
  **/
-class RealPointerEnterLeaveFilter
+class RealPointerFilter
     : public QObject
 {
 public:
-    explicit RealPointerEnterLeaveFilter(QObject* parent)
+    explicit RealPointerFilter(QObject* parent)
         : QObject(parent)
     {
     }
@@ -357,9 +376,16 @@ public:
     {
         // the window system's Enter and Leave are sent spontaneously to a QWindow (QGuiApplicationPrivate::
         // processEnterEvent() and processLeaveEvent()), and QWidgetWindow passes them to its widgets
-        const bool enterOrLeave = (e->type() == QEvent::Enter) || (e->type() == QEvent::Leave);
+        const QEvent::Type type = e->type();
+        const bool enterOrLeave = (type == QEvent::Enter) || (type == QEvent::Leave);
+        // and so are its mouse and wheel events (QGuiApplicationPrivate::processMouseEvent() and processWheelEvent())
+        const bool mouse = ( (type == QEvent::MouseButtonPress) || (type == QEvent::MouseButtonRelease) ||
+                             (type == QEvent::MouseButtonDblClick) || (type == QEvent::MouseMove) ||
+                             (type == QEvent::Wheel) );
+        const bool testEvent = mouse && GuiTest::isTestWindowSystemMouseEvent( *static_cast<QInputEvent*>(e) );
+        const bool realPointer = enterOrLeave || (mouse && !testEvent);
 
-        return enterOrLeave && e->spontaneous() && watched->isWindowType();
+        return realPointer && e->spontaneous() && watched->isWindowType();
     }
 };
 
@@ -400,14 +426,30 @@ GuiApplicationManager::initializeQApp(int &argc,
         // so the OpenGL objects of the widgets and of the OFX overlays drawn in them stay valid
         // (#536). This must be set before the QApplication is created.
         QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+        // a style asked for on the command line (-style), read by the QApplication constructor, which removes it
+        bool styleArgument = false;
+        for (int i = 1; i < argc; ++i) {
+            if ( (std::strcmp(argv[i], "-style") == 0) || (std::strncmp(argv[i], "-style=", 7) == 0) ||
+                 (std::strcmp(argv[i], "--style") == 0) || (std::strncmp(argv[i], "--style=", 8) == 0) ) {
+                styleArgument = true;
+            }
+        }
         app = new Application(this, argc, argv);
+        // the Fusion style on every platform: it draws from the application palette, which follows the theme
+        // (Gui::loadStyleSheet()), where the macOS and Windows styles draw parts with the system's colours; a style
+        // asked for with -style or QT_STYLE_OVERRIDE is kept
+        if ( !styleArgument && qEnvironmentVariableIsEmpty("QT_STYLE_OVERRIDE") ) {
+            if ( QStyle * fusion = QStyleFactory::create( QString::fromUtf8("Fusion") ) ) {
+                QApplication::setStyle(fusion);
+            }
+        }
     }
     // QDesktopWidget is gone in Qt6. Its logicalDpiX()/logicalDpiY() rounded
     // the primary screen's QScreen values, and returned 72 when there was no
     // screen. Keep both, so that Qt5 builds behave exactly as before.
     double dpiX = 72.;
     double dpiY = 72.;
-    if ( QScreen* screen = QGuiApplication::primaryScreen() ) {
+    if ( QScreen * screen = QGuiApplication::primaryScreen() ) {
         // rounded, as QDesktopWidget::logicalDpiX()/Y() did
         dpiX = qRound( screen->logicalDotsPerInchX() );
         dpiY = qRound( screen->logicalDotsPerInchY() );
@@ -422,13 +464,14 @@ GuiApplicationManager::initializeQApp(int &argc,
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     QObject::connect( QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &GuiApplicationManager::onSystemColorSchemeMaybeChanged );
 #else
-    app->installEventFilter(this);
     QObject::connect( app, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive) {
             _imp->systemColorSchemeTimer.start();
         }
     } );
 #endif
+    // the theme changes, the stale OpenGL widgets, and the presses of the buttons that take no focus (eventFilter())
+    app->installEventFilter(this);
 
     // The OpenGL functions of the viewer and the other OpenGL widgets (glad's) are those of Qt's contexts, with Qt's
     // loader; the renders use HostSupport's contexts and loader (#1984). Load them now, in a context of Qt's on an
@@ -471,7 +514,7 @@ GuiApplicationManager::initializeQApp(int &argc,
         QtMac::setupGuiTestNoFocus();
 #endif
         app->installEventFilter( new ShowWithoutActivatingFilter(app) );
-        app->installEventFilter( new RealPointerEnterLeaveFilter(app) );
+        app->installEventFilter( new RealPointerFilter(app) );
     }
 
     // use namespace workaround
@@ -1152,7 +1195,8 @@ GuiApplicationManager::populateShortcuts()
 
     registerMouseShortcut(kShortcutGroupViewer, kShortcutIDMousePickColor, kShortcutDescMousePickColor, Qt::ControlModifier, Qt::LeftButton);
     registerMouseShortcut(kShortcutGroupViewer, kShortcutIDMouseRectanglePick, kShortcutDescMouseRectanglePick, Qt::ShiftModifier | Qt::ControlModifier, Qt::LeftButton);
-    //registerMouseShortcut(kShortcutGroupViewer, kShortcutIDMousePickInputColor, kShortcutDescMousePickInputColor, Qt::ControlModifier | Qt::AltModifier, Qt::LeftButton);
+    registerMouseShortcut(kShortcutGroupViewer, kShortcutIDMousePickInputColor, kShortcutDescMousePickInputColor, Qt::ControlModifier | Qt::AltModifier, Qt::LeftButton);
+    registerMouseShortcut(kShortcutGroupViewer, kShortcutIDMouseRectanglePickInput, kShortcutDescMouseRectanglePickInput, Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier, Qt::LeftButton);
 
 
     ///Player
@@ -1182,9 +1226,15 @@ GuiApplicationManager::populateShortcuts()
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphNavigateUpstream, kShortcutDescActionGraphNavigateUpstream, Qt::NoModifier, Qt::Key_Up);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectUp, kShortcutDescActionGraphSelectUp, Qt::ShiftModifier, Qt::Key_Up);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDown, kShortcutDescActionGraphSelectDown, Qt::ShiftModifier, Qt::Key_Down);
+    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectUpstream, kShortcutDescActionGraphSelectUpstream, Qt::ShiftModifier | Qt::ControlModifier, Qt::Key_Up);
+    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectDownstream, kShortcutDescActionGraphSelectDownstream, Qt::ShiftModifier | Qt::ControlModifier, Qt::Key_Down);
+    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectConnected, kShortcutDescActionGraphSelectConnected, Qt::ControlModifier | Qt::AltModifier, Qt::Key_A);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectAll, kShortcutDescActionGraphSelectAll, Qt::ControlModifier, Qt::Key_A);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectAllVisible, kShortcutDescActionGraphSelectAllVisible, Qt::ShiftModifier | Qt::ControlModifier, Qt::Key_A);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSelectSimilar, kShortcutDescActionGraphSelectSimilar, Qt::NoModifier, (Qt::Key)0);
+    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphUpgradeNodes, kShortcutDescActionGraphUpgradeNodes, Qt::NoModifier, (Qt::Key)0);
+    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphReplaceNode, kShortcutDescActionGraphReplaceNode, Qt::NoModifier, (Qt::Key)0);
+    registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphReadWrittenFiles, kShortcutDescActionGraphReadWrittenFiles, Qt::NoModifier, Qt::Key_I);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphAutoHideInputs, kShortcutDescActionGraphAutoHideInputs, Qt::NoModifier, (Qt::Key)0);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphHideInputs, kShortcutDescActionGraphHideInputs, Qt::NoModifier, (Qt::Key)0);
     registerKeybind(kShortcutGroupNodegraph, kShortcutIDActionGraphSwitchInputs, kShortcutDescActionGraphSwitchInputs, Qt::ShiftModifier, Qt::Key_X);
@@ -1408,7 +1458,7 @@ GuiApplicationManager::clearNodeClipBoard()
 ///The symbol has been generated by Shiboken in  Engine/NatronEngine/natronengine_module_wrapper.cpp
 extern "C"
 {
-PyObject* PyInit_NatronGui();
+    PyObject* PyInit_NatronGui();
 }
 
 
@@ -1512,15 +1562,84 @@ GuiApplicationManager::getSystemColorScheme() const
 #endif
 }
 
+// A press on a button that opens a dialog and takes no focus, such as the button of a File parameter that opens its
+// file dialog (it has the property NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY), leaves the focus in the field of its panel
+// that has it, where a value is being typed: the typing goes on there after the dialog. The other buttons that take no
+// focus (e.g. the panel's Undo, whose action needs the typed value committed first) keep Qt's rule: Qt gives the focus
+// of a real press to the nearest ancestor of the pressed widget that takes the click focus (QApplication::notify(),
+// before the press reaches the widget), which is the panel's page tab widget (it takes the focus of a click on the
+// panel's background, for the player keys: DockablePanelTabWidget), and the field's focus out commits the typed value.
+// Qt stops at a widget whose focus proxy has the focus already: so while the press is delivered, the button's focus
+// proxy is the widget that has the focus. The press comes to the window first (its QWindow), then to the button, after
+// Qt gave the focus.
+static void
+keepFocusOnButtonPress(QObject* watched,
+                       QEvent* event,
+                       QPointer<QWidget>& pressedButton)
+{
+    if ( watched->isWidgetType() ) {
+        if (pressedButton && (pressedButton.data() == watched)) {
+            pressedButton->setFocusProxy(nullptr);
+            pressedButton.clear();
+        }
+
+        return;
+    }
+    if ( !watched->isWindowType() || !event->spontaneous() ) {
+        return;
+    }
+    if (pressedButton) {
+        // the last one got no press (e.g. a popup took it)
+        pressedButton->setFocusProxy(nullptr);
+        pressedButton.clear();
+    }
+    const QMouseEvent* mouse = static_cast<const QMouseEvent*>(event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QPoint global = mouse->globalPosition().toPoint();
+#else
+    const QPoint global = mouse->globalPos();
+#endif
+    QAbstractButton* button = qobject_cast<QAbstractButton*>( QApplication::widgetAt(global) );
+    QWidget* focus = QApplication::focusWidget();
+    if ( !button || !focus || (focus == button) || !button->property(NATRON_KEEPS_FOCUS_ON_PRESS_PROPERTY).toBool() ||
+         (button->focusPolicy() != Qt::NoFocus) || button->focusProxy() || focus->isAncestorOf(button) ||
+         QApplication::activePopupWidget() ) {
+        return;
+    }
+    // the focus is in the button's own panel (a field of the panel that the user is using)
+    DockablePanel* panel = nullptr;
+    for (QWidget* w = button->parentWidget(); w && !panel; w = w->parentWidget()) {
+        panel = qobject_cast<DockablePanel*>(w);
+    }
+    if ( !panel || !panel->isAncestorOf(focus) ) {
+        return;
+    }
+    button->setFocusProxy(focus);
+    pressedButton = button;
+    // (in case the press doesn't reach the button)
+    QPointer<QWidget>* pressed = &pressedButton; // (a member of the application manager, which outlives it)
+    QTimer::singleShot( 0, button, [pressed, button]() {
+        if (pressed->data() == button) {
+            button->setFocusProxy(nullptr);
+            pressed->clear();
+        }
+    } );
+}
+
 bool
 GuiApplicationManager::eventFilter(QObject* watched,
                                    QEvent* event)
 {
+    if ( (event->type() == QEvent::MouseButtonPress) || (event->type() == QEvent::MouseButtonDblClick) ) {
+        keepFocusOnButtonPress(watched, event, _imp->pressedButton);
+    }
+#if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
     // a change of the system's theme or of the application palette (also when Natron sets its own): check once,
     // at the next pass of the event loop
     if ( (event->type() == QEvent::ThemeChange) || (event->type() == QEvent::ApplicationPaletteChange) ) {
         _imp->systemColorSchemeTimer.start();
     }
+#endif
     if ( (event->type() == QEvent::Show) && !_imp->staleOpenGLWidgets.isEmpty() ) {
         for (int i = 0; i < _imp->staleOpenGLWidgets.size(); ++i) {
             QWidget* w = _imp->staleOpenGLWidgets[i].data();
@@ -1590,9 +1709,9 @@ GuiApplicationManager::onAppearanceTimerTriggered()
             }
         }
         _imp->staleOpenGLWidgets.clear();
-        for (QWidget* w : widgets) {
+        for (QWidget * w : widgets) {
             w->update();
-            if ( !w->isVisible() && qobject_cast<QOpenGLWidget*>(w) ) {
+            if ( !w->isVisible() && qobject_cast<QOpenGLWidget * >(w) ) {
                 _imp->staleOpenGLWidgets.push_back(w);
                 w->installEventFilter(this); // its Show event
             }

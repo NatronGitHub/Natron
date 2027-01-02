@@ -58,9 +58,9 @@ class NodeGraphPrivate;
 class NodeGraph
     : public QGraphicsView, public NodeGraphI, public PanelWidget
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -262,6 +262,23 @@ public Q_SLOTS:
     // add to the selection the nodes of the same plug-ins as the selected nodes
     void selectSimilarNodes();
 
+    // add to the selection all the nodes upstream, or downstream, of the selected nodes
+    void selectUpstreamNodes();
+    void selectDownstreamNodes();
+
+    // add to the selection all the nodes connected to the selected nodes, the sibling branches too
+    void selectConnectedNodes();
+
+    // upgrade the selected nodes to the latest versions of their plug-ins or PyPlugs, as one undo step (#2994)
+    void upgradeSelectedNodes();
+
+    // choose a plug-in in the node creation dialog, and replace the selected node with a node of it, with the same
+    // connections, as one undo step (#784)
+    void replaceSelectedNode();
+
+    // create a Read node of the file of each selected Write node that has one, below it, as one undo step (#545)
+    void createReadNodesFromSelectedWriteNodes();
+
     void expandSelectedGroups();
 
     ///All these actions also work for backdrops
@@ -285,6 +302,8 @@ public Q_SLOTS:
     void popCreateNodeDialog();
 
     void onCreateNodeDialogFinished(bool accepted);
+
+    void onReplaceNodeDialogFinished(bool accepted);
 
     void popFindDialog( const QPoint& pos = QPoint(0, 0) );
 
@@ -350,6 +369,24 @@ private:
 
     void showNodePanel(bool casIsCtrl, bool casIsShift, NodeGui* nearbyNode);
 
+    enum TreeDirectionEnum
+    {
+        eTreeDirectionUpstream,
+        eTreeDirectionDownstream,
+        eTreeDirectionBoth // at each node, so that the sibling branches are reached too
+    };
+
+    // nodes, then the nodes that the links reach from them in the given direction, masks included, each of them once.
+    // The walk stays in this graph, and skips the deleted and the hidden nodes
+    NodesGuiList getConnectedNodes(const NodesGuiList& nodes, TreeDirectionEnum direction) const;
+
+    // add to the selection the nodes that getConnectedNodes() finds from it; the last selected node stays the last
+    void extendSelection(TreeDirectionEnum direction);
+
+    // Ctrl+Shift+click: add node and all the nodes upstream of it to selectionBefore, the selection before the click,
+    // or, if node was in it, remove them from it
+    void toggleNodeAndUpstream(const NodeGuiPtr& node, const NodesGuiList& selectionBefore);
+
     void checkForHints(bool shiftdown, bool controlDown, const NodeGuiPtr& selectedNode, const QRectF& visibleSceneR);
 
     void moveSelectedNodesBy(bool shiftdown, bool controlDown, const QPointF& lastMousePosScene, const QPointF& newPos, const QRectF& visibleSceneR, bool userEdit);
@@ -405,9 +442,9 @@ struct FindNodeDialogPrivate;
 class FindNodeDialog
     : public QDialog
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -439,9 +476,9 @@ struct EditNodeNameDialogPrivate;
 class EditNodeNameDialog
     : public QDialog
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 

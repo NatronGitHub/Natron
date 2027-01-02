@@ -25,9 +25,12 @@ set(Tests_SOURCES
     AppTLS_Test.cpp
     BezierCPClone_Test.cpp
     BezierMoveKeyframe_Test.cpp
+    BezierOrientation_Test.cpp
+    BezierReverseFeather_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
     CpuCheck_Test.cpp
+    CrashReport_Test.cpp
     CreateNodeArgs_Test.cpp
     CUDARender_Test.cpp
     Curve_Test.cpp
@@ -104,6 +107,7 @@ set(Tests_SOURCES
     OfxCPURenderSupport_Test.cpp
     OfxClipComponents_Test.cpp
     OfxClipComponentsView_Test.cpp
+    OfxClipConnected_Test.cpp
     OfxClipDepth_Test.cpp
     OfxClipGetImage_Test.cpp
     OfxClipPreferences_Test.cpp
@@ -134,6 +138,7 @@ set(Tests_SOURCES
     OfxParamRange_Test.cpp
     OfxParamUI_Test.cpp
     OfxParamScriptName_Test.cpp
+    OfxParamInterpType_Test.cpp
     OfxStringValues_Test.cpp
     OfxParamCopy_Test.cpp
     OfxOpenGLSupport_Test.cpp
@@ -163,6 +168,7 @@ set(Tests_SOURCES
     OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp
     OpenGLRenderers_Test.cpp
+    OpenGLStartup_Test.cpp
     OperationCost_Test.cpp
     ParamRandom_Test.cpp
     PixelAspectReformat_Test.cpp
@@ -182,15 +188,18 @@ set(Tests_SOURCES
     PyExprUtilsNoise_Test.cpp
     PyParamDefault_Test.cpp
     PyParamReadAsOne_Test.cpp
+    PythonEnvPaths_Test.cpp
     PythonGILUnlocker_Test.cpp
     PythonScript_Test.cpp
     PythonUndoGroup_Test.cpp
     QHttpServer_Test.cpp
     ProjectFileFormat_Test.cpp
     ProjectFormatLoad_Test.cpp
+    ProjectLoadManyParams_Test.cpp
     ProjectObsoleteParams_Test.cpp
     ProjectOcioConfig_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
+    ProjectSaveReproducible_Test.cpp
     PythonExpressionScope_Test.cpp
     QtLocks_Test.cpp
     ReadNodeDecoderCreation_Test.cpp
@@ -205,6 +214,7 @@ set(Tests_SOURCES
     RenderTLSLifetime_Test.cpp
     RenderThreadSafety_Test.cpp
     RenderThreads_Test.cpp
+    RenderTimeHold_Test.cpp
     RotoPaint_Test.cpp
     RotoPaintStrokeRender_Test.cpp
     RotoRender_Test.cpp
@@ -215,6 +225,8 @@ set(Tests_SOURCES
     ShuffleAutoConnect_Test.cpp
     Singleton_Test.cpp
     StrUtilsFormat_Test.cpp
+    StrUtilsPaths_Test.cpp
+    StrUtilsUnicode_Test.cpp
     Timer_Test.cpp
     LibMVTrackRegion_Test.cpp
     RobustSampling_Test.cpp
@@ -566,7 +578,7 @@ if(TARGET HostSupportCUDA)
     # fails it. On Linux, Mesa's llvmpipe gives the OpenGL node of the mixed tree a renderer; elsewhere that test, and
     # the OfxCPURenderSupport tests that need an OpenGL renderer, are left out (Tests runs them). Its own caches: the
     # plug-ins are described with CUDA there.
-    set(_natron_tests_cuda_fake_filter "CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*")
+    set(_natron_tests_cuda_fake_filter "CUDARender.*:OfxCPURenderSupport.*")
     set(_natron_tests_cuda_fake_env "NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-cuda-fake")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         list(APPEND _natron_tests_cuda_fake_env "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
@@ -575,6 +587,7 @@ if(TARGET HostSupportCUDA)
             ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLDisabledDoesNotRender"
             ":OfxCPURenderSupport.NoCPUOnInstanceProjectOpenGLDisabledDoesNotRender"
             ":OfxCPURenderSupport.NoCPUOnInstancePluginOpenGLDisabledDoesNotRender"
+            ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLBelowTheCPURenders"
             ":OfxCPURenderSupport.NoCPUOnInstanceOpenGLAttachFailedDoesNotRender")
     endif()
     add_test(NAME TestsCUDAFake COMMAND Tests "--gtest_filter=${_natron_tests_cuda_fake_filter}")
@@ -587,6 +600,30 @@ endif()
 add_test(NAME TestsOfxBundlePyPlugOverride COMMAND Tests "--gtest_filter=OfxBundlePyPlugs.*")
 set_tests_properties(TestsOfxBundlePyPlugOverride PROPERTIES
     ENVIRONMENT "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/ofx-bundle-pyplugs-override;PYTHONDONTWRITEBYTECODE=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-pyplug-override")
+# Windows: a DLL that reports a crash from its DllMain, under the loader lock (CrashReport_Test.cpp)
+if(WIN32)
+    add_library(NatronTestCrashInDllMain MODULE CrashInDllMain/CrashInDllMain.cpp)
+    set_target_properties(NatronTestCrashInDllMain PROPERTIES AUTOMOC OFF)
+    add_dependencies(Tests NatronTestCrashInDllMain)
+    target_compile_definitions(Tests PRIVATE NATRON_TESTS_CRASH_IN_DLLMAIN="$<TARGET_FILE:NatronTestCrashInDllMain>")
+endif()
+# Windows: OpenGLStartupCheck, the startup of Natron.exe that chooses its opengl32.dll (Engine/OpenGLStartup.h), with a
+# folder of OpenGLStartup_Test.cpp's; and Natron.exe itself, which that test checks imports nothing from opengl32.dll
+if(WIN32)
+    add_executable(OpenGLStartupCheck
+        OpenGLStartupCheck/main.cpp
+        ../Engine/OpenGLStartup.cpp
+        ../Global/StrUtils.cpp
+        ../Global/OpenGL32Imports.cpp)
+    set_target_properties(OpenGLStartupCheck PROPERTIES AUTOMOC OFF)
+    target_include_directories(OpenGLStartupCheck PRIVATE ..)
+    # (the headers of Global/Macros.h and Python.h, and gdi32 for the probe's pixel format)
+    target_link_libraries(OpenGLStartupCheck PRIVATE Qt::Core Python3::Python gdi32 user32)
+    add_dependencies(Tests OpenGLStartupCheck Natron)
+    target_compile_definitions(Tests PRIVATE
+        NATRON_TESTS_OPENGL_STARTUP_CHECK="$<TARGET_FILE:OpenGLStartupCheck>"
+        NATRON_TESTS_NATRON_EXE="$<TARGET_FILE:Natron>")
+endif()
 target_compile_definitions(Tests PRIVATE
     NATRON_TESTS_OFX_PLUGIN_DIR="${NATRON_TESTS_OFX_PLUGIN_DIR}"
     NATRON_TESTS_OFX_PLUGIN_BINARY="$<TARGET_FILE:NatronTestPlugin>"
@@ -609,12 +646,16 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME GuiSmokeTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_gui_smoke_test.py $<TARGET_FILE:Natron>)
     # one Natron GUI at a time, as the gui.* tests (ctest -j)
-    set_tests_properties(GuiSmokeTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 960 LABELS gui RESOURCE_LOCK NatronGui)
+    set_tests_properties(GuiSmokeTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1260 LABELS gui RESOURCE_LOCK NatronGui)
     # a GUI test run by hand (Natron --test without --cache-dir or NATRON_DISK_CACHE_PATH) has disk caches of its
     # own, removed at exit, never the user's
     add_test(NAME GuiTestCacheDirByHand
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_cache_dir_by_hand_test.py $<TARGET_FILE:Natron>)
     set_tests_properties(GuiTestCacheDirByHand PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360 LABELS gui RESOURCE_LOCK NatronGui)
+    # a saved project stays saved once the auto-save delay is over (there are no auto-saves with Natron --test)
+    add_test(NAME GuiSavedProjectTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_saved_project_test.py $<TARGET_FILE:Natron>)
+    set_tests_properties(GuiSavedProjectTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360 LABELS gui RESOURCE_LOCK NatronGui)
     # NatronRenderer exits with status 1 when the render of a Write node failed
     add_test(NAME RenderFailureStatusTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_render_failure_status_test.py $<TARGET_FILE:NatronRenderer>)
@@ -793,6 +834,13 @@ if(NATRON_BUILD_GUI_TESTS)
 else()
     set(NatronGuiTests_SCRIPTS)
 endif()
+# Linux and BSD: the system's fontconfig configuration with grayscale antialiasing (Tests/gui/fonts-grayscale.conf):
+# natroncontrast.py measures text at the core of its glyphs, which subpixel antialiasing tints (Ubuntu turns it on)
+if(UNIX AND NOT APPLE)
+    set(_natron_gui_test_fonts ";FONTCONFIG_FILE=${CMAKE_CURRENT_SOURCE_DIR}/gui/fonts-grayscale.conf")
+else()
+    set(_natron_gui_test_fonts "")
+endif()
 foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
     get_filename_component(_natron_gui_test_name "${_natron_gui_test}" NAME_WE)
     string(REGEX REPLACE "^test_" "" _natron_gui_test_name "${_natron_gui_test_name}")
@@ -843,7 +891,14 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
         TIMEOUT ${_natron_gui_test_timeout}
         # one Natron GUI at a time
         RESOURCE_LOCK NatronGui
-        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}${_natron_gui_test_focus}${_natron_gui_test_env}")
+        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}${_natron_gui_test_focus}${_natron_gui_test_fonts}${_natron_gui_test_env}")
+    # A test that measures a time ratio, which the tests running beside it could make fail, has the line
+    # "# NatronGuiTest: serial": it runs alone (RUN_SERIAL), with the label perf, as TestsPerf
+    file(STRINGS "${_natron_gui_test}" _natron_gui_test_serial REGEX "^# NatronGuiTest: serial")
+    if(_natron_gui_test_serial)
+        set_property(TEST ${_natron_gui_test_target} PROPERTY RUN_SERIAL TRUE)
+        set_property(TEST ${_natron_gui_test_target} APPEND PROPERTY LABELS perf)
+    endif()
     # the test plug-ins first, then the user's OFX_PLUGIN_PATH (e.g. openfx-misc for the Transform test)
     if(NOT CMAKE_VERSION VERSION_LESS 3.22)
         set_property(TEST ${_natron_gui_test_target} PROPERTY ENVIRONMENT_MODIFICATION
@@ -868,12 +923,13 @@ endif()
 # creates with the Tab dialog, the one that test_paste_pyplug_inner_edits.py copies (#2541), the ones whose Roto
 # nodes test_roto_pyplug_base_layer_removed.py empties (#2540), the one that test_paste_pyplug_log_wording.py and
 # test_paste_pyplug_inner_expressions.py paste (#3029), the one with a secret page that test_page_secret_tab.py
-# opens, the one with OpenColorIO nodes of test_load_report_ocio.py and test_pyplug_ocio_queued_values.py, and the one
-# whose script sets the values of test_pyplug_preview_script_values.py
+# opens, the one with OpenColorIO nodes of test_load_report_ocio.py and test_pyplug_ocio_queued_values.py, the one
+# whose script sets the values of test_pyplug_preview_script_values.py, and the toolset of test_graph_replace_node.py
 if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version gui.graph_par_reformat gui.paste_pyplug_inner_edits
         gui.roto_pyplug_base_layer_removed gui.paste_pyplug_log_wording gui.paste_pyplug_inner_expressions
         gui.page_secret_tab gui.load_report_ocio gui.pyplug_ocio_queued_values gui.pyplug_preview_script_values
+        gui.graph_replace_node
         APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
@@ -960,9 +1016,9 @@ set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path head
     headless.table_value_malformed
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
-# the test plug-ins (Tests/OfxTestPlugin), which it needs instead of openfx-misc: they replace the user's
-# OFX_PLUGIN_PATH, since it needs nothing else
-set_property(TEST headless.callback_names_only
+# the test plug-ins (Tests/OfxTestPlugin), which they need instead of openfx-misc: they replace the user's
+# OFX_PLUGIN_PATH, since they need nothing else
+set_property(TEST headless.callback_names_only headless.gpu_api_order
     APPEND PROPERTY ENVIRONMENT "OFX_PLUGIN_PATH=${NATRON_TESTS_OFX_PLUGIN_DIR}")
 # the same, with a built-in OCIO config, which has no folder: the project's own [OCIO] path is saved
 add_test(NAME headless.project_relative_paths_builtin_ocio COMMAND NatronRenderer --no-settings

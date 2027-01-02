@@ -34,9 +34,11 @@
 
 #include "Global/Macros.h"
 
+#include <chrono>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -154,7 +156,13 @@ TEST_F(OpenGLRenderFailed, RetriedOnTheCPU)
 
     const int glRenders = NatronTestPlugin::counter("GPURenderFailed.glRenders");
     const int cpuRenders = NatronTestPlugin::counter("GPURenderFailed.cpuRenders");
+    const NatronTest::ScopedGPURenderLog log;
+    testing::internal::CaptureStderr();
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
+    const std::string err = testing::internal::GetCapturedStderr();
+    // NATRON_GPU_RENDER_LOG=1 says so, and what renders next
+    EXPECT_NE( std::string::npos, err.find("OpenGL render failed: " + node->getScriptName_mt_safe() + " frame 1, next: CPU\n") ) << err;
+    EXPECT_EQ( std::string::npos, err.find("OpenGL render: ") ) << err;
     // the OpenGL render was tried, and failed
     EXPECT_EQ( glRenders + 1, NatronTestPlugin::counter("GPURenderFailed.glRenders") );
     // then the frame was rendered on the CPU
@@ -179,11 +187,69 @@ TEST_F(OpenGLRenderFailed, NoCPURenderIsAnError)
 
     const int glRenders = NatronTestPlugin::counter("GPUOnlyRenderFailed.glRenders");
     const int cpuRenders = NatronTestPlugin::counter("GPUOnlyRenderFailed.cpuRenders");
+    const NatronTest::ScopedGPURenderLog log;
+    testing::internal::CaptureStderr();
     EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
+    const std::string err = testing::internal::GetCapturedStderr();
+    EXPECT_NE( std::string::npos, err.find("OpenGL render failed: " + node->getScriptName_mt_safe() +
+                                           " frame 1, next: none (this plug-in cannot render on the CPU)\n") ) << err;
     EXPECT_EQ( glRenders + 1, NatronTestPlugin::counter("GPUOnlyRenderFailed.glRenders") );
     // never on the CPU (the user is told why in a persistent message, which is only printed in background
     // mode)
     EXPECT_EQ( cpuRenders, NatronTestPlugin::counter("GPUOnlyRenderFailed.cpuRenders") );
+}
+
+// kOfxStatFailed from the OpenGL render, which doesn't ask for another render: the frame isn't rendered on the CPU, and
+// the line of NATRON_GPU_RENDER_LOG=1 doesn't say that the plug-in can't. If the render is aborted during the OpenGL render,
+// which then returns the same error, no line is printed.
+TEST_F(OpenGLRenderFailed, StatFailedIsLogged)
+{
+    if ( !canRunTest(kNatronTestPluginGPURenderFailed) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    ASSERT_TRUE( enabler.isEnabled() );
+    NatronTest::NodeScope nodes;
+    const NodePtr node = createGraph(nodes, kNatronTestPluginGPURenderFailed, false);
+    ASSERT_TRUE( bool(node) );
+    struct StatFailed
+    {
+        StatFailed() { NatronTestPlugin::setCounter("GPURenderFailed.statFailed", 1); }
+        ~StatFailed() { NatronTestPlugin::setCounter("GPURenderFailed.statFailed", 0); }
+    } statFailed;
+
+    const int glRenders = NatronTestPlugin::counter("GPURenderFailed.glRenders");
+    const int cpuRenders = NatronTestPlugin::counter("GPURenderFailed.cpuRenders");
+    const NatronTest::ScopedGPURenderLog log;
+    testing::internal::CaptureStderr();
+    EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
+    std::string err = testing::internal::GetCapturedStderr();
+    const std::string line = "OpenGL render failed: " + node->getScriptName_mt_safe() + " frame 1, next: none (the plug-in failed)\n";
+    EXPECT_NE( std::string::npos, err.find(line) ) << err;
+    EXPECT_EQ( err.find("OpenGL render failed: "), err.rfind("OpenGL render failed: ") ) << err;
+    EXPECT_EQ( glRenders + 1, NatronTestPlugin::counter("GPURenderFailed.glRenders") );
+    EXPECT_EQ( cpuRenders, NatronTestPlugin::counter("GPURenderFailed.cpuRenders") );
+
+    // the OpenGL render of frame 2 waits until it is aborted
+    NatronTestPlugin::setCounter("GPURenderFailed.statFailed", 2);
+    const int abortSeen = NatronTestPlugin::counter("GPURenderFailed.abortSeen");
+    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
+    testing::internal::CaptureStderr();
+    {
+        NatronTest::JoiningThread abortInRender([&]() {
+            const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while ( (NatronTestPlugin::counter("GPURenderFailed.glRenders") < glRenders + 2) &&
+                    (std::chrono::steady_clock::now() < deadline) ) {
+                std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+            }
+            abortInfo->setAborted();
+        });
+        EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(node, 2., true, abortInfo) ) );
+    }
+    err = testing::internal::GetCapturedStderr();
+    EXPECT_EQ( glRenders + 2, NatronTestPlugin::counter("GPURenderFailed.glRenders") );
+    EXPECT_EQ( abortSeen + 1, NatronTestPlugin::counter("GPURenderFailed.abortSeen") ) << "not aborted in the OpenGL render";
+    EXPECT_EQ( std::string::npos, err.find("OpenGL render failed: ") ) << err;
 }
 
 // kOfxStatErrMemory from the OpenGL render: the frame is rendered again on the CPU.

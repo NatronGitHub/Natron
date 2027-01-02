@@ -141,8 +141,8 @@ value(const ImagePtr& image,
 // Metal and CUDA off in the Preferences (they come before OpenCL), for the lifetime of the object
 struct NoMetalNorCUDA
 {
-    NatronTest::ScopedGPURendering metal{ Settings::eEnableOpenGLDisabled, "enableMetalRendering" };
-    NatronTest::ScopedGPURendering cuda{ Settings::eEnableOpenGLDisabled, "enableCUDARendering" };
+    NatronTest::ScopedGPURendering metal{ Settings::eEnableOpenGLDisabled, GPUApi::Metal };
+    NatronTest::ScopedGPURendering cuda{ Settings::eEnableOpenGLDisabled, GPUApi::CUDA };
 };
 
 // The buffer pools of the OpenCL Devices of the enabled devices (HostSupport's Device::bufferPoolStats()), each through
@@ -198,8 +198,8 @@ private:
 struct OpenCLOnly
 {
     NoMetalNorCUDA before;
-    NatronTest::ScopedGPURendering openCL{ Settings::eEnableOpenGLEnabled, "enableOpenCLRendering" };
-    NatronTest::ScopedGPURendering openGL{ Settings::eEnableOpenGLDisabled, "enableOpenGLRendering" };
+    NatronTest::ScopedGPURendering openCL{ Settings::eEnableOpenGLEnabled, GPUApi::OpenCL };
+    NatronTest::ScopedGPURendering openGL{ Settings::eEnableOpenGLDisabled, GPUApi::OpenGL };
 };
 } // anon namespace
 
@@ -213,7 +213,7 @@ private:
     NatronTest::ScopedMemoryPressure _noPressure{ eMemoryPressureLevelNormal };
 };
 
-// Every level allows OpenCL: the node renders with it; its OpenCL checkbox, the Preferences, the plug-in's switch and
+// Every level allows OpenCL: the node renders with it; its GPU API order, the one of the Preferences or of the plug-in, and
 // the project's GPU Rendering each refuse it: the CPU (OpenGL is off)
 TEST_F(OpenCLRender, LevelsAllowOpenCL)
 {
@@ -224,7 +224,7 @@ TEST_F(OpenCLRender, LevelsAllowOpenCL)
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kGPUApis);
     ASSERT_TRUE(node);
-    ASSERT_TRUE( node->getKnobByName("enableOpenCLRendering") ) << "the node's OpenCL checkbox";
+    ASSERT_TRUE( node->getKnobByName(kGPUApiOrderKnobName) );
     ASSERT_TRUE( node->getKnobByName("enableGPURendering") );
 
     const int cl = counter("GPUApis.OpenCL");
@@ -234,19 +234,18 @@ TEST_F(OpenCLRender, LevelsAllowOpenCL)
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( 1., value(image, 10, 10, 3), kTolerance ) << "no Source";
 
-    // the node's checkbox
-    ASSERT_TRUE( setBool(node, "enableOpenCLRendering", false) );
+    // the node's GPU API order, without OpenCL
+    ASSERT_TRUE( NatronTest::allowGPUApi(node, GPUApi::OpenCL, false) );
     image = NatronTestPlugin::renderFrame(node, 2.);
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
-    ASSERT_TRUE( setBool(node, "enableOpenCLRendering", true) );
+    // (its own list would replace the two others)
+    std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) )->setValue("");
 
-    // the plug-in's switch (Preferences > Plug-ins)
-    Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kGPUApis), -1, -1, false);
-    ASSERT_TRUE(plugin);
-    ASSERT_TRUE( plugin->isGPUApiEnabled(GPUApi::OpenCL) );
-    plugin->setGPUApiEnabled(GPUApi::OpenCL, false);
-    image = NatronTestPlugin::renderFrame(node, 3.);
-    plugin->setGPUApiEnabled(GPUApi::OpenCL, true);
+    // the plug-in's (Preferences > Plug-ins)
+    {
+        NatronTest::ScopedPluginGPUApi off(kGPUApis, GPUApi::OpenCL, false);
+        image = NatronTestPlugin::renderFrame(node, 3.);
+    }
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
 
     // the project (Project Settings > GPU Rendering: Disabled)
@@ -259,7 +258,7 @@ TEST_F(OpenCLRender, LevelsAllowOpenCL)
 
     // the Preferences
     {
-        NatronTest::ScopedGPURendering off(Settings::eEnableOpenGLDisabled, "enableOpenCLRendering");
+        NatronTest::ScopedGPURendering off(Settings::eEnableOpenGLDisabled, GPUApi::OpenCL);
         image = NatronTestPlugin::renderFrame(node, 5.);
     }
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
@@ -269,24 +268,248 @@ TEST_F(OpenCLRender, LevelsAllowOpenCL)
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
 }
 
-// OpenCL comes before OpenGL: a plug-in that supports both renders with OpenCL, and with OpenGL when the node's
-// OpenCL checkbox is off
+// OpenCL comes before OpenGL: a plug-in that supports both renders with OpenCL, and with OpenGL when the
+// node's order has no OpenCL. Each level of the GPU API order can put OpenGL first: the first API is used, then
+// the next one if it fails
 TEST_F(OpenCLRender, OpenCLBeforeOpenGL)
 {
     if ( !canRunTest() || !NatronTest::requireOpenGLRendering() ) {
         return;
     }
     NoMetalNorCUDA before;
-    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, "enableOpenCLRendering");
-    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, "enableOpenGLRendering");
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
     NatronTest::NodeScope nodes;
     NodePtr node = nodes.create(kGPUApis);
     ASSERT_TRUE(node);
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
-    ASSERT_TRUE( setBool(node, "enableOpenCLRendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(node, GPUApi::OpenCL, false) );
     image = NatronTestPlugin::renderFrame(node, 2.);
     EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 0), kTolerance );
+
+    // OpenGL first: for the node
+    KnobStringPtr own = std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+    ASSERT_TRUE(own);
+    own->setValue("OpenGL,OpenCL,CPU");
+    image = NatronTestPlugin::renderFrame(node, 3.);
+    EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 0), kTolerance ) << "the node's order";
+    own->setValue("");
+    image = NatronTestPlugin::renderFrame(node, 4.);
+    EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
+
+    // for the plug-in
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    settings->setPluginGPUApiOrder(kGPUApis, "OpenGL,OpenCL,CPU");
+    image = NatronTestPlugin::renderFrame(node, 5.);
+    EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 0), kTolerance ) << "the plug-in's order";
+    settings->setPluginGPUApiOrder( kGPUApis, std::string() );
+
+    // for all
+    KnobStringPtr global = std::dynamic_pointer_cast<KnobString>( settings->getKnobByName(kGPUApiOrderKnobName) );
+    ASSERT_TRUE(global);
+    const std::string saved = global->getValue();
+    global->setValue("OpenGL,OpenCL,CPU");
+    image = NatronTestPlugin::renderFrame(node, 6.);
+    EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 0), kTolerance ) << "the order of the Preferences";
+
+    // the OpenGL render fails: OpenCL, the next one, for a plug-in that can render on the CPU or not
+    for (const char* id : { kGPUApis, kGPUApisNoCPU }) {
+        SCOPED_TRACE(id);
+        NodePtr failing = nodes.create(id);
+        ASSERT_TRUE(failing);
+        ASSERT_TRUE( setBool(failing, "failOpenGL", true) );
+        image = NatronTestPlugin::renderFrame(failing, 7.);
+        EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
+    }
+    global->setValue(saved);
+}
+
+// OpenGL is the first API of the node and can't render it, for another reason than a failed render: OpenCL, the next one,
+// renders, also for a plug-in that can't render on the CPU, and there is no error on the node
+// - kOfxActionOpenGLContextAttached fails: OpenGL isn't tried again in the next frame;
+// - the image is larger than the largest texture: OpenGL isn't tried.
+TEST_F(OpenCLRender, NextApiWhenOpenGLCannotRender)
+{
+    if ( !canRunTest() || !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NoMetalNorCUDA before;
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
+    NatronTest::NodeScope nodes;
+    for (const char* label : { "GPUApis", "GPUApisNoCPU" }) {
+        for (const char* param : { "failAttach", "wide" }) {
+            SCOPED_TRACE(std::string(label) + ", " + param);
+            NodePtr node = nodes.create(std::string("net.natron.test.") + label);
+            ASSERT_TRUE(node);
+            KnobStringPtr own = std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+            ASSERT_TRUE(own);
+            own->setValue("OpenGL,OpenCL,CPU");
+            ASSERT_TRUE( setBool(node, param, true) );
+            const int attach = counter(std::string(label) + ".attach");
+            const int gl = counter(std::string(label) + ".OpenGL");
+            const NatronTest::ScopedGPURenderLog log;
+            testing::internal::CaptureStderr();
+            for (double time : { 1., 2. }) {
+                ImagePtr image = NatronTestPlugin::renderFrame(node, time);
+                EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance ) << "frame " << time;
+                EXPECT_FALSE( node->hasPersistentMessage() ) << "frame " << time;
+            }
+            // NATRON_GPU_RENDER_LOG=1: the failure of the first frame only, with the next API
+            const std::string err = testing::internal::GetCapturedStderr();
+            const std::size_t first = err.find("OpenGL render failed: ");
+            if (param == std::string("failAttach")) {
+                EXPECT_NE( std::string::npos, err.find("OpenGL render failed: " + node->getScriptName_mt_safe() + " frame 1, next: OpenCL\n") ) << err;
+                EXPECT_EQ( first, err.rfind("OpenGL render failed: ") ) << err;
+            } else {
+                EXPECT_EQ(std::string::npos, first) << err;
+            }
+            EXPECT_EQ( (param == std::string("failAttach")) ? 1 : 0, counter(std::string(label) + ".attach") - attach );
+            EXPECT_EQ( 0, counter(std::string(label) + ".OpenGL") - gl );
+        }
+    }
+}
+
+// A plug-in that can't render on the CPU also uses the GPU APIs below the CPU, whichever list puts them there
+TEST_F(OpenCLRender, NoCPURendersWithAnApiBelowTheCPU)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApisNoCPU);
+    NodePtr withCPU = nodes.create(kGPUApis);
+    ASSERT_TRUE(node && withCPU);
+    KnobStringPtr own = std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    KnobStringPtr global = std::dynamic_pointer_cast<KnobString>( settings->getKnobByName(kGPUApiOrderKnobName) );
+    ASSERT_TRUE(own && global);
+    const std::string saved = global->getValue();
+    const char* const below = "CPU,OpenCL";
+    const struct
+    {
+        const char* node;
+        const char* plugin;
+        const char* preferences;
+    } cases[] = {
+        { below, "", "CPU" },
+        { "", below, "CPU" },
+        { "", "", below },
+    };
+    double time = 1.;
+    for (const auto& c : cases) {
+        SCOPED_TRACE(std::string(c.node) + "; " + c.plugin + "; " + c.preferences);
+        own->setValue(c.node);
+        settings->setPluginGPUApiOrder(kGPUApisNoCPU, c.plugin);
+        global->setValue(c.preferences);
+        ImagePtr image = NatronTestPlugin::renderFrame(node, time++);
+        EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
+        EXPECT_FALSE( node->hasPersistentMessage() );
+    }
+    // (a plug-in that can render on the CPU does)
+    EXPECT_NEAR( kNatronTestGPUApisCPU, value(NatronTestPlugin::renderFrame(withCPU, 1.), 10, 10, 0), kTolerance );
+    settings->setPluginGPUApiOrder( kGPUApisNoCPU, std::string() );
+    global->setValue(saved);
+}
+
+// The GPU APIs of a plug-in that can't render on the CPU are on both sides of the CPU: the one above first, then, when its
+// render fails, the one below. A plug-in that can render on the CPU goes on with the CPU
+TEST_F(OpenCLRender, NoCPUTriesTheApisAboveTheCPUThenBelow)
+{
+    if ( !canRunTest() || !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NoMetalNorCUDA before;
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
+    NatronTest::NodeScope nodes;
+    const struct
+    {
+        const char* order;
+        const char* first;
+        double firstValue;
+        double secondValue;
+    } cases[] = {
+        { "OpenCL,CPU,OpenGL", "OpenCL", kNatronTestGPUApisOpenCL, kNatronTestGPUApisOpenGL },
+        { "OpenGL,CPU,OpenCL", "OpenGL", kNatronTestGPUApisOpenGL, kNatronTestGPUApisOpenCL },
+        { "CPU,OpenGL,OpenCL", "OpenGL", kNatronTestGPUApisOpenGL, kNatronTestGPUApisOpenCL },
+    };
+    for (const auto& c : cases) {
+        for (const char* label : { "GPUApisNoCPU", "GPUApis" }) {
+            SCOPED_TRACE(std::string(label) + ", " + c.order);
+            const bool canCPU = label == std::string("GPUApis");
+            const bool firstIsUsed = !canCPU || (c.order[0] != 'C');
+            NodePtr node = nodes.create(std::string("net.natron.test.") + label);
+            ASSERT_TRUE(node);
+            KnobStringPtr own = std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+            ASSERT_TRUE(own);
+            own->setValue(c.order);
+            ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
+            EXPECT_NEAR( firstIsUsed ? c.firstValue : kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
+            ASSERT_TRUE( setBool(node, ( std::string("fail") + c.first ).c_str(), true) );
+            const int failed = counter(std::string(label) + ".failed." + c.first);
+            image = NatronTestPlugin::renderFrame(node, 2.);
+            EXPECT_EQ( firstIsUsed ? 1 : 0, counter(std::string(label) + ".failed." + c.first) - failed );
+            EXPECT_NEAR( canCPU ? kNatronTestGPUApisCPU : c.secondValue, value(image, 10, 10, 0), kTolerance );
+            EXPECT_FALSE( node->hasPersistentMessage() );
+        }
+    }
+}
+
+// A plug-in that can't render on the CPU fails when its GPU API order names none of its APIs, and the message says which
+// list it is; and when GPU rendering is disabled, whatever the order
+TEST_F(OpenCLRender, NoCPUAndNoApiInTheOrder)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApisNoCPU);
+    ASSERT_TRUE(node);
+    KnobStringPtr own = std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) );
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    KnobStringPtr global = std::dynamic_pointer_cast<KnobString>( settings->getKnobByName(kGPUApiOrderKnobName) );
+    KnobChoicePtr rendering = std::dynamic_pointer_cast<KnobChoice>( settings->getKnobByName("enableGPURendering") );
+    ASSERT_TRUE(own && global && rendering);
+    const std::string saved = global->getValue();
+    const struct
+    {
+        const char* node;
+        const char* plugin;
+        const char* preferences;
+        bool enabled;
+        const char* message; // nullptr: it renders
+    } cases[] = {
+        { "CPU", "", "OpenCL,CPU", true, "cannot render on the CPU, and the GPU API Order of the node has no GPU API that it supports: add " },
+        { "", "CPU", "OpenCL,CPU", true, "cannot render on the CPU, and the GPU API order of the plug-in (Preferences > Plug-ins) has no GPU API that it supports: add " },
+        { "", "", "CPU", true, "cannot render on the CPU, and the GPU API Order of Preferences > GPU Rendering has no GPU API that it supports: add " },
+        { "OpenCL,CPU", "CPU", "CPU", true, nullptr },
+        { "CPU,OpenCL", "", "OpenCL,CPU", false, "cannot render on the CPU, and none of the GPU APIs it supports (" },
+    };
+    double time = 1.;
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.message ? c.message : "renders");
+        own->setValue(c.node);
+        settings->setPluginGPUApiOrder(kGPUApisNoCPU, c.plugin);
+        global->setValue(c.preferences);
+        rendering->setValue(c.enabled ? (int)Settings::eEnableOpenGLEnabled : (int)Settings::eEnableOpenGLDisabled);
+        node->clearPersistentMessage(false);
+        testing::internal::CaptureStdout();
+        ImagePtr image = NatronTestPlugin::renderFrame(node, time++);
+        const std::string out = testing::internal::GetCapturedStdout();
+        if (c.message) {
+            EXPECT_FALSE(image);
+            EXPECT_NE( std::string::npos, out.find(c.message) ) << out;
+        } else {
+            EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance ) << out;
+        }
+    }
+    rendering->setValue( (int)Settings::eEnableOpenGLEnabled );
+    settings->setPluginGPUApiOrder( kGPUApisNoCPU, std::string() );
+    global->setValue(saved);
 }
 
 // kOfxStatGPURenderFailed from the OpenCL render: the node renders again without OpenCL (the CPU); a plug-in that
@@ -345,13 +568,13 @@ TEST_F(OpenCLRender, ChainThroughHostMemory)
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 3), kTolerance ) << "the OpenCL node upstream";
 
-    ASSERT_TRUE( setBool(up, "enableOpenCLRendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(up, GPUApi::OpenCL, false) );
     image = NatronTestPlugin::renderFrame(down, 2.);
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 3), kTolerance ) << "the CPU node upstream";
 
-    ASSERT_TRUE( setBool(up, "enableOpenCLRendering", true) );
-    ASSERT_TRUE( setBool(down, "enableOpenCLRendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(up, GPUApi::OpenCL, true) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(down, GPUApi::OpenCL, false) );
     image = NatronTestPlugin::renderFrame(down, 3.);
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 3), kTolerance ) << "the OpenCL node upstream";
@@ -364,20 +587,20 @@ TEST_F(OpenCLRender, MixedOpenCLAndOpenGL)
         return;
     }
     NoMetalNorCUDA before;
-    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, "enableOpenCLRendering");
-    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, "enableOpenGLRendering");
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
     NatronTest::NodeScope nodes;
     NodePtr up = nodes.create(kGPUApis);
     NodePtr down = nodes.create(kGPUApis);
     ASSERT_TRUE( connect(up, down) );
 
-    ASSERT_TRUE( setBool(down, "enableOpenCLRendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(down, GPUApi::OpenCL, false) );
     ImagePtr image = NatronTestPlugin::renderFrame(down, 1.);
     EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 3), kTolerance ) << "OpenCL upstream of OpenGL";
 
-    ASSERT_TRUE( setBool(down, "enableOpenCLRendering", true) );
-    ASSERT_TRUE( setBool(up, "enableOpenCLRendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(down, GPUApi::OpenCL, true) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(up, GPUApi::OpenCL, false) );
     image = NatronTestPlugin::renderFrame(down, 2.);
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 3), kTolerance ) << "OpenGL upstream of OpenCL";
@@ -387,8 +610,8 @@ TEST_F(OpenCLRender, MixedOpenCLAndOpenGL)
     image = NatronTestPlugin::renderFrame(down, 3.);
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 3), kTolerance ) << "OpenGL nested in OpenCL";
-    ASSERT_TRUE( setBool(up, "enableOpenCLRendering", true) );
-    ASSERT_TRUE( setBool(down, "enableOpenCLRendering", false) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(up, GPUApi::OpenCL, true) );
+    ASSERT_TRUE( NatronTest::allowGPUApi(down, GPUApi::OpenCL, false) );
     image = NatronTestPlugin::renderFrame(down, 4.);
     EXPECT_NEAR( kNatronTestGPUApisOpenGL, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 3), kTolerance ) << "OpenCL nested in OpenGL";
@@ -661,6 +884,70 @@ TEST_F(OpenCLRender, ActionWaitsUpstreamWithItsQueue)
     EXPECT_EQ( 0, counter("GPUApis.CPU") - cpu ) << "rendered again on the CPU";
 }
 
+// The same tree, with GPUApisNoCPU and OpenGL before OpenCL: its OpenGL action holds a context, so its fetch of X, which
+// another thread renders, refuses to wait. The OpenCL render, which may wait, renders the frame, which isn't lost.
+TEST_F(OpenCLRender, NextApiWhenAnInputOfTheOpenGLActionIsBusy)
+{
+    if ( !canRunTest() || !NatronTest::requireOpenGLRendering() ||
+         !NatronTestPlugin::requireTestPlugins({ kRenderLockInstanceSafe, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    NoMetalNorCUDA before;
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr x = nodes.create(kRenderLockInstanceSafe);
+    NodePtr down = nodes.create(kGPUApisNoCPU);
+    ASSERT_TRUE( connect(generator, x) );
+    ASSERT_TRUE( connect(x, down) );
+    ASSERT_TRUE( setBool(down, "lateFetch", true) );
+    KnobStringPtr own = std::dynamic_pointer_cast<KnobString>( down->getKnobByName(kGPUApiOrderKnobName) );
+    KnobDoublePtr fetchTime = std::dynamic_pointer_cast<KnobDouble>( x->getKnobByName("fetchTime") );
+    KnobStringPtr waitFor = std::dynamic_pointer_cast<KnobString>( x->getKnobByName("waitFor") );
+    ASSERT_TRUE(own && fetchTime && waitFor);
+    own->setValue("OpenGL,OpenCL,CPU");
+    fetchTime->setValue(1.);
+    waitFor->setValue("Test");
+    for (const char * c : { "RenderLock.InstanceSafe.inRender", "RenderLock.Test.inRender", "RenderLock.InstanceSafe.waitTimeout" }) {
+        NatronTestPlugin::setCounter(c, 0);
+    }
+    const int gl = counter("GPUApisNoCPU.OpenGL");
+    const int cl = counter("GPUApisNoCPU.OpenCL");
+    const int fetchFailed = counter("GPUApisNoCPU.fetchFailed");
+    const auto waitUntilCounted = [](const char* name, int n) {
+        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while ( (counter(name) < n) && (std::chrono::steady_clock::now() < deadline) ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+        }
+
+        return counter(name) >= n;
+    };
+    NatronTest::Watchdog watchdog("OpenCLRender.NextApiWhenAnInputOfTheOpenGLActionIsBusy");
+    const NatronTest::ScopedGPURenderLog log;
+    testing::internal::CaptureStderr();
+    std::atomic<bool> renderedX(false), renderedDown(false);
+    {
+        NatronTest::JoiningThread renderX([&]() {
+            renderedX = bool( NatronTestPlugin::renderFrame(x, 1., false /*allowGPURendering*/) );
+        });
+        ASSERT_TRUE( waitUntilCounted("RenderLock.InstanceSafe.inRender", 1) ) << "X's action didn't start";
+        NatronTest::JoiningThread renderDown([&]() {
+            renderedDown = bool( NatronTestPlugin::renderFrame(down, 1.) );
+        });
+        EXPECT_TRUE( waitUntilCounted("GPUApisNoCPU.fetchFailed", fetchFailed + 1) ) << "the OpenGL action waited for X";
+        NatronTestPlugin::setCounter("RenderLock.Test.inRender", 1);
+    }
+    const std::string err = testing::internal::GetCapturedStderr();
+    EXPECT_EQ( std::string::npos, err.find(" render failed: ") ) << "busy, not failed: " << err;
+    EXPECT_TRUE(renderedX);
+    EXPECT_TRUE(renderedDown);
+    EXPECT_EQ( 0, counter("RenderLock.InstanceSafe.waitTimeout") );
+    EXPECT_EQ( 1, counter("GPUApisNoCPU.OpenGL") - gl );
+    EXPECT_EQ( 1, counter("GPUApisNoCPU.OpenCL") - cl );
+    EXPECT_FALSE( down->hasPersistentMessage() );
+}
+
 // The caches are cleared (Clear All Caches, which aborts only the viewers' renders) during an OpenCL action, before it
 // compiles its kernel with OfxOpenCLProgramSuiteV1 (its Source, rendered in the action, waits for the test): the kernel
 // is built on the device of the action's queue. It failed, as the program suite looked for a device that clearCaches()
@@ -819,7 +1106,7 @@ TEST_F(OpenCLRender, MemoryPressureReleasesIdleDeviceMemory)
     EXPECT_EQ( 0, pools.idle() );
 }
 
-// Turning OpenCL off in the Preferences, or changing its devices, releases the device memory that its Devices keep
+// Turning GPU Rendering off in the Preferences, or changing its devices, releases the device memory that its Devices keep
 // idle between renders. They kept it until Clear all caches or the end of the session. Turning it off also drops its
 // Devices, so that the buffers of the renders still running go with them: the next leases are on new Devices.
 TEST_F(OpenCLRender, GPUPreferencesReleaseIdleDeviceMemory)
@@ -833,7 +1120,7 @@ TEST_F(OpenCLRender, GPUPreferencesReleaseIdleDeviceMemory)
     const std::vector<int> savedEnabled = backend->enabledDevices();
     ASSERT_FALSE( savedEnabled.empty() );
     KnobStringPtr stored = std::dynamic_pointer_cast<KnobString>( settings->getKnobByName("openCLDevices") );
-    KnobChoicePtr enable = std::dynamic_pointer_cast<KnobChoice>( settings->getKnobByName("enableOpenCLRendering") );
+    KnobChoicePtr enable = std::dynamic_pointer_cast<KnobChoice>( settings->getKnobByName("enableGPURendering") );
     KnobBoolPtr device = std::dynamic_pointer_cast<KnobBool>( settings->getKnobByName( "openCLDevice" + std::to_string(savedEnabled[0]) ) );
     ASSERT_TRUE(stored && enable && device);
     const std::string saved = stored->getValue();
@@ -843,14 +1130,14 @@ TEST_F(OpenCLRender, GPUPreferencesReleaseIdleDeviceMemory)
     ASSERT_TRUE(node);
     const int cl = counter("GPUApis.OpenCL");
 
-    // OpenCL Rendering: Disabled
+    // GPU Rendering: Disabled
     ASSERT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
     ASSERT_EQ( 1, counter("GPUApis.OpenCL") - cl );
     {
         EnabledDevicePools pools;
         ASSERT_GT( pools.idle(), 0 ) << "the render's buffers are kept for the next renders";
         enable->setValue( (int)Settings::eEnableOpenGLDisabled );
-        EXPECT_EQ( 0, pools.idle() ) << "OpenCL turned off";
+        EXPECT_EQ( 0, pools.idle() ) << "GPU Rendering turned off";
         const EnabledDevicePools after;
         EXPECT_FALSE( after.empty() );
         for (const OFX::Host::OpenCL::Device * d : after.devices() ) {
@@ -1020,9 +1307,8 @@ TEST_F(OpenCLRender, UnsafePluginLockReleasedInItsAction)
     EXPECT_EQ( 0, counter("RenderLock.InstanceSafe.overlap") );
 }
 
-// A project saved before the per-API checkboxes has only the node's enableGPURendering: each of its values loads as
-// saved, and the new checkboxes are on (their defaults). A checkbox is saved only when it differs from its default,
-// its value or its enabled state (off while the project disables GPU rendering), as enableGPURendering is.
+// A project of Natron 2.5 has only the node's enableGPURendering (the GPU API order is saved only when the node has its
+// own): each of its values loads as saved, and allows or refuses the GPU as before.
 TEST_F(OpenCLRender, OldProjectsKeepTheirNodeSetting)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ kGPUApis }) ) {
@@ -1050,15 +1336,12 @@ TEST_F(OpenCLRender, OldProjectsKeepTheirNodeSetting)
         gpu = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("enableGPURendering") );
         ASSERT_TRUE(gpu);
         EXPECT_EQ( v, gpu->getValue() );
-        for (const char * checkbox : { "enableOpenCLRendering", "enableOpenGLRendering" }) {
-            KnobBoolPtr b = std::dynamic_pointer_cast<KnobBool>( loaded->getKnobByName(checkbox) );
-            ASSERT_TRUE(b) << checkbox;
-            EXPECT_TRUE( b->getValue() ) << checkbox;
-        }
+        KnobStringPtr order = std::dynamic_pointer_cast<KnobString>( loaded->getKnobByName(kGPUApiOrderKnobName) );
+        ASSERT_TRUE(order);
+        EXPECT_EQ( "", order->getValue() );
         // Enabled (0), Disabled (1), Disabled If Background (2): the node allows the APIs as before
         const bool allowed = (v == 0) || ( (v == 2) && !appPTR->isBackground() );
-        EXPECT_EQ( allowed, loaded->isGPUApiAllowedByNode(GPUApi::OpenCL) ) << v;
-        EXPECT_EQ( allowed, loaded->isGPUApiAllowedByNode(GPUApi::OpenGL) ) << v;
+        EXPECT_EQ( allowed, loaded->isGPURenderingAllowedByNode() ) << v;
     }
     project->resetProject();
 }

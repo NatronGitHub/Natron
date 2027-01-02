@@ -674,6 +674,9 @@ SpinBox::increment(int delta,
     assert( newPos + 1 <= newStr.size() );
     setSelection(newPos + 1, -1);
     Q_EMIT valueChanged( value() );
+    // the value is set: the focus out has nothing more to commit (as after setValue() in the increment by the
+    // parameter's step above), else it commits it again, as an undo step that changes nothing
+    _imp->valueWhenEnteringFocus = text();
 } // increment
 
 void
@@ -686,7 +689,9 @@ SpinBox::wheelEvent(QWheelEvent* e)
          ( e->angleDelta().y() == 0) ||
          !isEnabled() ||
          isReadOnly() ||
-         !hasFocus() ) { // wheel is only effective when the widget has focus (click it first, then wheel)
+         // the wheel is only effective when the widget has the focus (click it first, then wheel); that of the GUI
+         // tests too (GuiTest::focusWidget())
+         ( GuiTest::focusWidget() != this ) ) {
         return;
     }
     int delta = e->angleDelta().y();
@@ -755,7 +760,19 @@ SpinBox::focusOutEvent(QFocusEvent* e)
                 newValue = newValueStr.toDouble(&ok);
                 assert(ok);
             }
-            QLineEdit::setText(newValueStr);
+            const int pos = cursorPosition();
+            const int selection = selectionStart();
+            const int length = selectionLength();
+            QLineEdit::setText(newValueStr); // puts the cursor at the end, with no selection
+            if ( isFocusReturning(e) ) {
+                // the typing goes on there when the focus comes back
+                if (selection >= 0) {
+                    setSelection(selection == pos ? selection + length : selection,
+                                 selection == pos ? -length : length);
+                } else {
+                    setCursorPosition(pos);
+                }
+            }
             _imp->committingTypedValue = true;
             Q_EMIT valueChanged(newValue);
             _imp->committingTypedValue = false;
@@ -922,9 +939,10 @@ void
 SpinBox::mouseMoveEvent(QMouseEvent *e)
 {
     if ( modCASIsAlt(e) && (_imp->ms ==  SpinBoxPrivate::eSpinBoxMouseStateDragging) ) {
-        if ( isEnabled() ||
-             isReadOnly() ||
-             !hasFocus() ) {
+        // as for the wheel: not in a read-only field (a disabled or linked parameter), and only with the focus
+        if ( isEnabled() &&
+             !isReadOnly() &&
+             ( GuiTest::focusWidget() == this ) ) {
             // Multiply by some amount to resemble a wheel event
             int delta = ( e->x() - _imp->lastMousePos.x() ) * 3;
             int shift = 0;
@@ -1232,7 +1250,7 @@ KnobSpinBox::dropEvent(QDropEvent* e)
 void
 KnobSpinBox::focusInEvent(QFocusEvent* e)
 {
-    _dnd->focusIn();
+    _dnd->focusIn(e);
     if (editAway) {
         // the focus comes back after the field's right-click menu or a window switch, which kept the text being
         // edited (focusOutEvent()), usually with the same reason, or by a click if another widget of the inactive
@@ -1361,7 +1379,7 @@ KnobSpinBox::commitShownExpression()
     bool hasRetVariable = internalKnob->isExpressionUsingRetVariable(dimension);
     if ( !expr.empty() ) {
         const int validatedDimension = std::max(exprDimension, 0);
-        const auto isValid = [&](const std::string& expression, bool withRet) {
+        const auto isValid = [&](const std::string & expression, bool withRet) {
             try {
                 std::string result;
                 internalKnob->validateExpression(expression, validatedDimension, withRet, &result);
@@ -1413,7 +1431,7 @@ KnobSpinBox::showCurrentValue()
 void
 KnobSpinBox::focusOutEvent(QFocusEvent* e)
 {
-    _dnd->focusOut();
+    _dnd->focusOut(e);
     if ( isEditContinuing(e) && ( !shownExpression.isEmpty() || ( isTextEdited() && isTextExpression() ) ) ) {
         // the field's right-click menu or a window switch while the field shows the expression, or while '=' and an
         // expression is typed in it: editing continues when the focus comes back, so the text stays, not committed

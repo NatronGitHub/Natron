@@ -279,11 +279,10 @@ class Plugin
      */
     std::list<PluginActionShortcut> _shortcuts;
     /// the Preferences > Plug-ins switches, written on the main thread and read by the render threads: render scale
-    /// (EffectInstance), multi-threading (Node::getCurrentRenderThreadSafety()), and each GPU API (GPURender.h), by
-    /// GPUApi (Node::getCurrentOpenGLRenderSupport(), Node::getGPUApiLevels())
+    /// (EffectInstance) and multi-threading (Node::getCurrentRenderThreadSafety()). Its GPU API order is in
+    /// Settings::getPluginGPUApiOrder().
     std::atomic<bool> _renderScaleEnabled;
     std::atomic<bool> _multiThreadingEnabled;
-    std::array<std::atomic<bool>, 4> _gpuApiEnabled;
 
     Natron::PluginOpenGLRenderSupport _openglRenderSupport;
     /// the descriptor's support of the buffer APIs (OpenCL, Metal, CUDA), by GPUApi (GPUSupport values)
@@ -485,14 +484,7 @@ public:
     bool isActivated() const;
     void setActivated(bool b);
 
-    bool isOpenGLEnabled() const;
-    void setOpenGLEnabled(bool b);
-
-    /// the Preferences > Plug-ins switch of a GPU API (OpenGL's is isOpenGLEnabled())
-    bool isGPUApiEnabled(GPUApi api) const;
-    void setGPUApiEnabled(GPUApi api, bool b);
-
-    // Resets the user-settable flags above (activated, render scale, multi-threading, OpenGL)
+    // Resets the user-settable flags above (activated, render scale, multi-threading)
     // to their defaults: everything enabled, except that deprecated plug-ins are deactivated (#171).
     void restoreDefaultFlags();
 
@@ -509,9 +501,14 @@ public:
     /// project keeps them. declaresGPUApi(OpenGL) is getGPUSupport(OpenGL) != None.
     void setDeclaredGPUApis(unsigned int apis) { _declaredGPUApis = apis; } ///< a GPUApiSet
     bool declaresGPUApi(GPUApi api) const;
+    bool declaresAnyGPUApi() const;
     /// kOfxImageEffectPropCPURenderSupported of the descriptor isn't "false"
     void setCPURenderSupported(bool b) { _cpuRenderSupported = b; }
     bool isCPURenderSupported() const { return _cpuRenderSupported; }
+    /// Whether its nodes can render on the CPU, as far as the descriptor tells (the Preferences): an instance may differ,
+    /// and decides for the renders (EffectInstance::canRenderOnCPU()). A plug-in whose OpenGL is "needed" can't, even if
+    /// it set the CPU to "true" itself: a descriptor read from the plug-in cache doesn't tell who set it.
+    bool canRenderOnCPU() const;
 };
 
 struct Plugin_compare_version

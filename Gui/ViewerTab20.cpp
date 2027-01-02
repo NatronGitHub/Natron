@@ -154,12 +154,19 @@ ViewerTab::drawOverlays(double time,
         if (!isInActiveViewerUI) {
             EffectInstancePtr effect = (*it)->getEffectInstance();
             assert(effect);
+            // a draw during an action of the overlay (a pen-up that serves the events while it waits for a render,
+            // RotoContext::evaluateNeatStrokeRender()) gives the action back its viewport, which may be another viewer
+            OverlaySupport* const actionViewport =
+                effect->isDoingInteractAction() ? effect->getCurrentViewportForOverlays() : NULL;
             effect->setCurrentViewportForOverlays_public(_imp->viewer);
             const bool testMode = appPTR->isTestMode();
             if ( testMode && nodeUi && nodeUi->getHostOverlay() ) {
                 nodeUi->getHostOverlay()->clearDrawnParams();
             }
             effect->drawOverlay_public(nodeTime, renderScale, view);
+            if (actionViewport) {
+                effect->setCurrentViewportForOverlays_public(actionViewport);
+            }
             if (testMode) {
                 recordDrawnOverlays(*it, nodeUi, nodeTime);
             }
@@ -216,6 +223,25 @@ void
 ViewerTab::clearDrawnOverlays()
 {
     _imp->drawnOverlays.clear();
+}
+
+bool
+ViewerTab::holdRenders(const NodePtr& node,
+                       bool isPainting)
+{
+    // no button: a menu that the pen down opened took the pen up (the right-click menu of an overlay), no drag goes on
+    if ( !_imp->holdsRenders || (GuiTest::mouseButtons() == Qt::NoButton) ) {
+        return false;
+    }
+    if (isPainting) {
+        // the render of a stroke shows the changes held back before it (the parameters set when the stroke was created)
+        _imp->heldNodes.clear();
+
+        return false;
+    }
+    _imp->heldNodes.insert(node);
+
+    return true;
 }
 
 bool
@@ -345,6 +371,10 @@ ViewerTab::notifyOverlaysPenDown(const RenderScale & renderScale,
     _imp->recordLastPen(viewportPos, pos, timestamp, modifiers);
     _imp->hasCaughtPenMotionWhileDragging = false;
     _imp->beginOverlayEvent();
+    // before the overlays get the pen down, which may edit too (a point added to a shape); true already if this is a
+    // second button pressed during the drag
+    const bool wasHoldingRenders = _imp->holdsRenders;
+    _imp->holdsRenders = wasHoldingRenders || appPTR->getCurrentSettings()->getRenderOnEditingFinishedOnly();
 
     ViewIdx view = getCurrentView();
     for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
@@ -361,6 +391,10 @@ ViewerTab::notifyOverlaysPenDown(const RenderScale & renderScale,
         if ( notifyOverlaysPenDown_internal(*it, renderScale, pen, viewportPos, pos, pressure, timestamp, modifiers) ) {
             return true;
         }
+    }
+    if ( !wasHoldingRenders && _imp->endHoldingRenders() ) {
+        // no overlay is dragged
+        getGui()->renderAllViewers(true);
     }
 
     if (getGui()->getApp()->getOverlayRedrawRequestsCount() > 0) {
@@ -698,6 +732,8 @@ ViewerTab::notifyOverlaysPenUp(const RenderScale & renderScale,
 {
     if ( !getGui()->getApp() || getGui()->getApp()->isClosing() ) {
         _imp->hasPenDown = false;
+        _imp->holdsRenders = false;
+        _imp->heldNodes.clear();
         MultipleKnobEditsUndoCommand::endOverlayGesture();
 
         return false;
@@ -756,12 +792,14 @@ ViewerTab::sendOverlaysPenUp(const RenderScale & renderScale,
     // the drag is over
     _imp->hasPenDown = false;
 
+    // before the pen up actions: their edits render
+    bool mustTriggerRender = _imp->endHoldingRenders();
+
     ///Reset draft
-    bool mustTriggerRender = false;
     _imp->draftRenderByDrag = false;
     if ( getGui()->isDraftRenderEnabled() ) {
         getGui()->setDraftRenderEnabled(false);
-        mustTriggerRender = _imp->hasCaughtPenMotionWhileDragging;
+        mustTriggerRender |= _imp->hasCaughtPenMotionWhileDragging;
     }
 
     _imp->hasCaughtPenMotionWhileDragging = false;
@@ -858,8 +896,8 @@ ViewerTab::sendOverlaysPenUp(const RenderScale & renderScale,
     getGui()->getApp()->clearOverlayRedrawRequests();
 
     if (mustTriggerRender) {
-        //We had draft enabled but penRelease didn't trigger any render, trigger one to refresh the viewer (not a
-        //viewer being removed, #2875)
+        //We had draft enabled, or held back the renders, but penRelease didn't trigger any render, trigger one to
+        //refresh the viewer (not a viewer being removed, #2875)
         getGui()->renderAllViewers(true, viewerRemoved ? this : nullptr);
     }
 
@@ -905,6 +943,8 @@ ViewerTab::checkNodeViewerContextShortcuts(const NodePtr& node,
                 KnobButton* isButton = dynamic_cast<KnobButton*>( it->get() );
                 KnobGroup* isGrp = dynamic_cast<KnobGroup*>( it->get() );
                 bool ret = false;
+                // the edits that the plug-in answers with, while the key is held down, make one undo command
+                const GestureAction_RAII action( effect.get() );
 
                 if (isButton) {
                     if ( isButton->getIsCheckable() ) {
@@ -1006,7 +1046,7 @@ ViewerTab::notifyOverlaysKeyDown(const RenderScale & renderScale,
     bool isModifier = QtEnumConvert::isModifierKey( (Qt::Key)e->key() );
     Qt::Key qKey = (Qt::Key)e->key();
     Qt::KeyboardModifiers qMods = e->modifiers();
-    Key natronKey = QtEnumConvert::fromQtKey(qKey );
+    Key natronKey = QtEnumConvert::fromQtKey(qKey, qMods);
     KeyboardModifiers natronMod = QtEnumConvert::fromQtModifiers(qMods);
     NodesList nodes;
     getGui()->getNodesEntitledForOverlays(nodes);
@@ -1014,6 +1054,10 @@ ViewerTab::notifyOverlaysKeyDown(const RenderScale & renderScale,
     _imp->beginOverlayEvent();
 
     for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( !e->isAutoRepeat() ) {
+            // the edits of a held key, until its key up, make one undo command
+            MultipleKnobEditsUndoCommand::beginKeyGesture( (*it)->getEffectInstance().get(), qKey );
+        }
         if ( notifyOverlaysKeyDown_internal(*it, renderScale, natronKey, natronMod, e->text(), qKey, qMods) ) {
             if (isModifier) {
                 continue;
@@ -1021,6 +1065,30 @@ ViewerTab::notifyOverlaysKeyDown(const RenderScale & renderScale,
 
             return true;
         }
+    }
+
+    if (!isModifier) {
+        // The in-viewer shortcuts of a node without an overlay interact: Gui::getNodesEntitledForOverlays() leaves it
+        // out (Node::shouldDrawOverlay() needs an overlay), so the loop above never looked them up. Only the shortcut
+        // lookup runs here, under the other conditions of Node::shouldDrawOverlay(); overlay key and focus events
+        // are unchanged.
+        for (const ViewerTabPrivate::PluginViewerContext& context : _imp->currentNodeContext) {
+            const NodeGuiPtr nodeGui = context.currentNode.lock();
+            const NodePtr node = nodeGui ? nodeGui->getNode() : NodePtr();
+            if ( !node || node->hasOverlay() || node->getRotoContext() || !node->isActivated() || node->isNodeDisabled() ||
+                 node->getParentMultiInstance() || !node->isSettingsPanelVisible() || node->isSettingsPanelMinimized() ) {
+                continue;
+            }
+            if ( !e->isAutoRepeat() ) {
+                MultipleKnobEditsUndoCommand::beginKeyGesture( node->getEffectInstance().get(), qKey );
+            }
+            if ( checkNodeViewerContextShortcuts(node, qKey, qMods) ) {
+                return true;
+            }
+        }
+    }
+    if ( !e->isAutoRepeat() ) {
+        MultipleKnobEditsUndoCommand::endKeyGesture(qKey); // nothing caught the key
     }
 
     if (isModifier) {
@@ -1080,12 +1148,13 @@ ViewerTab::notifyOverlaysKeyUp(const RenderScale & renderScale,
         if (!isInActiveViewerUI) {
             effect->setCurrentViewportForOverlays_public(_imp->viewer);
             bool caught = effect->onOverlayKeyUp_public( time, renderScale, view,
-                                                         QtEnumConvert::fromQtKey( (Qt::Key)e->key() ), QtEnumConvert::fromQtModifiers( e->modifiers() ),
+                                                         QtEnumConvert::fromQtKey( (Qt::Key)e->key(), e->modifiers() ), QtEnumConvert::fromQtModifiers( e->modifiers() ),
                                                          e->text() );
             _imp->recordOverlayEvent(*it, caught);
             didSomething |= caught;
         }
     }
+    MultipleKnobEditsUndoCommand::endKeyGesture( e->key() );
 
     /*
        Do not catch the event if this is a modifier, let it propagate to the Gui
@@ -1175,7 +1244,7 @@ ViewerTab::notifyOverlaysKeyRepeat(const RenderScale & renderScale,
 
     Qt::Key qKey = (Qt::Key)e->key();
     Qt::KeyboardModifiers qMods = e->modifiers();
-    Key natronKey = QtEnumConvert::fromQtKey( qKey);
+    Key natronKey = QtEnumConvert::fromQtKey(qKey, qMods);
     KeyboardModifiers natronMod = QtEnumConvert::fromQtModifiers( qMods );
     NodesList nodes;
     getGui()->getNodesEntitledForOverlays(nodes);
@@ -1414,12 +1483,15 @@ ViewerTab::endDragWithoutPenUp(bool viewerRemoved)
 {
     _imp->hasPenDown = false;
     MultipleKnobEditsUndoCommand::endOverlayGesture();
+    bool mustTriggerRender = _imp->endHoldingRenders();
     if ( _imp->draftRenderByDrag && getGui()->isDraftRenderEnabled() ) {
         getGui()->setDraftRenderEnabled(false);
-        if (_imp->hasCaughtPenMotionWhileDragging) {
-            // the drag's pen motions rendered in draft mode (not in a viewer being removed, #2875)
-            getGui()->renderAllViewers(true, viewerRemoved ? this : nullptr);
-        }
+        // the drag's pen motions rendered in draft mode
+        mustTriggerRender |= _imp->hasCaughtPenMotionWhileDragging;
+    }
+    if (mustTriggerRender) {
+        // (not in a viewer being removed, #2875)
+        getGui()->renderAllViewers(true, viewerRemoved ? this : nullptr);
     }
     _imp->draftRenderByDrag = false;
     _imp->hasCaughtPenMotionWhileDragging = false;
@@ -1499,6 +1571,10 @@ ViewerTab::notifyOverlaysFocusLost(const RenderScale & renderScale)
         return false;
     }
 
+    if (!_imp->hasPenDown) {
+        // a held key, whose key up goes elsewhere
+        MultipleKnobEditsUndoCommand::endOverlayGesture();
+    }
     // a drag whose pen up never came ends with one, before the LoseFocus
     bool ret = sendActionsPutOffByDialog(renderScale);
 

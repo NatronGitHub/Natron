@@ -92,8 +92,22 @@ When checked Natron is able to process images with only RGB components (support 
 
 When checked Natron is able to concatenate transform effects when they are chained in the compositing tree. This yields better results and faster render times because the image is only filtered once instead of as many times as there are transformations.
 
+**Unlicensed plug-ins**
+
+What Natron asks an OpenFX plug-in that is not licensed (a demo, or a commercial plug-in without its licence) to do when it renders. Plug-ins that don’t read this choice (OpenFX 1.4 and 1.5.1 plug-ins) render as before, usually a watermark, and Natron neither warns nor fails. Frames rendered before a change stay in the caches: use Cache > Clear All Caches after changing it.
+
 GPU Rendering
 -------------
+
+**GPU Rendering**
+
+Select whether to render with the GPU or not. If disabled, no GPU API is used, even if a project or a node enables GPU rendering.
+
+**GPU API Order**
+
+The GPU APIs, in the order in which they are tried: a node renders with the first one that its plug-in supports and that this computer has. Those below CPU are not used: to avoid a GPU API, for example one that has a problem with this graphics card, move it below CPU. The plug-ins that can’t render on the CPU also use those below CPU, after the others. A plug-in (in the Plug-ins page) or a node (in its Node tab) can have its own order, which is then used instead of this one.
+
+In a script, a list such as “OpenCL,OpenGL,CPU,CUDA,Metal”.
 
 **Active OpenGL renderer**
 
@@ -103,17 +117,9 @@ The OpenGL devices that render.
 
 The number of OpenGL contexts created to perform OpenGL rendering. Each OpenGL context can be attached to a CPU thread, allowing for more frames to be rendered simultaneously. Increasing this value may increase performances for graphs with mixed CPU/GPU nodes but can drastically reduce performances if too many OpenGL contexts are active at once.
 
-**OpenGL Rendering**
-
-Select whether to activate OpenGL rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
-
 **Active Metal devices**
 
 The Metal devices that render.
-
-**Metal Rendering**
-
-Select whether to activate Metal rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
 
 **Prefer Metal textures**
 
@@ -123,17 +129,9 @@ When a plug-in can take its images both as Metal buffers and as Metal textures, 
 
 The CUDA devices that render.
 
-**CUDA Rendering**
-
-Select whether to activate CUDA rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
-
 **Active OpenCL devices**
 
 The OpenCL devices that render.
-
-**OpenCL Rendering**
-
-Select whether to activate OpenCL rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
 
 Project Setup
 -------------
@@ -178,7 +176,7 @@ When checked, opens-up a file dialog when creating a Write node
 
 **Refresh viewer only when editing is finished**
 
-When checked, the viewer triggers a new render only when mouse is released when editing parameters, curves or the timeline. This setting doesn’t apply to roto splines editing.
+When checked, the viewer triggers a new render only when mouse is released when editing parameters, curves, the timeline or the overlays of the viewer (handles, tracks), also those of the nodes whose Interactive parameter is checked. A playback pauses during the drag of an overlay. Roto shapes are always rendered when the mouse is released, and the strokes of RotoPaint while they are painted.
 
 **Linear color pickers**
 
@@ -298,6 +296,12 @@ When checked, the wipe tool of the viewer will be automatically enabled when the
 **Automatically enable proxy when scrubbing the timeline**
 
 When checked, the proxy mode will be at least at the level indicated by the auto-proxy parameter.
+
+**Continue a pan of the viewer past the edge of the screen**
+
+When checked, a pan of the image with the mouse goes on when the mouse pointer reaches the edge of the screen: the pointer jumps to the opposite edge. When unchecked, the pan stops at the edge.
+
+This has no effect on macOS, on Wayland and with a tablet pen, where the pan always stops at the edge, nor on the Node Graph, the Curve Editor and the Dope Sheet.
 
 **Max. opened node viewer interface**
 
@@ -443,7 +447,15 @@ Appearance
 
 **Theme**
 
-The colours of the interface. Dark and Light use colours shipped with Natron, and System uses Dark or Light as the operating system is in dark or light mode, also when it changes while Natron runs. Custom uses the colours set in the Appearance pages (Main Window, Curve Editor, Dope Sheet, Node Graph, Script Editor), which can be changed only with Custom: with the other themes they keep their values, unused. Custom starts from those colours, the default ones until they are changed. A script that sets one of them while another theme is selected selects Custom. The icons drawn for dark backgrounds get darker colours in a light theme: those of the toolbar at once, the others in the windows opened afterwards and at the next launch.
+The colours of the interface. Dark and Light use colours shipped with Natron, and System uses Dark or Light as the operating system is in dark or light mode, also when it changes while Natron runs. Custom uses the colours set in the Appearance pages (Main Window, Curve Editor, Dope Sheet, Node Graph, Script Editor), which can be changed only with Custom: with the other themes they keep their values, unused. Custom starts from those colours, the default ones until they are changed, or from those of Dark or Light with Start from Dark or Start from Light (Discard gives the earlier colours back until the preferences are saved). A script that sets one of them while another theme is selected selects Custom. The icons drawn for dark backgrounds get darker colours in a light theme: those of the toolbar at once, the others in the windows opened afterwards and at the next launch.
+
+**Start from Dark**
+
+Copies the colours of the Dark theme to the colours of the Appearance pages, then selects the Custom theme, to change them from there. With Custom already selected, this replaces the current custom colours. Discard gives the earlier colours and theme back until the preferences are saved.
+
+**Start from Light**
+
+Copies the colours of the Light theme to the colours of the Appearance pages, then selects the Custom theme, to change them from there. With Custom already selected, this replaces the current custom colours. Discard gives the earlier colours and theme back until the preferences are saved.
 
 **Font**
 

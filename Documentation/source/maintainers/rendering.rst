@@ -568,43 +568,62 @@ share no OpenGL objects with the render contexts.
 **The GPU APIs.** OpenGL is one of four GPU APIs (``Engine/GPURender.h``),
 with one mechanism for all of them:
 
-- **The order.** A node renders with the first API, in the order Metal, CUDA,
-  OpenCL, OpenGL, that its plug-in supports and that every level allows:
-  the Preferences (``enable<API>Rendering``: Enabled / Disabled / Disabled If
-  Background), the plug-in's switch in Preferences > Plug-ins (one column per
-  API that this build has on this OS), the project's ``gpuRendering``, the
-  node's ``enableGPURendering`` (unchanged: Enabled / Disabled / Disabled If
-  Background) and, below it, the node's checkbox of the API
-  (``enable<API>Rendering``, on by default, created for each API that the
-  plug-in declares; when the node has any GPU API, the checkbox of each API
-  that this build doesn't have, CUDA on macOS or Metal elsewhere, is also
-  created, hidden, whether the plug-in declares it on this OS or not, so that
-  a project made on another OS keeps it), and a device for the frame. Otherwise the next API, or
-  the CPU (``chooseGPUApi()``). The CPU is refused only when
+- **The order.** A node renders with the first API of its GPU API order
+  (``Engine/GPUApiOrder.h``) that its plug-in supports and that every level
+  allows: the Preferences (``enableGPURendering``: Enabled / Disabled /
+  Disabled If Background), the project's ``gpuRendering``, the node's
+  ``enableGPURendering`` (the same three values), and a device for the frame.
+  Otherwise the next API, or the CPU (``chooseGPUApi()``).
+  The order is a list of the four APIs and the CPU. An API below the CPU is not
+  used, except if the plug-in can't render on the CPU (below): then the CPU is
+  skipped, and the APIs below it come after the others
+  (``GPUApiList::order()``, which ``Node::getGPUApiOrder()`` calls with the
+  ``canRenderOnCPU()`` of the node's effect). It is stored as text, the same on every OS
+  (``OpenCL,OpenGL,CPU,CUDA,Metal``): in the Preferences (``gpuAPIOrder``,
+  by default Metal, CUDA, OpenCL, OpenGL, CPU), per plug-in ID
+  (``pluginGPUAPIOrder``, lines ``<ID>=<list>``, edited in Preferences >
+  Plug-ins) and per node (``gpuAPIOrder``). The most specific one that is set
+  replaces the others (``Node::getGPUApiOrderList()``); an empty one means
+  "same as above". When a list is read, an entry that isn't known keeps its
+  place and is ignored, a missing API is not used, and a missing CPU is
+  after the last entry (``GPUApiList::entries()``); a script that sets such a
+  list gets a ``ValueError``. The editor (``Gui/GPUApiOrderEdit.h``) always shows
+  the four APIs and the CPU, and an edited list names them all, so that a
+  project has an order on any computer. An entry that isn't used is struck out;
+  for a plug-in or a node, an entry that the plug-in can't render with here is in
+  grey italics: an API that its descriptor doesn't declare
+  (``Plugin::declaresGPUApi()``) or that has no usable device
+  (``Settings::isGPUApiAvailable()``), or the CPU (in the Preferences, as far as
+  the descriptor tells: ``Plugin::canRenderOnCPU()``). A plug-in may declare an
+  API only if the host's property says "true", as the OpenFX Support library does
+  for OpenGL; a plug-in that declares none has no list.
+  The render reads the order once per frame tree
+  (``ParallelRenderArgs::gpuApiOrder``).
+  The CPU is refused only when
   ``kOfxImageEffectPropCPURenderSupported`` is "false" or the plug-in needs
   OpenGL, as openfx HostSupport's ``ImageEffect::canRenderOnCPU()`` decides
   (``OfxEffectInstance::canRenderOnCPU()``): a plug-in whose OpenGL is
   "needed" but that set ``kOfxImageEffectPropCPURenderSupported`` to "true"
   itself renders as one whose OpenGL is "true"
   (``Node::getCurrentOpenGLRenderSupport()``): with OpenGL when the
-  plug-in's switch in Preferences > Plug-ins, the project, the node and the
-  context attach allow it, else on the CPU, and on the CPU again after a
+  GPU API order, the project, the node and the context attach allow it, else on the CPU, and on the CPU again after a
   failed OpenGL render. HostSupport departs from the spec there, with a
   warning. With the default "true", it is refused. A plug-in whose OpenGL is
-  "true" also renders on the CPU when its switch in Preferences > Plug-ins
-  is off. "needed" is a value of ``kOfxImageEffectPropOpenGLRenderSupported``
-  only: a plug-in's "needed" for OpenCL, Metal or CUDA is "true"
+  "true" also renders on the CPU when OpenGL is below it in the order.
+  "needed" is a value of ``kOfxImageEffectPropOpenGLRenderSupported`` only: a
+  plug-in's "needed" for OpenCL, Metal or CUDA is "true"
   (``bufferApiSupport()``), so the plug-in still renders on the CPU when
   none of them can; a plug-in that can only render
   with them sets ``kOfxImageEffectPropCPURenderSupported`` to "false". When a
-  plug-in that can't render on the CPU gets no API, the message names OpenGL
-  if it needs it, else the first API it supports. A render that fails with
+  plug-in that can't render on the CPU gets no API, the message says which list
+  names none of its APIs (``Node::getGPUApisNotInOrderMessage()``), else it
+  names OpenGL if the plug-in needs it, else the first API it supports. A render that fails with
   an API (``kOfxStatGPURenderFailed``, ``kOfxStatGPUOutOfMemory``,
   ``kOfxStatErrMemory``, or an image that couldn't be copied to or from it)
   renders again with that API excluded (``RenderRoIArgs::excludedGPUApis``):
   the next API, or the CPU, or the render fails if the plug-in can't render on
-  the CPU. Knobs are saved by name: old projects keep their
-  ``enableGPURendering`` and get the new checkboxes at their defaults.
+  the CPU. The projects of Natron 2.5 have ``enableGPURendering`` only, which
+  is unchanged.
 - **The devices.** Each API has a backend (``GPUApiBackend``), probed once at
   startup, before the OFX plug-in scan: its devices, each with a stable key
   stored in the Preferences (``<api>Devices``, one checkbox per device, the
@@ -703,8 +722,16 @@ with one mechanism for all of them:
   in one action, as for OpenGL above.
 - **Logging.** HostSupport's messages: errors and warnings in the error log,
   information on the terminal at startup only, debug messages to ``qDebug``.
+  At startup, a line names each device found, or says that an API isn't
+  available, and why (``probeGPUApi()``).
   ``NATRON_GPU_RENDER_LOG=1`` prints a line per GPU render action
-  ("<API> render: <node> frame <t> (<device>)").
+  ("<API> render: <node> frame <t> (<device>)"), and one per GPU render that
+  fails, with what ``chooseGPUApi()`` gives without that API ("<API> render
+  failed: <node> frame <t>, next: <API>", "next: CPU", or "next: none" for a
+  plug-in that can't render on the CPU, or whose error, such as
+  ``kOfxStatFailed``, doesn't ask for another render). A render that didn't try
+  OpenGL because every context was in use, or that gave up because an input was
+  busy, prints no such line.
 
 **Metal** (macOS only, ``Engine/GPURenderMetal.cpp``, openfx HostSupport's
 Metal component, ``-DOFX_HOSTSUPPORT_METAL=ON`` on Apple platforms; the

@@ -154,6 +154,8 @@ public:
 
     virtual void clearPartialUpdateTextures() OVERRIDE FINAL;
     virtual bool isViewerUIVisible() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool isHandlingKeyRepeat() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    void setHandlingKeyRepeat(bool isRepeat);
 
     /**
      *@brief Copies the data stored in the  RAM buffer into the currently
@@ -497,6 +499,13 @@ public:
 
     QPointF toZoomCoordinates(const QPointF& position) const;
 
+    // The image position that the widget pixel under widgetPos displays, that of its center: toZoomCoordinates() gives
+    // that of its top left corner for the integer position of a mouse event, which at 100 % may be in the row above.
+    QPointF widgetPixelCenterToZoomCoordinates(const QPointF& widgetPos) const;
+
+    // The widget pixel that displays the image position imgPos
+    QPoint zoomCoordinatesToWidgetPixel(const QPointF& imgPos) const;
+
     QPointF toWidgetCoordinates(const QPointF& position) const;
 
     void getTopLeftAndBottomRightInZoomCoords(QPointF* topLeft, QPointF* bottomRight) const;
@@ -582,7 +591,7 @@ private:
 
     bool checkIfViewPortRoIValidOrRenderForInput(int texIndex);
 
-    bool penMotionInternal(int x, int y, double pressure, double timestamp, QInputEvent* event);
+    bool penMotionInternal(const QPointF& widgetPos, double pressure, double timestamp, QInputEvent* event);
 
     /**
      * @brief Returns the OpenGL handle of the PBO at the given index.
@@ -671,8 +680,8 @@ private:
                          double zoomScreenPixelWidth,
                          double zoomScreenPixelHeight);
 
-    void updateInfoWidgetColorPicker(const QPointF & imgPos,
-                                     const QPoint & widgetPos);
+    // imgPos in canonical coordinates
+    void updateInfoWidgetColorPicker(const QPointF & imgPos);
 
     void updateInfoWidgetColorPickerInternal(const QPointF & imgPos,
                                              const QPoint & widgetPos,
@@ -681,15 +690,31 @@ private:
                                              const RectD & rod, // in canonical coordinates
                                              const RectD & dispW, // in canonical coordinates
                                              int texIndex);
+
+    // as getColorAt() and getColorAtRect(), for any image (false if it is NULL)
+    bool getColorOfImageAt(const ImagePtr& image, double x, double y, bool forceLinear, float* r, float* g, float* b, float* a, unsigned int* mipmapLevel);
+    bool getColorOfImageAtRect(const ImagePtr& image, const RectD& rect, bool forceLinear, float* r, float* g, float* b, float* a, unsigned int* mipmapLevel);
+
+    bool isInputShown(int textureIndex) const; // A, and B with a compositing operator
+
+    // the region roi (canonical coordinates) of the input of the node that the viewer shows, of the same plane and at
+    // the same mipmap level as the image shown; NULL if there is none
+    ImagePtr renderInputOfViewedNode(int textureIndex, const RectD& roi);
+
+    // false if no node shown has an input to pick from
+    bool hasInputOfViewedNode() const;
+
     void updateRectangleColorPicker();
-    void updateRectangleColorPickerInternal();
+    // rectangle in canonical coordinates; fromInput: of the input of the viewed node. setParams: the color also goes to the
+    // parameters that pick (only for the viewer that the user clicked, when the viewers are synchronized)
+    void updateRectangleColorPickerInternal(const QRectF& rectangle, bool fromInput, bool setParams);
 
 
     /**
-     * @brief X and Y are in widget coords!
+     * @brief imgPos is in canonical coordinates, see widgetPixelCenterToZoomCoordinates()
      **/
-    bool pickColor(double x, double y, bool pickInput);
-    bool pickColorInternal(double x, double y, bool pickInput);
+    bool pickColor(const QPointF& imgPos, bool pickInput);
+    bool pickColorInternal(const QPointF& imgPos, bool pickInput, bool setParams); // setParams: see updateRectangleColorPickerInternal()
 
 
     static double currentTimeForEvent(QInputEvent* e);

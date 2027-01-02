@@ -32,12 +32,15 @@
 #include <list>
 #include <memory> // make_shared
 #include <set>
+#include <vector>
 
 #include "Engine/AppInstance.h"
+#include "Engine/Hash64.h"
 #include "Engine/Image.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeMetadata.h"
+#include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
 #include "Engine/MergingEnum.h"
 #include "Engine/RotoContext.h"
@@ -1252,6 +1255,17 @@ RotoPaint::initializeKnobs()
         generalPage->addKnob(action);
         _imp->ui->removeItemFeatherMenuAction = action;
     }
+    {
+        KnobButtonPtr action = AppManager::createKnob<KnobButton>( this, tr(kRotoUIParamRightClickMenuActionReverseItemsFeatherLabel) );
+        action->setName(kRotoUIParamRightClickMenuActionReverseItemsFeather);
+        action->setHintToolTip( tr(kRotoUIParamRightClickMenuActionReverseItemsFeatherHint) );
+        action->setSecretByDefault(true);
+        action->setEvaluateOnChange(false);
+        action->setInViewerContextCanHaveShortcut(true);
+        addOverlaySlaveParam(action);
+        generalPage->addKnob(action);
+        _imp->ui->reverseItemFeatherMenuAction = action;
+    }
     for (int widen = 1; widen >= 0; --widen) {
         KnobButtonPtr action = AppManager::createKnob<KnobButton>( this, widen ? tr(kRotoUIParamRightClickMenuActionWidenRibbonLabel) : tr(kRotoUIParamRightClickMenuActionNarrowRibbonLabel) );
         action->setName(widen ? kRotoUIParamRightClickMenuActionWidenRibbon : kRotoUIParamRightClickMenuActionNarrowRibbon);
@@ -1381,6 +1395,7 @@ RotoPaint::getPluginShortcuts(std::list<PluginActionShortcut>* shortcuts)
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionCuspItems, kRotoUIParamRightClickMenuActionCuspItemsLabel, Key_Z, eKeyboardModifierShift) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionSmoothItems, kRotoUIParamRightClickMenuActionSmoothItemsLabel, Key_Z) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionRemoveItemsFeather, kRotoUIParamRightClickMenuActionRemoveItemsFeatherLabel, Key_E, eKeyboardModifierShift) );
+    shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionReverseItemsFeather, kRotoUIParamRightClickMenuActionReverseItemsFeatherLabel) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionNudgeLeft, kRotoUIParamRightClickMenuActionNudgeLeftLabel, Key_4, eKeyboardModifierKeypad) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionNudgeBottom, kRotoUIParamRightClickMenuActionNudgeBottomLabel, Key_2, eKeyboardModifierKeypad) );
     shortcuts->push_back( PluginActionShortcut(kRotoUIParamRightClickMenuActionNudgeTop, kRotoUIParamRightClickMenuActionNudgeTopLabel, Key_8, eKeyboardModifierKeypad) );
@@ -1439,6 +1454,9 @@ void
 RotoPaint::onKnobsLoaded()
 {
     refreshOutputFormatVisibility();
+    // the Global motion-blur parameters are enabled in the Global mode (the tree, made after the knobs are loaded,
+    // reads the Bg through the hold in that mode: RotoContext::refreshRotoPaintTree())
+    getNode()->getRotoContext()->refreshMotionBlurModeKnobs();
 
     _imp->ui->selectedItems = getNode()->getRotoContext()->getSelectedCurves();
 
@@ -1559,6 +1577,10 @@ RotoPaint::knobChanged(KnobI* k,
         }
     } else if ( k == _imp->ui->removeItemFeatherMenuAction.lock().get() ) {
         if ( !_imp->ui->removeFeatherForSelectedCurve() ) {
+            return false;
+        }
+    } else if ( k == _imp->ui->reverseItemFeatherMenuAction.lock().get() ) {
+        if ( !_imp->ui->reverseFeatherOfSelectedCurves() ) {
             return false;
         }
     } else if ( ( k == _imp->ui->widenRibbonMenuAction.lock().get() ) || ( k == _imp->ui->narrowRibbonMenuAction.lock().get() ) ) {
@@ -2147,6 +2169,62 @@ forEachPartOutside(const RectI& roi,
     }
 }
 
+// Adds the pixels of image over roi to *sum (made the size of roi times the components if empty): the renders of the
+// Global motion blur (RotoPaint::render()) are summed in float, then divided once (setImageToMean()). A sum of floats
+// is exact for the pixels that every render covers (a sum of ones), and within a few ulp of the mean elsewhere, with
+// half the memory of a double buffer.
+static void
+addImageToSum(const Image& image,
+              const RectI& roi,
+              std::vector<float>* sum)
+{
+    assert(image.getBitDepth() == eImageBitDepthFloat);
+    const int nComps = static_cast<int>( image.getComponentsCount() );
+    const std::size_t rowSize = static_cast<std::size_t>( roi.width() ) * nComps;
+    if ( sum->empty() ) {
+        sum->assign(rowSize * roi.height(), 0.f);
+    }
+    Image::ReadAccess acc = image.getReadRights();
+    for (int y = roi.y1; y < roi.y2; ++y) {
+        const float* pix = reinterpret_cast<const float*>( acc.pixelAt(roi.x1, y) );
+        if (!pix) {
+            continue;
+        }
+        float* dst = &(*sum)[static_cast<std::size_t>(y - roi.y1) * rowSize];
+        for (std::size_t i = 0; i < rowSize; ++i) {
+            dst[i] += pix[i];
+        }
+    }
+}
+
+// Writes sum / count over roi into image (see addImageToSum())
+static void
+setImageToMean(const std::vector<float>& sum,
+               std::size_t count,
+               const RectI& roi,
+               Image* image)
+{
+    assert(image->getBitDepth() == eImageBitDepthFloat);
+    const int nComps = static_cast<int>( image->getComponentsCount() );
+    const std::size_t rowSize = static_cast<std::size_t>( roi.width() ) * nComps;
+    // every render of the sum filled roi (addImageToSum())
+    assert( count > 0 && sum.size() == rowSize * roi.height() );
+    if ( (count == 0) || ( sum.size() != rowSize * roi.height() ) ) {
+        return;
+    }
+    Image::WriteAccess acc = image->getWriteRights();
+    for (int y = roi.y1; y < roi.y2; ++y) {
+        float* pix = reinterpret_cast<float*>( acc.pixelAt(roi.x1, y) );
+        if (!pix) {
+            continue;
+        }
+        const float* src = &sum[static_cast<std::size_t>(y - roi.y1) * rowSize];
+        for (std::size_t i = 0; i < rowSize; ++i) {
+            pix[i] = src[i] / static_cast<float>(count);
+        }
+    }
+}
+
 StatusEnum
 RotoPaint::render(const RenderActionArgs& args)
 {
@@ -2169,12 +2247,13 @@ RotoPaint::render(const RenderActionArgs& args)
     KnobChoicePtr premultByKnob = _imp->premultByKnob.lock();
     const bool premultiplyByShapes = premultByKnob && (premultByKnob->getValue() == (int)eRotoPaintPremultiplyByShapes);
     // premultiplies the RGBA plane, by the shapes (#2418) or by its alpha (Natron 2.5)
-    const auto premultiplyPlane = [&](Image& plane) {
+    // (by the shapes at treeTime, the time the tree is rendered at)
+    const auto premultiplyPlane = [&](Image& plane, double treeTime) {
         if ( plane.getComponents() != ImagePlaneDesc::getRGBAComponents() ) {
             return;
         }
         if (premultiplyByShapes) {
-            premultiplyImageByShapes(plane, args.roi, items, args.time, args.view, args.mappedScale.toMipmapLevel());
+            premultiplyImageByShapes(plane, args.roi, items, treeTime, args.view, args.mappedScale.toMipmapLevel());
         } else {
             plane.premultImage(args.roi);
         }
@@ -2198,7 +2277,7 @@ RotoPaint::render(const RenderActionArgs& args)
 
 
                 if (premultiply) {
-                    premultiplyPlane(*plane->second);
+                    premultiplyPlane(*plane->second, args.time);
                 }
             } else {
                 plane->second->fillZero(args.roi);
@@ -2220,139 +2299,208 @@ RotoPaint::render(const RenderActionArgs& args)
         }
 
         unsigned int mipmapLevel = args.mappedScale.toMipmapLevel();
-        RenderRoIArgs rotoPaintArgs(args.time,
-                                    args.mappedScale,
-                                    mipmapLevel,
-                                    args.view,
-                                    args.byPassCache,
-                                    args.roi,
-                                    RectD(),
-                                    neededComps,
-                                    bgDepth,
-                                    false,
-                                    this,
-                                    eStorageModeRAM /*returnOpenGLtex*/,
-                                    args.time);
-        std::map<ImagePlaneDesc, ImagePtr> rotoPaintImages;
         EffectInstancePtr bottomMergeEffect = bottomMerge->getEffectInstance();
         if (!bottomMergeEffect) {
             // destroyed during the render (Node::destroyNode() on the main thread)
             return eStatusFailed;
         }
-        RenderRoIRetCode code = bottomMergeEffect->renderRoI(rotoPaintArgs, &rotoPaintImages);
-        if (code == eRenderRoIRetCodeFailed) {
-            return eStatusFailed;
-        } else if (code == eRenderRoIRetCodeAborted) {
-            return eStatusOK;
-        } else if ( rotoPaintImages.empty() ) {
-            for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
-                 plane != args.outputPlanes.end(); ++plane) {
-                plane->second->fillZero(args.roi);
-            }
 
-            return eStatusOK;
-        }
-        assert( rotoPaintImages.size() == args.outputPlanes.size() );
-
+        // the Bg input, at the frame: read once, also for the renders of the tree at the times of the Global motion blur
         RectI bgImgRoI;
         ImagePtr bgImg;
         ImagePremultiplicationEnum outputPremult = getPremult();
         bool triedGetImage = false;
 
-        for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
-             plane != args.outputPlanes.end(); ++plane) {
-            std::map<ImagePlaneDesc, ImagePtr>::iterator rotoImagesIt = rotoPaintImages.find(plane->first);
-            assert( rotoImagesIt != rotoPaintImages.end() );
-            if ( rotoImagesIt == rotoPaintImages.end() ) {
-                continue;
-            }
-            if (!bgImg) {
-                if (!triedGetImage) {
-                    bgImg = getImage(0, args.time, args.mappedScale, args.view, 0, 0, false /*mapToClipPrefs*/, false /*dontUpscale*/, eStorageModeRAM /*returnOpenGLtexture*/, 0 /*textureDepth*/, &bgImgRoI);
-                    triedGetImage = true;
-                }
-            }
-            if ( !rotoImagesIt->second->getBounds().contains(args.roi) ) {
-                // We first fill with the bg image because the bounds of the image produced by the last merge of the rotopaint tree
-                // might not be equal to the bounds of the image produced by the rotopaint. This is because the RoD of the rotopaint is the
-                // union of all the mask strokes bounds, whereas all nodes inside the rotopaint tree don't take the mask RoD into account.
-                if (bgImg) {
-                    RectI bgBounds = bgImg->getBounds();
+        // Renders the tree at treeTime over args.roi into the output planes (the frame's time, or a time of the Global
+        // motion blur, for which the caller pushed the render args of the nodes of the tree): false if the render
+        // failed or was aborted (*aborted)
+        const auto renderTreeAt = [&](double treeTime, bool* aborted) -> bool {
+            *aborted = false;
+            RenderRoIArgs rotoPaintArgs(treeTime,
+                                        args.mappedScale,
+                                        mipmapLevel,
+                                        args.view,
+                                        args.byPassCache,
+                                        args.roi,
+                                        RectD(),
+                                        neededComps,
+                                        bgDepth,
+                                        false,
+                                        this,
+                                        eStorageModeRAM /*returnOpenGLtex*/,
+                                        treeTime);
+            std::map<ImagePlaneDesc, ImagePtr> rotoPaintImages;
+            RenderRoIRetCode code = bottomMergeEffect->renderRoI(rotoPaintArgs, &rotoPaintImages);
+            if (code == eRenderRoIRetCodeFailed) {
+                return false;
+            } else if (code == eRenderRoIRetCodeAborted) {
+                *aborted = true;
 
-                    // The bg bounds might not be inside the roi, but yet we need to fill the whole roi, so just fill borders
-                    // with black and transparent, e.g:
-                    /*
-                        AAAAAAAAA
-                        DDXXXXXBB
-                        DDXXXXXBB
-                        DDXXXXXBB
-                        CCCCCCCCC
-                     */
-                    RectI merge = bgBounds;
-                    merge.merge(args.roi);
-                    RectI aRect;
-                    aRect.x1 = merge.x1;
-                    aRect.y1 = bgBounds.y2;
-                    aRect.y2 = merge.y2;
-                    aRect.x2 = merge.x2;
-
-                    RectI bRect;
-                    bRect.x1 = bgBounds.x2;
-                    bRect.y1 = bgBounds.y1;
-                    bRect.x2 = merge.x2;
-                    bRect.y2 = bgBounds.y2;
-
-                    RectI cRect;
-                    cRect.x1 = merge.x1;
-                    cRect.y1 = merge.y1;
-                    cRect.x2 = merge.x2;
-                    cRect.y2 = bgBounds.y1;
-
-                    RectI dRect;
-                    dRect.x1 = merge.x1;
-                    dRect.y1 = bgBounds.y1;
-                    dRect.x2 = bgBounds.x1;
-                    dRect.y2 = bgBounds.y2;
-
-                    plane->second->fillZero(aRect);
-                    plane->second->fillZero(bRect);
-                    plane->second->fillZero(cRect);
-                    plane->second->fillZero(dRect);
-
-                    if ( bgImg->getComponents() != plane->second->getComponents() ) {
-                        const RectI intersection = args.roi.intersect(bgImg->getBounds());
-                        if (!intersection.isNull()) {
-                            bgImg->convertToFormat( intersection,
-                                                getApp()->getDefaultColorSpaceForBitDepth( rotoImagesIt->second->getBitDepth() ),
-                                                getApp()->getDefaultColorSpaceForBitDepth( plane->second->getBitDepth() ), 3
-                                                , false, false, getAlphaToColorOfRender(), plane->second.get() );
-                        }
-                    } else {
-                        plane->second->pasteFrom(*bgImg, args.roi, false);
-                    }
-                } else {
+                return false;
+            } else if ( rotoPaintImages.empty() ) {
+                for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
+                     plane != args.outputPlanes.end(); ++plane) {
                     plane->second->fillZero(args.roi);
                 }
+
+                return true;
+            }
+            assert( rotoPaintImages.size() == args.outputPlanes.size() );
+            for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
+                 plane != args.outputPlanes.end(); ++plane) {
+                std::map<ImagePlaneDesc, ImagePtr>::iterator rotoImagesIt = rotoPaintImages.find(plane->first);
+                assert( rotoImagesIt != rotoPaintImages.end() );
+                if ( rotoImagesIt == rotoPaintImages.end() ) {
+                    continue;
+                }
+                if (!bgImg) {
+                    if (!triedGetImage) {
+                        bgImg = getImage(0, args.time, args.mappedScale, args.view, 0, 0, false /*mapToClipPrefs*/, false /*dontUpscale*/, eStorageModeRAM /*returnOpenGLtexture*/, 0 /*textureDepth*/, &bgImgRoI);
+                        triedGetImage = true;
+                    }
+                }
+                if ( !rotoImagesIt->second->getBounds().contains(args.roi) ) {
+                    // We first fill with the bg image because the bounds of the image produced by the last merge of the rotopaint tree
+                    // might not be equal to the bounds of the image produced by the rotopaint. This is because the RoD of the rotopaint is the
+                    // union of all the mask strokes bounds, whereas all nodes inside the rotopaint tree don't take the mask RoD into account.
+                    if (bgImg) {
+                        RectI bgBounds = bgImg->getBounds();
+
+                        // The bg bounds might not be inside the roi, but yet we need to fill the whole roi, so just fill borders
+                        // with black and transparent, e.g:
+                        /*
+                            AAAAAAAAA
+                            DDXXXXXBB
+                            DDXXXXXBB
+                            DDXXXXXBB
+                            CCCCCCCCC
+                         */
+                        RectI merge = bgBounds;
+                        merge.merge(args.roi);
+                        RectI aRect;
+                        aRect.x1 = merge.x1;
+                        aRect.y1 = bgBounds.y2;
+                        aRect.y2 = merge.y2;
+                        aRect.x2 = merge.x2;
+
+                        RectI bRect;
+                        bRect.x1 = bgBounds.x2;
+                        bRect.y1 = bgBounds.y1;
+                        bRect.x2 = merge.x2;
+                        bRect.y2 = bgBounds.y2;
+
+                        RectI cRect;
+                        cRect.x1 = merge.x1;
+                        cRect.y1 = merge.y1;
+                        cRect.x2 = merge.x2;
+                        cRect.y2 = bgBounds.y1;
+
+                        RectI dRect;
+                        dRect.x1 = merge.x1;
+                        dRect.y1 = bgBounds.y1;
+                        dRect.x2 = bgBounds.x1;
+                        dRect.y2 = bgBounds.y2;
+
+                        plane->second->fillZero(aRect);
+                        plane->second->fillZero(bRect);
+                        plane->second->fillZero(cRect);
+                        plane->second->fillZero(dRect);
+
+                        if ( bgImg->getComponents() != plane->second->getComponents() ) {
+                            const RectI intersection = args.roi.intersect(bgImg->getBounds());
+                            if (!intersection.isNull()) {
+                                bgImg->convertToFormat( intersection,
+                                                        getApp()->getDefaultColorSpaceForBitDepth( rotoImagesIt->second->getBitDepth() ),
+                                                        getApp()->getDefaultColorSpaceForBitDepth( plane->second->getBitDepth() ), 3
+                                                        , false, false, getAlphaToColorOfRender(), plane->second.get() );
+                            }
+                        } else {
+                            plane->second->pasteFrom(*bgImg, args.roi, false);
+                        }
+                    } else {
+                        plane->second->fillZero(args.roi);
+                    }
+                }
+
+
+                if ( rotoImagesIt->second->getComponents() != plane->second->getComponents() ) {
+                    rotoImagesIt->second->convertToFormat( args.roi,
+                                                           getApp()->getDefaultColorSpaceForBitDepth( rotoImagesIt->second->getBitDepth() ),
+                                                           getApp()->getDefaultColorSpaceForBitDepth( plane->second->getBitDepth() ), 3
+                                                           , false, false, getAlphaToColorOfRender(), plane->second.get() );
+                } else {
+                    plane->second->pasteFrom(*(rotoImagesIt->second), args.roi, false);
+                }
+                plane->second->copyUnProcessedChannels(args.roi, outputPremult, bgImg ? bgImg->getPremultiplication() : eImagePremultiplicationOpaque, copyChannels, bgImg, false, getAlphaToColorOfRender() );
+                if (hasClipRegion) {
+                    // outside the Clip To region (getClipRegion()): black
+                    forEachPartOutside(args.roi, clipPixels, [&](const RectI& part) {
+                        plane->second->fillZero(part);
+                    });
+                }
+                if (premultiply) {
+                    premultiplyPlane(*plane->second, treeTime);
+                }
             }
 
+            return true;
+        };
 
-            if ( rotoImagesIt->second->getComponents() != plane->second->getComponents() ) {
-                rotoImagesIt->second->convertToFormat( args.roi,
-                                                       getApp()->getDefaultColorSpaceForBitDepth( rotoImagesIt->second->getBitDepth() ),
-                                                       getApp()->getDefaultColorSpaceForBitDepth( plane->second->getBitDepth() ), 3
-                                                       , false, false, getAlphaToColorOfRender(), plane->second.get() );
+        // Global motion blur (#2400): the tree rendered at each time of the node's shutter and averaged, as the
+        // reference host renders it (measured black-box: the whole output is the mean of the renders, the Bg is not
+        // blurred, and neither are the paint strokes). Every node of the tree gets the render args of the time the
+        // node renders at, args.time, which is not the time of the root of the render when a time node is downstream:
+        // the RenderTimeHold nodes hold the Bg and each paint stroke there, the items judge their lifetime and draw the
+        // strokes there (RotoDrawableItem::getRenderFrame()), and each node's images are keyed by a hash of the node and
+        // that time (EffectInstance::pushParallelRenderArgsTLS()), with the sample time as their time: images that no
+        // other frame reuses, the masks', which don't depend on the Bg, included. While a stroke is being painted, the
+        // frame alone: the stroke being drawn adds its last segment to its image at each render.
+        if (roto->getMotionBlurMode() == eRotoMotionBlurModePerShape) {
+            bool aborted = false;
+            if ( !renderTreeAt(args.time, &aborted) ) {
+                return aborted ? eStatusOK : eStatusFailed;
+            }
+        } else {
+            const std::vector<double> sampleTimes = isDuringPaintStrokeCreationThreadLocal() ?
+                                                    std::vector<double>(1, args.time) :
+                                                    roto->getGlobalMotionBlurSampleTimes(args.time);
+            std::vector<std::unique_ptr<ParallelRenderArgsPusher> > pushers;
+            pushers.reserve( rotoPaintNodes.size() );
+            for (const NodePtr& node : rotoPaintNodes) {
+                const EffectInstancePtr effect = node->getEffectInstance();
+                if (!effect) {
+                    continue;
+                }
+                Hash64 hash;
+                hash.append( effect->getRenderHash() );
+                hash.append(args.time);
+                hash.computeHash();
+                pushers.push_back( std::make_unique<ParallelRenderArgsPusher>( effect, args.time, hash.value() ) );
+            }
+            if (sampleTimes.size() == 1) {
+                bool aborted = false;
+                if ( !renderTreeAt(sampleTimes.front(), &aborted) ) {
+                    return aborted ? eStatusOK : eStatusFailed;
+                }
             } else {
-                plane->second->pasteFrom(*(rotoImagesIt->second), args.roi, false);
-            }
-            plane->second->copyUnProcessedChannels(args.roi, outputPremult, bgImg ? bgImg->getPremultiplication() : eImagePremultiplicationOpaque, copyChannels, bgImg, false, getAlphaToColorOfRender() );
-            if (hasClipRegion) {
-                // outside the Clip To region (getClipRegion()): black
-                forEachPartOutside(args.roi, clipPixels, [&](const RectI& part) {
-                    plane->second->fillZero(part);
-                });
-            }
-            if (premultiply) {
-                premultiplyPlane(*plane->second);
+                // the sums over args.roi of the renders, per output plane
+                std::vector<std::vector<float> > sums( args.outputPlanes.size() );
+                for (double t : sampleTimes) {
+                    bool aborted = false;
+                    if ( !renderTreeAt(t, &aborted) ) {
+                        return aborted ? eStatusOK : eStatusFailed;
+                    }
+                    std::size_t p = 0;
+                    for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
+                         plane != args.outputPlanes.end(); ++plane, ++p) {
+                        addImageToSum(*plane->second, args.roi, &sums[p]);
+                    }
+                }
+                std::size_t p = 0;
+                for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
+                     plane != args.outputPlanes.end(); ++plane, ++p) {
+                    setImageToMean(sums[p], sampleTimes.size(), args.roi, plane->second.get());
+                }
             }
         }
     } // RenderingFlagSetter
@@ -2545,21 +2693,21 @@ RotoPaint::drawOverlay(double time,
                     glColor3d(0.85, 0.67, 0.);
 
                     std::list<BezierCPPtr>::const_iterator itF = featherPts.begin();
-                    std::list<BezierCPPtr>::const_iterator prevCp = cps.end();
-                    if ( prevCp != cps.begin() ) {
-                        --prevCp;
+                    std::list<BezierCPPtr>::const_iterator prevF = featherPts.end();
+                    if ( prevF != featherPts.begin() ) {
+                        --prevF;
                     }
-                    std::list<BezierCPPtr>::const_iterator nextCp = cps.begin();
-                    if ( nextCp != cps.end() ) {
-                        ++nextCp;
+                    std::list<BezierCPPtr>::const_iterator nextF = featherPts.begin();
+                    if ( nextF != featherPts.end() ) {
+                        ++nextF;
                     }
                     for (std::list<BezierCPPtr>::const_iterator it2 = cps.begin(); it2 != cps.end();
                          ++it2) {
-                        if ( nextCp == cps.end() ) {
-                            nextCp = cps.begin();
+                        if ( nextF == featherPts.end() ) {
+                            nextF = featherPts.begin();
                         }
-                        if ( prevCp == cps.end() ) {
-                            prevCp = cps.begin();
+                        if ( prevF == featherPts.end() ) {
+                            prevF = featherPts.begin();
                         }
                         assert( itF != featherPts.end() ); // because cps.size() == featherPts.size()
                         if ( itF == featherPts.end() ) {
@@ -2580,11 +2728,11 @@ RotoPaint::drawOverlay(double time,
                             if ( itF != featherPts.end() ) {
                                 ++itF;
                             }
-                            if ( nextCp != cps.end() ) {
-                                ++nextCp;
+                            if ( nextF != featherPts.end() ) {
+                                ++nextF;
                             }
-                            if ( prevCp != cps.end() ) {
-                                ++prevCp;
+                            if ( prevF != featherPts.end() ) {
+                                ++prevF;
                             }
                             continue;
                         }
@@ -2656,7 +2804,6 @@ RotoPaint::drawOverlay(double time,
 
 
                         double distFeatherX = 20. * pixelScale.first;
-                        double distFeatherY = 20. * pixelScale.second;
                         bool isHovered = false;
                         if (_imp->ui->featherBarBeingHovered.first) {
                             assert(_imp->ui->featherBarBeingHovered.second);
@@ -2684,21 +2831,24 @@ RotoPaint::drawOverlay(double time,
                                 glColor4dv(curveColor);
                             }
 
-                            double beyondX, beyondY;
-                            double dx = (xF - x);
-                            double dy = (yF - y);
-                            double dist = sqrt(dx * dx + dy * dy);
-                            beyondX = ( dx * (dist + distFeatherX) ) / dist + x;
-                            beyondY = ( dy * (dist + distFeatherY) ) / dist + y;
-
                             ///draw a link between the feather point and the control point.
-                            ///Also extend that link of 20 pixels beyond the feather point.
+                            ///Also extend that link of 20 pixels beyond the feather point: the bar, where
+                            ///isNearbyFeatherBar() finds it (a shape of one point has none).
+                            Point controlPoint;
+                            controlPoint.x = x;
+                            controlPoint.y = y;
+                            Point barEnd;
+                            barEnd.x = xF;
+                            barEnd.y = yF;
+                            if (cps.size() > 1) {
+                                Bezier::expandToFeatherDistance(true, controlPoint, &barEnd, distFeatherX, time, clockWise, transform, prevF, itF, nextF);
+                            }
 
                             glLineWidth(1.5 * screenPixelRatio);
                             glBegin(GL_LINE_STRIP);
                             glVertex2f(x, y);
                             glVertex2f(xF, yF);
-                            glVertex2f(beyondX, beyondY);
+                            glVertex2f(barEnd.x, barEnd.y);
                             glEnd();
 
                             glColor3d(0.85, 0.67, 0.);
@@ -2716,7 +2866,7 @@ RotoPaint::drawOverlay(double time,
                                     featherPoint.y = yF;
 
 
-                                    Bezier::expandToFeatherDistance(true, controlPoint, &featherPoint, distFeatherX, time, clockWise, transform, prevCp, it2, nextCp);
+                                    Bezier::expandToFeatherDistance(true, controlPoint, &featherPoint, distFeatherX, time, clockWise, transform, prevF, itF, nextF);
 
                                     if ( ( (_imp->ui->state == eEventStateDraggingFeatherBar) &&
                                            ( ( *itF == _imp->ui->featherBarBeingDragged.first) ||
@@ -2747,11 +2897,11 @@ RotoPaint::drawOverlay(double time,
                         if ( itF != featherPts.end() ) {
                             ++itF;
                         }
-                        if ( nextCp != cps.end() ) {
-                            ++nextCp;
+                        if ( nextF != featherPts.end() ) {
+                            ++nextF;
                         }
-                        if ( prevCp != cps.end() ) {
-                            ++prevCp;
+                        if ( prevF != featherPts.end() ) {
+                            ++prevF;
                         }
                     } // for(it2)
                 } // if ( ( selected != _imp->ui->selectedBeziers.end() ) && !locked ) {
@@ -3270,7 +3420,7 @@ RotoPaint::onOverlayPenDown(double time,
             std::list<RemoveFeatherUndoCommand::RemoveFeatherData> datas;
             RemoveFeatherUndoCommand::RemoveFeatherData data;
             data.curve = nearbyBezier;
-            data.newPoints.push_back(nearbyCP.first->isFeatherPoint() ? nearbyCP.first : nearbyCP.second);
+            data.points.push_back(nearbyCP.first->isFeatherPoint() ? nearbyCP.first : nearbyCP.second);
             datas.push_back(data);
             pushUndoCommand( new RemoveFeatherUndoCommand(_imp->ui, datas) );
             didSomething = true;
@@ -3968,13 +4118,18 @@ RotoPaint::onOverlayPenUp(double /*time*/,
         context->getNode()->getApp()->setUserIsPainting(context->getNode(), _imp->ui->strokeBeingPaint, false);
         assert( _imp->ui->strokeBeingPaint->getParentLayer() );
 
+        // the painted stroke: without Multi-Stroke, makeStroke() below prepares the next one in strokeBeingPaint
+        const RotoStrokeItemPtr paintedStroke = _imp->ui->strokeBeingPaint;
         bool multiStrokeEnabled = _imp->ui->isMultiStrokeEnabled();
         if (!multiStrokeEnabled) {
-            pushUndoCommand( new AddStrokeUndoCommand(_imp->ui, _imp->ui->strokeBeingPaint) );
+            pushUndoCommand( new AddStrokeUndoCommand(_imp->ui, paintedStroke) );
             _imp->ui->makeStroke( true, RotoPoint() );
         } else {
-            pushUndoCommand( new AddMultiStrokeUndoCommand(_imp->ui, _imp->ui->strokeBeingPaint) );
+            pushUndoCommand( new AddMultiStrokeUndoCommand(_imp->ui, paintedStroke) );
         }
+        // The stroke is finished before its neat render, which renders its nodes as for a finished stroke
+        // (RotoStrokeItem::endPaintStrokeCreation())
+        paintedStroke->setStrokeFinished();
 
         /**
          * Do a neat render for the stroke (better interpolation). This call is blocking otherwise the user might
@@ -3991,7 +4146,6 @@ RotoPaint::onOverlayPenUp(double /*time*/,
         } else {
             setCurrentCursor(eCursorDefault);
         }
-        _imp->ui->strokeBeingPaint->setStrokeFinished();
         ret = true;
     }
 

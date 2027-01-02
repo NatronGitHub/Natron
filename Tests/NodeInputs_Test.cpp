@@ -25,7 +25,10 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <functional>
 #include <list>
+#include <map>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -38,6 +41,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeSerialization.h"
 #include "Engine/PythonUndoGroup.h"
 
 #include "OfxTestPlugin.h"
@@ -241,6 +245,210 @@ TEST(NodeInputs, DeleteAndUndoDuringARenderKeepTheOutputsOfBothGraphs)
     EXPECT_EQ( 1, count( b->getGuiOutputs() ) );
 }
 
+// The deletion of a node connects its readers to its input. One that refuses it (here a node without multi-resolution, and
+// an input whose image doesn't start at 0) is disconnected, not left connected to the deleted node.
+TEST(NodeInputs, DeletingANodeDisconnectsAReaderThatRefusesItsInput)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    const NodePtr a = nodes.create(kNatronTestPluginParamRoD);
+    const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr x = nodes.create(kNatronTestPluginPairFetcherNoMultiResolution);
+    ASSERT_TRUE( a && b && x );
+    ASSERT_TRUE( b->connectInput(a, 0) && x->connectInput(b, 0) );
+    const KnobDoublePtr left = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("left") );
+    ASSERT_TRUE( bool(left) );
+    left->setValue(4.);
+
+    b->deactivate(std::list<NodePtr>(), true, true, true, true);
+    EXPECT_FALSE( x->getInput(0) );
+    EXPECT_FALSE( x->getGuiInput(0) );
+    EXPECT_TRUE( b->getGuiOutputs().empty() );
+}
+
+// The deletion of a node connects a reader without multi-resolution that reads it on both inputs to an input of another
+// size, and its undo connects both inputs to the node again, also during a render: each input is compared with the other.
+TEST(NodeInputs, DeletingANodeReconnectsBothInputsOfAReader)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    for (bool duringARender : { false, true }) {
+        SCOPED_TRACE( ::testing::Message() << "duringARender " << duringARender );
+        NatronTest::NodeScope nodes;
+        const NodePtr a = nodes.create(kNatronTestPluginParamRoD);
+        const NodePtr b = nodes.create(kNatronTestPluginMajors);
+        const NodePtr x = nodes.create(kNatronTestPluginPairFetcherNoMultiResolution);
+        ASSERT_TRUE( a && b && x );
+        const KnobDoublePtr shared = std::dynamic_pointer_cast<KnobDouble>( b->getKnobByName("shared") );
+        ASSERT_TRUE( bool(shared) );
+        shared->setValue(32.); // 32x32, and a is 16x16
+        ASSERT_TRUE( b->connectInput(a, 0) );
+        const auto bothShow = [&x](const NodePtr& node) {
+            return (x->getGuiInput(0) == node) && (x->getGuiInput(1) == node);
+        };
+        {
+            std::unique_ptr<RenderingFlagSetter> render( duringARender ? new RenderingFlagSetter(x) : nullptr );
+            ASSERT_TRUE( x->connectInput(b, 0) && x->connectInput(b, 1) );
+            b->deactivate(std::list<NodePtr>(), true, true, true, true);
+            EXPECT_TRUE( bothShow(a) );
+            b->activate();
+            EXPECT_TRUE( bothShow(b) );
+        }
+        x->dequeueActions(); // the end of the render
+        EXPECT_TRUE( bothShow(b) );
+        EXPECT_EQ( b, x->getInput(0) );
+        EXPECT_EQ( b, x->getInput(1) );
+    }
+}
+
+// The same with a reader that reads the node, and a Dot that reads the node too: the reader, first among the outputs of the
+// node, is connected again whatever the Dot reads then, if the node has the size of its input (same) or another one.
+TEST(NodeInputs, DeletingANodeKeepsAReaderAndTheDotThatItReads)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors, kNatronTestPluginParamRoD, kNatronTestPluginPairFetcherNoMultiResolution }) ) {
+        return;
+    }
+    for (bool same : { true, false }) {
+        SCOPED_TRACE( ::testing::Message() << "same " << same );
+        NatronTest::NodeScope nodes;
+        const NodePtr a = nodes.create(kNatronTestPluginParamRoD);
+        const NodePtr b = nodes.create(kNatronTestPluginMajors);
+        const NodePtr dot = nodes.create(PLUGINID_NATRON_DOT);
+        const NodePtr x = nodes.create(kNatronTestPluginPairFetcherNoMultiResolution);
+        ASSERT_TRUE( a && b && dot && x );
+        ASSERT_TRUE( b->connectInput(a, 0) && dot->connectInput(a, 0) && x->connectInput(b, 0) && x->connectInput(dot, 1) );
+        ASSERT_TRUE( dot->replaceInput(b, 0) );
+        ASSERT_EQ( x, b->getGuiOutputLinks().front().first );
+        if (!same) {
+            const KnobDoublePtr shared = std::dynamic_pointer_cast<KnobDouble>( b->getKnobByName("shared") );
+            ASSERT_TRUE( bool(shared) );
+            shared->setValue(32.); // 32x32, and a is 16x16
+        }
+        const auto read = [&](const NodePtr& node) {
+            return (x->getInput(0) == node) && (x->getInput(1) == dot) && (dot->getInput(0) == node);
+        };
+
+        b->deactivate(std::list<NodePtr>(), true, true, true, true);
+        EXPECT_TRUE( read(a) );
+        b->activate();
+        EXPECT_TRUE( read(b) );
+    }
+}
+
+// Deleting a node that another one was connected to during a render, before the render ends: that reader is in the GUI
+// outputs of the node, but its render input isn't the node yet. deactivate() looked for the node among the render
+// inputs, so that the reader kept it as its GUI input, and read the deleted node once the render ended. The deletion
+// disconnects the reader, or connects it to the input of the node, and its undo connects it to the node again.
+TEST(NodeInputs, DeletingANodeDisconnectsItsReaderConnectedDuringARender)
+{
+    for (bool wasConnected : { false, true }) {
+        for (bool reconnect : { false, true }) {
+            for (bool undoDuringTheRender : { false, true }) {
+                SCOPED_TRACE( ::testing::Message() << "wasConnected " << wasConnected << ", reconnect " << reconnect
+                              << ", undoDuringTheRender " << undoDuringTheRender );
+                NatronTest::NodeScope nodes;
+                const NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+                const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+                const NodePtr c = nodes.create(PLUGINID_NATRON_DOT);
+                const NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+                ASSERT_TRUE( a && b && c && x );
+                ASSERT_TRUE( b->connectInput(a, 0) );
+                const NodePtr before = wasConnected ? c : NodePtr();
+                if (before) {
+                    ASSERT_TRUE( x->connectInput(before, 0) );
+                }
+                {
+                    const RenderingFlagSetter render(x);
+                    ASSERT_TRUE( x->replaceInput(b, 0) ); // the GUI input only
+                    b->deactivate(std::list<NodePtr>(), true, reconnect, true, true);
+                    EXPECT_EQ( reconnect ? a : NodePtr(), x->getGuiInput(0) );
+                    EXPECT_EQ( before, x->getInput(0) ) << "the render keeps its input";
+                    if (undoDuringTheRender) {
+                        b->activate();
+                        EXPECT_EQ( b, x->getGuiInput(0) );
+                        EXPECT_EQ( before, x->getInput(0) );
+                    }
+                }
+                x->dequeueActions(); // the end of the render
+                if (!undoDuringTheRender) {
+                    EXPECT_EQ( reconnect ? a : NodePtr(), x->getInput(0) );
+                    b->activate();
+                }
+                EXPECT_EQ( b, x->getInput(0) );
+                EXPECT_EQ( b, x->getGuiInput(0) );
+                EXPECT_EQ( 1u, b->getOutputs().size() );
+                EXPECT_EQ( 1u, b->getGuiOutputs().size() );
+                EXPECT_TRUE( c->getOutputs().empty() && c->getGuiOutputs().empty() );
+            }
+        }
+    }
+}
+
+// A Python undo group that deletes a node, during the render of a node that the user has just disconnected from it: the
+// group recorded the input that the render still reads, so that its undo connected the two nodes again.
+TEST(NodeInputs, UndoGroupThatDeletesANodeKeepsADisconnectionMadeDuringARender)
+{
+    NatronTest::NodeScope nodes;
+    const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( b && x );
+    ASSERT_TRUE( x->connectInput(b, 0) );
+    PythonUndoGroupCommand command("Delete");
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_EQ( 0, x->disconnectInput(0) ); // the user, before the group
+        command.deleteNode(b, false /*autoReconnect*/);
+        command.finish();
+        command.redo(); // the first redo does nothing: the edits are made
+    }
+    x->dequeueActions(); // the end of the render
+    ASSERT_FALSE( x->getInput(0) );
+    ASSERT_TRUE( b->isDeleted() );
+    command.undo();
+    EXPECT_FALSE( b->isDeleted() );
+    EXPECT_FALSE( x->getInput(0) ) << "the undo connects X to B again";
+    command.redo();
+    EXPECT_TRUE( b->isDeleted() );
+    EXPECT_FALSE( x->getInput(0) );
+}
+
+// A Python undo group that connects a node being rendered: the group recorded the inputs that the render reads, the
+// same before and after it, so that its undo did nothing. Also with the undo before the end of the render.
+TEST(NodeInputs, UndoGroupUndoesAConnectionMadeDuringARender)
+{
+    for (bool undoDuringTheRender : { false, true }) {
+        SCOPED_TRACE(undoDuringTheRender);
+        NatronTest::NodeScope nodes;
+        const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+        const NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+        ASSERT_TRUE( b && x );
+        PythonUndoGroupCommand command("Connect");
+        {
+            const RenderingFlagSetter render(x);
+            command.recordInputs(x, PythonUndoGroupCommands(), 0); // what Effect.connectInput() does in a group
+            ASSERT_TRUE( x->connectInput(b, 0) );
+            command.finish();
+            command.redo(); // the first redo does nothing: the edits are made
+            if (undoDuringTheRender) {
+                command.undo();
+                EXPECT_FALSE( x->getGuiInput(0) );
+            }
+        }
+        x->dequeueActions(); // the end of the render
+        if (!undoDuringTheRender) {
+            ASSERT_EQ( b, x->getInput(0) );
+            command.undo();
+        }
+        EXPECT_FALSE( x->getInput(0) );
+        EXPECT_FALSE( x->getGuiInput(0) );
+        command.redo();
+        EXPECT_EQ( b, x->getInput(0) );
+    }
+}
+
 // A connection made after a render ended, before its GUI inputs are dequeued (the node doesn't render: both inputs
 // change): the GUI input that the render set, which differs from the render input, loses the node from its GUI
 // outputs as well. A disconnection and a replacement then did not, so that it listed the node for good (#2586).
@@ -372,15 +580,8 @@ TEST(NodeInputs, NodeOnTwoInputsIsFollowedUntilItLeavesBoth)
     NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
     NodePtr x = nodes.create(kNatronTestPluginMaskIdentity);
     ASSERT_TRUE( a && b && x );
-    int source = -1;
-    int mask = -1;
-    for (int i = 0; i < x->getNInputs(); ++i) {
-        if (x->getInputLabel(i) == "Source") {
-            source = i;
-        } else if (x->getInputLabel(i) == "Mask") {
-            mask = i;
-        }
-    }
+    const int source = NatronTest::inputNamed(x, "Source");
+    const int mask = NatronTest::inputNamed(x, "Mask");
     ASSERT_TRUE(source >= 0 && mask >= 0);
     int renames = 0;
     const auto countRenames = [&renames](int, const QString&) { ++renames; };
@@ -819,4 +1020,164 @@ TEST(NodeInputs, RemovedGroupInputIsNoLongerAnOutput)
     EXPECT_TRUE( x->getOutputs().empty() ) << "render outputs";
     EXPECT_TRUE( x->getGuiOutputs().empty() ) << "GUI outputs";
     EXPECT_TRUE( group->checkIfConnectingInputIsOk( x.get() ) );
+}
+
+// An input changed while its node renders is told to the plug-in when the render ends (Node::dequeueActions()): as an
+// input that the user connects (major 2 of the test plug-in then sets centre to 100), unless a node tree creation made
+// the change, as an upgrade or a paste does (centre keeps its value). The user's change prevails if both changed the
+// input, and a call that is refused, and so changes nothing, doesn't count.
+TEST(NodeInputs, ChangeDuringARenderIsToldAsTheUsersOrNot)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMajors }) ) {
+        return;
+    }
+    const AppInstancePtr app = appPTR->getTopLevelInstance();
+    NatronTest::NodeScope nodes;
+    const NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr x = nodes.create(kNatronTestPluginMajors);
+    ASSERT_TRUE( a && b && x );
+    ASSERT_EQ( 2, x->getMajorVersion() );
+    const KnobDoublePtr centre = std::dynamic_pointer_cast<KnobDouble>( x->getKnobByName("centre") );
+    ASSERT_TRUE( bool(centre) );
+
+    const auto inNodeTree = [&app](const std::function<void()>& change) {
+        const InputsConnectedInNodeTree_RAII inputsConnected( app.get() ); // the end of the creation tells nothing here
+        const CreatingNodeTreeFlag_RAII createNodeTree(app);
+        change();
+    };
+    // centre after the end of a render of X during which changes() ran, with A as the input of X before (or none)
+    const auto centreAfter = [&](bool connected, const std::function<void()>& changes) {
+        x->disconnectInput(0);
+        if (connected) {
+            EXPECT_TRUE( x->connectInput(a, 0) );
+        }
+        centre->setValue(7.);
+        {
+            const RenderingFlagSetter render(x);
+            changes();
+        }
+        x->dequeueActions();
+
+        return centre->getValue();
+    };
+    const auto replace = [&]() {
+        EXPECT_TRUE( x->replaceInput(b, 0) );
+    };
+    const auto connect = [&]() {
+        EXPECT_TRUE( x->connectInput(b, 0) );
+    };
+    const auto disconnect = [&]() {
+        EXPECT_EQ( 0, x->disconnectInput(0) );
+    };
+
+    EXPECT_EQ( 100., centreAfter(false, connect) ) << "the user connects B";
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 100., centreAfter(true, replace) ) << "the user replaces A with B";
+    EXPECT_EQ( 7., centreAfter(false, [&]() { inNodeTree(connect); }) ) << "a node tree creation connects B";
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 7., centreAfter(true, [&]() { inNodeTree(replace); }) ) << "a node tree creation replaces A with B";
+
+    // both, in either order
+    EXPECT_EQ( 100., centreAfter(false, [&]() {
+        EXPECT_TRUE( x->connectInput(a, 0) );
+        inNodeTree(replace);
+    }) ) << "the user, then a node tree creation";
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 100., centreAfter(true, [&]() {
+        inNodeTree(disconnect);
+        connect();
+    }) ) << "a node tree creation, then the user";
+
+    // refused calls after the change of a node tree creation: to an input that is connected, or that isn't
+    EXPECT_EQ( 7., centreAfter(true, [&]() {
+        inNodeTree(replace);
+        EXPECT_FALSE( x->connectInput(a, 0) );
+    }) ) << "a connection refused";
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 7., centreAfter(true, [&]() {
+        inNodeTree(disconnect);
+        EXPECT_EQ( -1, x->disconnectInput(0) );
+    }) ) << "a disconnection refused";
+    EXPECT_FALSE( x->getInput(0) );
+}
+
+// A project saved, nodes copied or a PyPlug exported while a node renders have the connections that the graph shows, not
+// those that the render still reads: here X, in a Group, was disconnected from A and connected to B.
+TEST(NodeInputs, ConnectionsMadeDuringARenderAreSaved)
+{
+    NatronTest::NodeScope nodes;
+    const NodePtr groupNode = nodes.add( NatronTest::createNode( PLUGINID_NATRON_GROUP, NodeCollectionPtr(), NatronTest::GroupInitialNodes::eNone ) );
+    ASSERT_TRUE( bool(groupNode) );
+    const NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    const NodePtr a = NatronTest::createNode(PLUGINID_NATRON_DOT, group);
+    const NodePtr b = NatronTest::createNode(PLUGINID_NATRON_DOT, group);
+    const NodePtr x = NatronTest::createNode(PLUGINID_NATRON_DOT, group);
+    ASSERT_TRUE( a && b && x );
+    ASSERT_TRUE( x->connectInput(a, 0) );
+
+    std::map<std::string, std::string> saved;
+    QString exported;
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->replaceInput(b, 0) );
+        ASSERT_EQ( a, x->getInput(0) );
+        saved = NodeSerialization(x).getInputs();
+        group->exportGroupToPython( QString::fromUtf8("fr.inria.test.DuringARender"), QString::fromUtf8("DuringARender"), QString(),
+                                    QString(), QString::fromUtf8("Other"), 1, exported );
+    }
+    x->dequeueActions();
+
+    ASSERT_EQ( 1u, saved.size() );
+    EXPECT_EQ( b->getScriptName_mt_safe(), saved.begin()->second );
+    const auto connection = [&x](const NodePtr& input) {
+        return QString::fromUtf8( ( x->getScriptName_mt_safe() + ".connectInput(0, group" + input->getScriptName_mt_safe() + ")" ).c_str() );
+    };
+    EXPECT_TRUE( exported.contains( connection(b) ) ) << exported.toStdString();
+    EXPECT_FALSE( exported.contains( connection(a) ) );
+}
+
+// The edits of the graph during a render choose, find and replace the inputs that the graph shows; the render keeps
+// its own (getPreferredInput()).
+TEST(NodeInputs, EditsDuringARenderUseTheInputsOfTheGraph)
+{
+    NatronTest::NodeScope nodes;
+    const NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    const NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( a && b && x );
+
+    { // A just connected to X, then B inserted between them
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->connectInput(a, 0) );
+        EXPECT_EQ( -1, x->getPreferredInputForConnection() );
+        EXPECT_EQ( -1, x->getPreferredInput() ) << "the render has no input yet";
+        EXPECT_EQ( 0, x->inputIndex(a) );
+        EXPECT_TRUE( NodeCollection::connectNodes(0, b, x, true) );
+        EXPECT_EQ( b, x->getGuiInput(0) );
+        EXPECT_EQ( a, b->getGuiInput(0) );
+        // and B just connected, disconnected
+        EXPECT_TRUE( NodeCollection::disconnectNodes(b, x) );
+        EXPECT_FALSE( x->getGuiInput(0) );
+    }
+    x->dequeueActions();
+    b->dequeueActions();
+    ASSERT_FALSE( x->getInput(0) );
+    b->disconnectInput(0);
+
+    // A just disconnected from X, then B connected
+    ASSERT_TRUE( x->connectInput(a, 0) );
+    {
+        const RenderingFlagSetter render(x);
+        ASSERT_EQ( 0, x->disconnectInput(0) );
+        EXPECT_EQ( 0, x->getPreferredInputForConnection() );
+        EXPECT_EQ( 0, x->getPreferredInput() ) << "the render still reads A";
+        EXPECT_EQ( -1, x->inputIndex(a) );
+        EXPECT_TRUE( NodeCollection::connectNodes(0, b, x, true) );
+        EXPECT_EQ( b, x->getGuiInput(0) );
+        EXPECT_FALSE( b->getGuiInput(0) );
+    }
+    x->dequeueActions();
+    EXPECT_EQ( b, x->getInput(0) );
 }

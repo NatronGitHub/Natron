@@ -393,10 +393,10 @@ Table 3: ofxParam.h, parameter properties
      - The instance copies of these properties (and kOfxParamInterpType) are plug-in read-only (``gInstanceReadOnlyProps`` in hP.cpp); kOfxParamPropGroupOpen stays writable (a Natron extension, ofxNatron.h). With Natron's ``ePluginReadOnlyWarn`` policy (Engine/OfxHost.cpp, core R2, deliberate), a write succeeds, with one warning per property name
      - OK (warns, deliberate: core R2)
    * - P34
-     - kOfxParamInterpType (HostSupport hP.cpp ``Descriptor::addNumericParamProps``)
-     -
-     - NEXT, out of scope
-     - NEXT
+     - `kOfxParamInterpType <https://github.com/AcademySoftwareFoundation/openfx/blob/main/include/ofxParam.h>`__ (upstream ``main``, not in OFX 1.5.1): "Sets the default interpolation type of a Integer or Double parameter", 1D, descriptor read/write, instance read only; values ConstantStep, Linear and Smooth
+     - DEFAULT (Linear)
+     - The descriptors of the integer and double params of every dimension have it, and those of the RGB and RGBA params (HostSupport hP.cpp ``Descriptor::addNumericParamProps``; the dimensions and the colour params are an extension of the fork's ofxParam.h). The knob takes it at creation (``setKnobDefaultKeyFrameInterpolation`` in OPI.cpp, ``KnobI::setDefaultKeyFrameInterpolation``), and the keyframes added later by the plug-in, the user (value at a time, Set Key, the Curve Editor) or Python get it in every dimension (``Knob<T>::makeKeyFrame``, ``CurveWidget::addKey``). A copy of the param on another node (``createDuplicateOnHolder``) takes it, and its user-knob serialization saves it. Each keyframe keeps its own interpolation, which the Curve Editor and the Dope Sheet still change, and a new value at its time keeps it; projects save it with the keyframe, so a loaded project's keyframes keep the interpolation they were saved with. Only a value that the plug-in set counts (``Property::isSetByPlugin``): unset, or set to a value that isn't one of the three, the keyframes keep Natron's default, Smooth (Constant on integer params), with no warning, rather than the documented default, Linear, on purpose: the plug-ins that don't set it keep the keyframes they had. The instance's property then says what Natron does (Smooth or ConstantStep), so a plug-in that reads it isn't told Linear. Natron has no host property for it: a plug-in tells whether a host knows it by the status of its write (``kOfxStatErrUnknown`` on a host that doesn't)
+     - OK (unset: Natron's default, deliberate)
 
 Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L905-L1278>`__)
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -459,7 +459,7 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S10
      - paramGetNumKeys `ofxParam.h:1134-1149 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1149>`__
      - MUST
-     - OPI.cpp ``OfxKeyFrame::getNumKeys``. **An expression on dimension 0 reports exactly 2 fake keys at t=0 and t=1** (OPI.cpp ``getOfxKeyFrames``, deliberate, for GeneratorPlugin isIdentity); paramGetKeyTime then returns these fake times. A NULL numberOfKeys gives kOfxStatErrBadHandle (hP.cpp ``paramGetNumKeysImpl``). A group or page handle is a valid handle, with no keys, in every key function (hP.cpp ``keyframeParamOf``)
+     - OPI.cpp ``OfxKeyFrame::getNumKeys``. The keys are those of every dimension of the parameter (of the master, for a linked dimension). **A parameter with an expression on any dimension and no key reports 2 fake keys at t=0 and t=1** (OPI.cpp ``getOfxKeyFrames``, deliberate, for GeneratorPlugin isIdentity and the plug-ins that test getNumKeys() == 0); paramGetKeyTime then returns these fake times, and paramDeleteKey at one of them returns kOfxStatOK and changes nothing. A parameter with keys reports only its keys (test ``OfxParamKeysTest.ExpressionOnOneDimension``). A NULL numberOfKeys gives kOfxStatErrBadHandle (hP.cpp ``paramGetNumKeysImpl``). A group or page handle is a valid handle, with no keys, in every key function (hP.cpp ``keyframeParamOf``)
      - PARTIAL (problem 4, deliberate, won't fix)
 
        **Deliberate, won't fix.**
@@ -491,7 +491,7 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S16
      - paramEditBegin `ofxParam.h:1240-1258 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1240-L1258>`__ "start of a set of parameter changes that should be considered part of a single undo/redo block"; ``name`` = "label to attach to any undo/redo string"
      - MUST
-     - hP.cpp ``paramEditBeginImpl`` returns kOfxStatErrBadHandle unless the handle is a param set instance, and turns a NULL ``name`` into "" → OIEI.cpp ``editBegin`` → ``setMultipleParamsEditLevel(OnCreateNewCommand, name)``. Plug-in writes in the block → one ``MultipleKnobEditsUndoCommand`` (``Knob<T>::setValue`` in KnobImpl.h). Its text is "Multiple edits of <node> (<name>)", or "Multiple edits of <node>" for an empty name (Gui/KnobUndoCommand.cpp). The block survives nested actions: an unmatched Begin is closed when the outermost main-thread action returns (``MainThreadAction_RAII`` → ``endPluginEditBlocks``, OIEI.cpp). Blocks are supported on the Qt main thread only; a Begin on another thread is ignored with a warning (the changes are then not grouped), although the spec allows edit blocks in kOfxActionInstanceChanged, which Natron runs on another thread only for the TrackerPM plug-in of the tracker's pattern-matching mode
+     - hP.cpp ``paramEditBeginImpl`` returns kOfxStatErrBadHandle unless the handle is a param set instance, and turns a NULL ``name`` into "" → OIEI.cpp ``editBegin`` → ``setMultipleParamsEditLevel(OnCreateNewCommand, name)``. Plug-in writes in the block → one ``MultipleKnobEditsUndoCommand`` (``Knob<T>::setValue`` in KnobImpl.h). Its text is "Multiple edits of <node> (<name>)", or "Multiple edits of <node>" for an empty name (Gui/KnobUndoCommand.cpp). Each outermost block is its own undo step, also when it changes the same params as the previous one, except that the blocks of one gesture (a drag in the overlay or in a param interact, or a key held down there or as a viewer shortcut of a param) are one step (``MultipleKnobEditsUndoCommand::mergeWith``). The block survives nested actions: an unmatched Begin is closed when the outermost main-thread action returns (``MainThreadAction_RAII`` → ``endPluginEditBlocks``, OIEI.cpp). Blocks are supported on the Qt main thread only; a Begin on another thread is ignored with a warning (the changes are then not grouped), although the spec allows edit blocks in kOfxActionInstanceChanged, which Natron runs on another thread only for the TrackerPM plug-in of the tracker's pattern-matching mode
      - PARTIAL (problem 1: edit blocks opened off the main thread are ignored)
    * - S17
      - paramEditEnd `ofxParam.h:1260-1277 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1260-L1277>`__
@@ -659,17 +659,15 @@ Undo grouping (no data loss)
 Spec-only / UI / return codes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Problem 4. paramGetNumKeys/KeyTime report 2 fake keys (t=0, t=1) when dimension 0 has an expression (PARTIAL, deliberate).** Spec `ofxParam.h:1134-1164 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1164>`__. ``getOfxKeyFrames`` (OPI.cpp, a documented workaround so that GeneratorPlugin isIdentity sees animation). The expression on dimension 0 is used for every dimension. **Deliberate, won't fix** (S10).
+**Problem 4. paramGetNumKeys/KeyTime report 2 fake keys (t=0, t=1) when a parameter has an expression and no key (PARTIAL, deliberate).** Spec `ofxParam.h:1134-1164 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1164>`__. ``getOfxKeyFrames`` (OPI.cpp, a documented workaround so that GeneratorPlugin isIdentity sees animation). An expression on any dimension counts. The fake keys are never mixed with real keys: a plug-in that sets a value at each key time of a parameter that has keys doesn't add keys at 0 and 1 (a parameter with only an expression still gets them, and such a plug-in makes them real keys). **Deliberate, won't fix** (S10).
 
 **Problem 6. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, deliberate).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). ``cloneDefaultValues`` in Node.cpp; this only affects "reset to default" for knobs saved in the project (P13, L5). **Deliberate, won't fix:** the defaults that Python or a PyPlug set survive a save.
 
 **Problem 7. Small ones (PARTIAL, low):** ShowTimeMarker is ignored (P17).
 
-NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp ``Descriptor::addNumericParamProps``).
-
 Counts
 ------
 
-Table rows (105): OK 98, PARTIAL 6, NEXT 1. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
+Table rows (105): OK 99, PARTIAL 6. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 6) in P13 and L5.
 
 Distinct problems (1, 2, 4, 6 and 7): 5 PARTIAL (1; 2, 4 and 6 deliberate; 7).

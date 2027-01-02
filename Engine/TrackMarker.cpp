@@ -1131,6 +1131,12 @@ TrackMarker::onSearchTopRightKnobValueChanged(ViewSpec /*view*/,
     getContext()->s_searchTopRightKnobValueChanged(shared_from_this(), dimension, reason);
 }
 
+bool
+TrackMarker::isTracking() const
+{
+    return _imp->isTracking();
+}
+
 void
 TrackMarker::notifyTrackingStarted()
 {

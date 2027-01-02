@@ -14,9 +14,7 @@ from natrontest import *
 PLUGIN = "fr.inria.openfx.WritePFM"  # the test writer, for its "natrontestversion" files
 FIRST, LAST = 1, 3
 
-require_plugin(GENERATOR)  # fails, rather than skips, if the test bundle is missing
-require_plugin(PLUGIN)
-require_plugin("fr.inria.openfx.WritePNG")
+require_plugin(GENERATOR, PLUGIN, "fr.inria.openfx.WritePNG")  # fails, rather than skips, if the test bundle is missing
 
 
 def counter(name):

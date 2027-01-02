@@ -31,12 +31,15 @@
 #include <map>
 #include <optional>
 
+#include <QPointer>
+
 #include "Engine/AppInstance.h"
 #include "Engine/ViewIdx.h"
 
 #include "Gui/GuiFwd.h"
 
 class QDrag;
+class QDialog;
 
 NATRON_NAMESPACE_ENTER
 
@@ -65,9 +68,9 @@ struct GuiAppInstancePrivate;
 class GuiAppInstance
     : public AppInstance
 {
-GCC_DIAG_SUGGEST_OVERRIDE_OFF
+    GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
-GCC_DIAG_SUGGEST_OVERRIDE_ON
+    GCC_DIAG_SUGGEST_OVERRIDE_ON
 
 public:
 
@@ -122,16 +125,16 @@ public:
     virtual void informationDialog(const std::string & title, const std::string & message, bool useHtml) const OVERRIDE FINAL;
     virtual void informationDialog(const std::string & title, const std::string & message, bool* stopAsking, bool useHtml) const OVERRIDE FINAL;
     virtual Natron::StandardButtonEnum questionDialog(const std::string & title,
-                                              const std::string & message,
-                                              bool useHtml,
-                                              Natron::StandardButtons buttons = Natron::StandardButtons(Natron::StandardButtonEnum::eStandardButtonYes | Natron::StandardButtonEnum::eStandardButtonNo),
-                                              Natron::StandardButtonEnum defaultButton = Natron::StandardButtonEnum::eStandardButtonNoButton) const OVERRIDE FINAL WARN_UNUSED_RETURN;
+                                                      const std::string & message,
+                                                      bool useHtml,
+                                                      Natron::StandardButtons buttons = Natron::StandardButtons(Natron::StandardButtonEnum::eStandardButtonYes | Natron::StandardButtonEnum::eStandardButtonNo),
+                                                      Natron::StandardButtonEnum defaultButton = Natron::StandardButtonEnum::eStandardButtonNoButton) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual Natron::StandardButtonEnum questionDialog(const std::string & title,
-                                              const std::string & message,
-                                              bool useHtml,
-                                              Natron::StandardButtons buttons,
-                                              Natron::StandardButtonEnum defaultButton,
-                                              bool* stopAsking) OVERRIDE FINAL WARN_UNUSED_RETURN;
+                                                      const std::string & message,
+                                                      bool useHtml,
+                                                      Natron::StandardButtons buttons,
+                                                      Natron::StandardButtonEnum defaultButton,
+                                                      bool* stopAsking) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void loadProjectGui(bool isAutosave,  boost::archive::xml_iarchive & archive) const OVERRIDE FINAL;
     virtual void loadProjectGui(bool isAutosave,  PortableBinaryIArchive & archive) const OVERRIDE FINAL;
     virtual void loadProjectGui(const ProjectGuiSerialization& obj) const OVERRIDE FINAL;
@@ -195,6 +198,8 @@ public:
     virtual void updateProjectLoadStatus(const QString& str) OVERRIDE FINAL;
     virtual void closeLoadProjectSplashScreen() OVERRIDE FINAL;
     virtual void renderAllViewers(bool canAbort) OVERRIDE FINAL;
+    // not while a RotoPaint stroke is painted: its render shows the stroke
+    virtual bool holdRenders(const NodePtr& node) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void refreshAllPreviews() OVERRIDE FINAL;
     virtual void abortAllViewers() OVERRIDE FINAL;
     virtual void queueRedrawForAllViewers() OVERRIDE FINAL;
@@ -256,6 +261,13 @@ Q_SIGNALS:
 
 public:
 
+    /**
+     * @brief Upgrades nodes to the latest versions of their plug-ins or PyPlugs (upgradeNodeToLatestMajor()), as one
+     * command of the undo stack of graph, and shows the report of those that have a newer version (#2994): the node
+     * graph menu's "Upgrade to Latest Version".
+     **/
+    void upgradeNodes(const NodesList& nodes, NodeGraph* graph);
+
     virtual void* getOfxHostOSHandle() const OVERRIDE FINAL;
 
 
@@ -304,6 +316,17 @@ private:
     virtual void createNodeGui(const NodePtr &node,
                                const NodePtr&  parentMultiInstance,
                                const CreateNodeArgs& args) OVERRIDE FINAL;
+
+    // A report dialog, not modal (the report of a project load, that of an upgrade of nodes): current, or a new one,
+    // named name, with a read-only text area (name + "Text") and Copy (name + "Copy") and Close buttons, which current
+    // names until it is closed or the project is reset
+    QDialog* reportDialog(QPointer<QDialog>& current, const QString& name);
+    void showReportDialog(QDialog* dialog, const QString& title, const QString& text);
+    // the report of an upgrade of nodes in the Script Editor, and in the Qt messages in test mode
+    void printNodeUpgradeReport(const QString& text);
+    // the "Upgrade All Nodes" button of the report of a project load
+    void upgradeAllNodesFromLoadReport();
+
     std::unique_ptr<GuiAppInstancePrivate> _imp;
 };
 
