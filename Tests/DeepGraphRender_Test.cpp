@@ -651,12 +651,11 @@ TEST(DeepGraphRender, RenderTimeIsLinear)
     const int shortLength = longLength / 24;
     const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
 
-    // the shortest of a few renders of a chain, each from empty caches. One chain at a time: the
+    // the shortest of best and of a few renders of a chain, each from empty caches. One chain at a time: the
     // render used to walk every node of the project for each rendered node.
-    const auto renderTime = [](int length) {
+    const auto renderTime = [](int length, double best) {
         DeepChain chain(length);
         EXPECT_TRUE( chain.isValid() );
-        double best = std::numeric_limits<double>::infinity();
         for (int i = 0; chain.isValid() && i < 5; ++i) {
             appPTR->clearAllCaches();
             const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
@@ -666,11 +665,23 @@ TEST(DeepGraphRender, RenderTimeIsLinear)
 
         return best;
     };
-    const double shortTime = renderTime(shortLength);
-    const double longTime = renderTime(longLength);
     // 24 times longer if linear, 576 times if quadratic. Measured on macOS arm64: 30 to 38 times, and
     // 140 times with only the walk of isFrameVaryingOrAnimated_Recursive() quadratic.
-    EXPECT_LT(longTime, 80 * shortTime) << "rendering " << shortLength << " filters took " << shortTime
+    // A loaded machine only makes a render longer, and the load may change between the short chain and the long one: over
+    // the limit, both are measured again, and the shortest times of all the rounds are compared. They get closer to the
+    // times of an idle machine, so that a render that isn't linear stays over the limit.
+    const double limit = 80.;
+    double shortTime = std::numeric_limits<double>::infinity();
+    double longTime = std::numeric_limits<double>::infinity();
+    for (int round = 0; round < 5; ++round) {
+        shortTime = renderTime(shortLength, shortTime);
+        longTime = renderTime(longLength, longTime);
+        if (longTime < limit * shortTime) {
+            break;
+        }
+        std::cerr << "DeepGraphRender: round " << round + 1 << ": " << longTime / shortTime << " times longer" << std::endl;
+    }
+    EXPECT_LT(longTime, limit * shortTime) << "rendering " << shortLength << " filters took " << shortTime
                                         << " s, and " << longLength << " filters " << longTime << " s";
     std::cerr << "DeepGraphRender: rendering " << shortLength << " filters took " << shortTime << " s, and "
               << longLength << " filters " << longTime << " s" << std::endl;
