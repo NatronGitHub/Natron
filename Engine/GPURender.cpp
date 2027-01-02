@@ -653,6 +653,7 @@ createGPUBufferBackend(GPUApi api)
 
 namespace {
 std::atomic<bool> gStartupLogging(false);
+std::atomic<bool> gRenderLogForTests(false);
 }
 
 void
@@ -694,6 +695,24 @@ logGPUMessage(GPUApi api,
 }
 
 bool
+probeGPUApi(GPUApiBackend& backend,
+            std::string* why)
+{
+    std::string reason;
+    const bool ok = backend.probe(&reason);
+
+    if (!ok) {
+        // (probe() logs the devices that it finds)
+        logGPUMessage( backend.api(), OFX::Host::LogLevel::Info, "not available: " + (reason.empty() ? std::string("no device") : reason) );
+    }
+    if (why) {
+        *why = reason;
+    }
+
+    return ok;
+}
+
+bool
 gpuRenderLogEnabled(GPUApi api)
 {
     static const bool all = [] {
@@ -707,7 +726,13 @@ gpuRenderLogEnabled(GPUApi api)
         return v && (std::string(v) == "1");
     }();
 
-    return all || ( (api == GPUApi::OpenGL) && gl );
+    return all || gRenderLogForTests || ( (api == GPUApi::OpenGL) && gl );
+}
+
+void
+setGPURenderLogForTests(bool enabled)
+{
+    gRenderLogForTests = enabled;
 }
 
 void
@@ -720,6 +745,21 @@ logGPURender(GPUApi api,
         return;
     }
     std::cerr << gpuApiName(api) << " render: " << node << " frame " << time << " (" << device << ")" << std::endl;
+}
+
+void
+logGPURenderFailed(GPUApi api,
+                   const std::string& node,
+                   double time,
+                   const GPUApiChoice* next)
+{
+    if ( !gpuRenderLogEnabled(api) ) {
+        return;
+    }
+    std::cerr << gpuApiName(api) << " render failed: " << node << " frame " << time << ", next: "
+              << (!next ? "none (the plug-in failed)" :
+                  next->api ? gpuApiName(*next->api) :
+                  next->cpu ? "CPU" : "none (this plug-in cannot render on the CPU)") << std::endl;
 }
 
 NATRON_NAMESPACE_EXIT

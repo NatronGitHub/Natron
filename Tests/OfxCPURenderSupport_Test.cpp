@@ -893,9 +893,15 @@ TEST(OfxCPURenderSupport, NoCPUOnInstanceOpenGLAttachFailedDoesNotRender)
     const char kAttachFailedMessage[] = "needs OpenGL rendering, but it failed to attach the OpenGL context.";
     const int attach = NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.attach");
     const int renders = NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.renders");
+    const NatronTest::ScopedGPURenderLog log;
     testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
     EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
+    const std::string err = testing::internal::GetCapturedStderr();
     const std::string output = testing::internal::GetCapturedStdout();
+    // (NATRON_GPU_RENDER_LOG=1)
+    EXPECT_NE( std::string::npos, err.find("OpenGL render failed: " + node->getScriptName_mt_safe() +
+                                           " frame 1, next: none (this plug-in cannot render on the CPU)\n") ) << err;
     EXPECT_EQ( attach + 1, NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.attach") );
     EXPECT_EQ( renders, NatronTestPlugin::counter("CPUFalseOnInstanceGLAttachFails.renders") );
     EXPECT_NE( std::string::npos, output.find(kAttachFailedMessage) ) << output;

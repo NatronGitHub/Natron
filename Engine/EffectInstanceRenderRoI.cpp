@@ -1386,8 +1386,18 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // The same CPU retry after a failed render with another GPU API (GPURender.h): the render again without that API
     // picks the next one in the order, or the CPU, or fails with a message (chooseGPUApi()).
     bool ownGPUWaitRefused = false; // a render upstream of the OpenGL action of this render would have waited
+    bool glNoContext = false; // an OpenGL render that got no context in its action (OpenGLActionContext)
     // another GPU API that the plug-in supports may render after OpenGL failed (chooseGPUApi() tells)
     bool otherAPIAfterOpenGL = false;
+    // what allows each GPU API for this render, filled with the choice of the API below
+    std::array<GPUApiLevels, kGPUApiCount> levels;
+    // NATRON_GPU_RENDER_LOG=1: a GPU render failed, and what renders next
+    const auto logFailedGPURender = [&](GPUApi failed) {
+        if ( gpuRenderLogEnabled(failed) ) {
+            const GPUApiChoice next = chooseGPUApi( frameArgs->gpuApiOrder, levels, args.excludedGPUApis | gpuApiBit(failed), canRenderOnCPU() );
+            logGPURenderFailed(failed, getScriptName_mt_safe(), args.time, &next);
+        }
+    };
     const auto renderAgainWithoutGPU = [&](GPUApi failed) -> RenderRoIRetCode {
         if ( GPURenderAction::waitWasRefused() ) {
             // not a failure of this render: the GPU render action downstream renders again without the GPU
@@ -1411,6 +1421,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             OpenGLFrameLease::setNeededRenderGotNoContext();
 
             return eRenderRoIRetCodeFailed;
+        }
+        if (!glNoContext && !ownGPUWaitRefused) {
+            // (else OpenGL was only busy: every context was in use, or an input was)
+            logFailedGPURender(failed);
         }
         if ( (failed == GPUApi::OpenGL) && (openGLSupport != ePluginOpenGLRenderSupportYes) && !otherAPIAfterOpenGL ) {
             // The plug-in can only use GPU or doesn't support GPU
@@ -1445,7 +1459,6 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     if ( !dynamic_cast<DiskCacheNode*>(this) && getNode()->getPlugin() && getNode()->getPlugin()->supportsAnyGPUApi() ) {
         const bool canCPU = canRenderOnCPU();
         const bool mustCache = getNode()->isForceCachingEnabled() || (frameArgs->visitsCount > 1) || (args.time != args.callerRenderTime);
-        std::array<GPUApiLevels, kGPUApiCount> levels;
         bool anyBufferApi = false;
         for (GPUApi api : gpuApis()) {
             GPUApiLevels& l = levels[static_cast<int>(api)];
@@ -1503,8 +1516,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     }
     StorageModeEnum storage = eStorageModeRAM;
     bool useOpenGL = false;
-    // an OpenGL render that got no context in its action (OpenGLActionContext)
-    bool glNoContext = false;
+    bool gpuActionFailed = false; // the render action failed with a GPU API, without asking for another render
 
     // OpenGL may render this, on the frame's thread only (a tile renders on the CPU): its context is taken in the
     // action, after the render locks (OpenGLActionContext)
@@ -2645,6 +2657,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                         }
                         renderRetCode = eRenderRoIStatusRenderOutOfGPUMemory;
                     } else {
+                        logFailedGPURender(GPUApi::OpenGL);
                         if (firstFailure) {
                             setPersistentMessage( eMessageTypeError, tr("%1 needs OpenGL rendering, but it failed to attach the OpenGL context.")
                                                   .arg( QString::fromUtf8( getNode()->getLabel().c_str() ) ).toStdString() );
@@ -2757,6 +2770,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                               neededComps,
                                               processChannels);
             ownGPUWaitRefused = gpuRenderAction && gpuRenderAction->refused();
+            gpuActionFailed = (useOpenGL || bufferApi) && (renderRetCode == eRenderRoIStatusRenderFailed);
         }
         // the textures freed and the context given back (by the outermost OpenGL action) before the render locks (and
         // the instance); the session of a
@@ -2873,6 +2887,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         if ( GPURenderAction::waitWasRefused() ) {
             // the GPU render action downstream renders again without the GPU
             throw GPURenderWouldWait();
+        }
+        if ( gpuActionFailed && !OpenGLFrameLease::neededRenderGotNoContext() ) {
+            // another error than a failure of the GPU (e.g. kOfxStatFailed): nothing renders the frame next
+            logGPURenderFailed(bufferApi ? *bufferApi : GPUApi::OpenGL, getScriptName_mt_safe(), args.time, nullptr);
         }
         ///Throwing this exception will ensure the render stops.
         ///This is slightly clumsy since we already have a render rect code indicating it, we should

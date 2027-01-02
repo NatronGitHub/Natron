@@ -6,8 +6,10 @@
 # Tests/OfxSuiteStatus_Test.cpp); there is no dialog. The warning stays until the next render of the Write node starts,
 # which removes it: a render without an unlicensed node upstream leaves no message, one with an identical node created
 # again under the same name warns (that node renders: its frames are not the deleted node's cached images), and a render
-# that fails shows its reason (the warning neither hides the encoder's error nor replaces it). The render runs in this
-# process (Preferences > Threading > "Render in a separate process" off).
+# that fails shows its reason (the warning neither hides the encoder's error nor replaces it), and the warning doesn't
+# replace one of the writer. With the preference "Fail the render", the error that Natron sets when an unlicensed movie
+# writer starts its render goes when the next one starts. The render runs in this process (Preferences > Threading >
+# "Render in a separate process" off).
 import os
 import shutil
 import tempfile
@@ -18,9 +20,10 @@ from natrontest import *
 ACTION_STATUS = "net.natron.test.ActionStatus"  # its actions return the status a test chose (Tests/OfxTestPlugin)
 WRITER = "fr.inria.openfx.WritePFM"  # the test writer, for its "natrontestversion" files
 kOfxStatUnlicensed = 15
+MOVIE_WRITER = "net.natron.test.ScaledMovieWriter"  # it never clears its messages
 WARNING = "may be degraded or watermarked"
 
-require_plugin(GENERATOR, ACTION_STATUS, WRITER)
+require_plugin(GENERATOR, ACTION_STATUS, WRITER, MOVIE_WRITER)
 
 separate = natron.getSettings().getParam("renderNewProcess")
 check(separate is not None, "no setting renderNewProcess")
@@ -41,8 +44,8 @@ try:
     check(write.getParam("encodingPluginID").get() == WRITER,
           "the encoder of the Write node: %r" % write.getParam("encodingPluginID").get())
 
-    def render(answers=None):
-        """Render frames 1 and 2 to disk; return the Write node's message. answers: those of the dialogs it may show
+    def render(answers=None, write=write):
+        """Render frames 1 and 2 of write to disk; return its message. answers: those of the dialogs it may show
         (see NatronGuiTest.setDialogAnswers()); None: it shows none."""
         NatronGuiTest.clearDialogLog()
         NatronGuiTest.setDialogAnswers(list(answers or []))
@@ -108,5 +111,34 @@ try:
         set_test_plugin_counter("ActionStatus.status.render", 0)
     check("Unknown failure reason" in message, "the Write node's message after a failed render: %r" % message)
     check(WARNING not in message, "the warning replaced the failure: %r" % message)
+
+    # the error that Natron sets when the plug-in is unlicensed at the start of a movie goes with the next render
+    movie = app.createNode(MOVIE_WRITER)
+    movie.connectInput(0, source)
+    movie.getParam("filename").set(os.path.join(tmp, "movie_###.pgm"))
+    wait_idle()
+    behaviour.set(1)  # "Fail the render" (kOfxUnlicensedFail)
+    set_test_plugin_counter("ScaledMovieWriter.beginStatus", kOfxStatUnlicensed)
+    try:
+        message = render(answers=["ok"] * 4, write=movie)
+    finally:
+        set_test_plugin_counter("ScaledMovieWriter.beginStatus", 0)
+        behaviour.set(0)
+    check("is not licensed" in message, "the writer's message after an unlicensed start: %r" % message)
+    message = render(write=movie)
+    check(message == "", "the writer's message after the render that follows: %r" % message)
+
+    # the warning about unlicensed plug-ins doesn't replace a warning of the writer
+    movie.disconnectInput(0)
+    check(movie.connectInput(0, unlicensed), "can't connect the movie writer to the unlicensed node")
+    wait_idle()
+    set_test_plugin_counter("ActionStatus.status.render", kOfxStatUnlicensed)
+    set_test_plugin_counter("ScaledMovieWriter.warn", 1)
+    try:
+        message = render(write=movie)
+    finally:
+        set_test_plugin_counter("ScaledMovieWriter.warn", 0)
+        set_test_plugin_counter("ActionStatus.status.render", 0)
+    check("the warning of the writer" in message, "the writer's message after its warning: %r" % message)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

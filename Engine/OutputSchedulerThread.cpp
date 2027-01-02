@@ -2800,7 +2800,7 @@ DefaultScheduler::warnIfUnlicensedPluginsRendered()
                             .arg( names.join( QString::fromUtf8(", ") ) );
     appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( output->getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), warning );
     // (in background mode, a persistent message is only printed: the log entry was)
-    if ( !appPTR->isBackground() && ( !output->hasPersistentMessage() || hasUnlicensedWarning(*output) ) ) {
+    if ( !appPTR->isBackground() && ( !output->hasAnyPersistentMessage() || hasUnlicensedWarning(*output) ) ) {
         output->setPersistentMessage( eMessageTypeWarning, warning.toStdString() );
         _unlicensedWarning = warning;
     }

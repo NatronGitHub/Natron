@@ -43,6 +43,8 @@
 // another scale than 1 (".beginScaled", refused ones included). The sequential ones also count the sequence renders
 // begun and ended (".begin", ".end", refused ones included) and record their last render scales, times 1000
 // (".beginScale", ".endScale").
+// For Tests/gui/test_unlicensed_write_warning.py, their begin of a sequence render returns the status "<id>.beginStatus",
+// and while "<id>.warn" is set, their render sets a persistent warning.
 
 #include <cctype>
 #include <cmath>
@@ -378,11 +380,17 @@ writerMain(const WriterKind& kind,
     if ( (isBegin && sequential) && kind.hasProxyScale && !checkProxyFile(effect, inArgs, id) ) {
         return kOfxStatFailed;
     }
-    if (isBegin || isEnd) {
+    if (isBegin) {
+        return (OfxStatus)natronTestGetCounter(id + ".beginStatus");
+    }
+    if (isEnd) {
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
         natronTestIncrementCounter(id + ".render");
+        if ( natronTestGetCounter(id + ".warn") ) {
+            gMessageSuite->setPersistentMessage(effect, kOfxMessageWarning, "", "%s", "the warning of the writer");
+        }
         int interactiveRender = 0;
         if (gPropSuite->propGetInt(inArgs, kOfxImageEffectPropInteractiveRenderStatus, 0, &interactiveRender) != kOfxStatOK) {
             natronTestIncrementCounter(id + ".interactiveRenderMissing");

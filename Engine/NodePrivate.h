@@ -587,9 +587,17 @@ public:
     mutable QMutex nodeIsRenderingMutex; //< protects nodeIsRendering
     QString persistentMessage;
     int persistentMessageType;
+    Node::MessageOriginEnum persistentMessageOrigin = Node::eMessageOriginShown;
     U64 persistentMessageStamp; // nextPersistentMessageStamp() when it was set
-    // protects persistentMessage, persistentMessageType and persistentMessageStamp
+    // protects persistentMessage, persistentMessageType, persistentMessageOrigin and persistentMessageStamp
     mutable QMutex persistentMessageMutex;
+    // Whether the message is one that Node::clearErrorOfRenderToDisk() clears. With persistentMessageMutex locked.
+    bool hasErrorOfRenderToDisk() const
+    {
+        return !persistentMessage.isEmpty() && (persistentMessageOrigin == Node::eMessageOriginRenderToDisk) &&
+               (persistentMessageType == eMessageTypeError);
+    }
+
     // Node::isPluginUnavailable() (an atomic, set by refreshPluginAvailability() outside the lock), and why (protected
     // by persistentMessageMutex): the message of the node when it has no other one
     std::atomic<bool> pluginUnavailable{false};

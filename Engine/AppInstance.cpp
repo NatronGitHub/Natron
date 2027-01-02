@@ -3856,6 +3856,9 @@ AppInstance::startWritersRendering(bool doBlockingRender,
         if ( !_imp->validateRenderOptions(item.work, &item.work.firstFrame, &item.work.lastFrame, &item.work.frameStep) ) {
             continue;;
         }
+        if ( QThread::currentThread() == qApp->thread() ) {
+            writerNode->clearErrorOfRenderToDisk(true);
+        }
         _imp->getSequenceNameFromWriter(it->writer, item.work.mipMapLevel, &item.sequenceName);
         item.savePath = savePath;
 

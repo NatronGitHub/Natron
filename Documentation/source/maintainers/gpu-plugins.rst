@@ -3,29 +3,31 @@
 GPU renders for the plug-ins
 ============================
 
-**TL;DR:** the heaviest plug-ins of openfx-misc (the blurs, the transforms
-with motion blur, GodRays and the other gathers (filters in which each output
-pixel reads many input pixels), then ZDefocus) are to get GPU renders next to
-their CPU renders, from one kernel source that compiles for OpenCL and Metal
-first, then CUDA, in the way Blender Cycles builds its kernels. Natron already
-renders plug-ins with these APIs, but it copies every GPU node's images to RAM
-and back, which caps the gains; Natron is to keep images on the GPU between
-consecutive GPU nodes instead.
+**TL;DR:** the blurs, the transforms and GodRays of openfx-misc render on the
+GPU next to their CPU renders, with OpenCL on Linux and Windows and with Metal
+on macOS, from one kernel source that SupportExt's GPU layer compiles for every
+API, in the way Blender Cycles builds its kernels. The other heavy gathers
+(filters in which each output pixel reads many input pixels), then ZDefocus,
+are still to be ported, and no plug-in of ours uses CUDA yet, although
+SupportExt can. Natron copies every GPU node's images to RAM and back, which
+caps the gains; Natron is to keep images on the GPU between consecutive GPU
+nodes instead.
 
-The two real projects of `Natron-Tests
+Before the ports, the CPU renders of the heavy plug-ins were timed at the
+settings of the two real projects of `Natron-Tests
 <https://github.com/NatronGitHub/Natron-Tests>`_, `BayMax
 <https://github.com/NatronGitHub/Natron-Tests/tree/master/integration/BayMax>`_
 and `Spaceship
 <https://github.com/NatronGitHub/Natron-Tests/tree/master/integration/Spaceship>`_,
-show where the render time goes once their nodes are upgraded to the latest
-major version of each plug-in. In Spaceship, the fourteen Blur nodes take about
-60 % of the time, and the one Transform with motion blur about 10 %. In BayMax,
-a single GodRays node takes about 86 %. The point operations (Merge, Grade and
-the like), the crops and the plain transforms are cheap: on a discrete GPU, the
-copies that Natron makes for each GPU node would cost more than they save.
-Porting the heavy nodes would make Spaceship about 2× faster per frame and
-BayMax about 7× faster. All these figures are **estimates from operation
-counts**: nothing was timed yet, and the first step of the plan times them.
+with each node at the latest major version of its plug-in. Motion blur,
+ZDefocus and the distortions with a blur are the nodes where a GPU render pays
+off most, even though Natron copies the images: a model of the copies and of
+the kernels gives them 7 to 24 times. Blur 5 gains at most about 2 times at
+its default Quality. The point operations (Merge, Grade and the like), the
+crops and the plain transforms are cheap: on a discrete GPU, the copies that
+Natron makes for each GPU node cost more than they save. Since both projects
+hold many of them, the model makes a whole frame of either project only 1.6 to
+1.8 times faster.
 
 The OFX side is ready. OFX 1.4 has the OpenGL render suite, OFX 1.5 adds
 renders with CUDA, Metal and OpenCL, in which the host passes device buffers
@@ -37,37 +39,33 @@ CUDA, OpenCL and Metal, and the reference host with none. A kernel written once
 for the buffer APIs therefore reaches both Natron and Resolve, while an OpenGL
 port would reach Natron alone, from a second source in GLSL.
 
-Most choices are decided. The heavy gathers come first and the point
-operations last, and the old majors stay on the CPU. The kernels follow the
-build mechanisms of Cycles (one kernel source, one compatibility header per
-device, and the same source compiled as C++, which tests the kernels without a
-GPU), reimplemented in a clean room in SupportExt, which
-holds the cross-GPU layer. OpenCL and Metal come first, then CUDA; OpenGL
-has a low priority. `HIP <https://github.com/ROCm/HIP>`_ (AMD's GPU API) and
-`oneAPI
+The kernels follow the build mechanisms of Cycles (one kernel source, one
+compatibility header per device, and the same source compiled as C++, which
+tests the kernels without a GPU), reimplemented in a clean room in SupportExt.
+Its layer has five backends: OpenCL, Metal and CUDA, and, under provisional
+properties, `HIP <https://github.com/ROCm/HIP>`_ (AMD's GPU API) and SYCL, the
+programming model of `oneAPI
 <https://www.intel.com/content/www/us/en/developer/tools/oneapi/overview.html>`_
-(Intel's) are a later option, taken only if a measurement shows OpenCL
-markedly slower on the same AMD or Intel GPU, and then through a Natron OFX
-extension, since OFX defines no properties for them. A GPU render matches the
-CPU render within a relative :math:`10^{-5}`, with an absolute floor of
+(Intel's). The plug-ins build the first two. HIP and oneAPI are a later option,
+taken only if a measurement shows OpenCL markedly slower on the same AMD or
+Intel GPU, and then through a Natron OFX extension, since OFX defines no
+properties for them; OpenGL has a low priority. A GPU render matches the CPU
+render within a relative :math:`10^{-5}`, with an absolute floor of
 :math:`10^{-6}`, unless the plug-in's precision analysis says why it needs a
 looser threshold. GPU renders are on by default, and a host preference or an
-environment variable turns them off. In Natron, images stay on the GPU
-between consecutive GPU nodes, and sharing buffers between the APIs may
-come later. What remains open is listed in the last two sections: the
-details of the images kept on the GPU and of a Natron extension for HIP and
-oneAPI, and the licence check for shipping CUDA kernels.
+environment variable turns them off. The old majors, and the options that
+reproduce the reference host, stay on the CPU.
 
 This page first shows **where the time goes** in the two projects, since that
-sets the order of the work. It then explains **the OFX side**, what the
-standard offers a plug-in, and **the hosts**, which API each one renders with.
-**How the kernels are built** describes the Cycles mechanisms and their
-smaller reimplementation in SupportExt. **The plan** gives the steps in
-dependency order, with a graph, and **Testing and precision** says how each GPU
-path is checked against its CPU path. **Recommendations per plug-in** says
-which plug-ins gain from a GPU path and which don't. **In the host** describes
-what Natron does today with a GPU render, what is decided for it, and what is
-still open. The page ends with the **open questions for the plug-ins**.
+set the order of the work. It then explains **the OFX side**, what the
+standard offers a plug-in, and **the hosts**, which API each one renders with
+and which plug-ins render on a GPU. **How the kernels are built** describes the
+Cycles mechanisms and their smaller reimplementation in SupportExt, its CUDA
+kernels included. **The steps** says what is done and what is left, with a
+graph, and **Testing and precision** how each GPU path is checked against its
+CPU path. **Recommendations per plug-in** says which plug-ins gain from a GPU
+path and which don't. **In the host** describes what Natron does today with a
+GPU render, what is decided for it, and what is still open.
 
 Where the time goes
 -------------------
@@ -79,68 +77,92 @@ the openfx-misc nodes they hold, the most common are Merge (50), Blur (24),
 Transform (18), Crop (14) and Grade (13). A plug-in's major is the first
 number of its version, and a new major may change the output, so Natron keeps
 the major that a project was saved with. The projects were saved with old
-majors of the plug-ins, so each node was
-mapped to the latest major of its plug-in with its settings kept, as if a user
-had re-created it:
+majors of the plug-ins, so each node was mapped to the latest major of its
+plug-in with its settings kept: Blur 3 to Blur 5, Transform 1 to Transform 2,
+GodRays 1 to GodRays 2. (Natron-Tests has such upgraded projects, BayMax26 and
+Spaceship26, with a script that times their renders.)
 
-- **Blur 3 becomes Blur 5.** The FIR Gaussian replaces the recursive Gaussian
-  and the Quasi-Gaussian; the sizes (0 to 65 pixels, and one of 150 by 8),
-  the Box filter and the edges are kept.
-- **Transform 1 becomes Transform 2**, whose Downscale Filtering is Exact by
-  default; the scales, many of them anisotropic downscales, and the Motion
-  Blur of one node are kept.
-- **GodRays 1 becomes GodRays 2**, whose cost for its Steps parameter is
-  Steps passes rather than :math:`2^{\text{Steps}}` samples per pixel.
+Each case was then rendered on the CPU by hostDemo, the small command-line host
+of the openfx fork, on an Apple M5 Pro: a 1920×1080 RGBA float image, 8
+threads, the median of five renders, less the 16 to 18 ms of hostDemo's own
+image copies. The GPU gain in the table is a **model**, not a measurement: it
+adds 6.4 ms per node for the upload of the inputs, the read-back of the output
+and the launch on a discrete GPU, and takes the kernel's time as 1/30 of the
+CPU time. By this model, a node gains 2 times or more from about 7 ns of CPU
+time per output pixel (14 ms at this size), and nothing below about 4 ns.
 
-The cost model then counts the operations per pixel of each node on a
-960×540 frame, the size of the projects' sources, on 8 CPU threads. For a GPU
-render in Natron on a discrete GPU, it assumes about 1.6 ms per node for the
-upload of the inputs, the read-back of the output and the launch, and a
-kernel that takes about 1/30 of the CPU time; both are assumptions, which the
-first step of the plan measures. The one measured figure behind it is
-GodRays 2's: 1.4 s for a 1920×1080 frame at Steps 5, in `GodRays.md
-<https://github.com/NatronGitHub/openfx-misc/blob/master/GodRays/GodRays.md>`_.
-Every other number in this section is an estimate.
-
-.. list-table:: Estimated cost per 960×540 frame, after the upgrade to the latest majors
+.. list-table:: CPU time per 1920×1080 frame, 8 threads (measured), and the gain of a GPU render with Natron's copies (model)
    :header-rows: 1
-   :widths: 14 14 40 32
+   :widths: 52 24 24
 
-   * - Project
-     - CPU, 8 threads
-     - Heaviest nodes (share of the CPU time)
-     - With the heavy nodes on a discrete GPU
-   * - Spaceship
-     - 116 ms
-     - Blurs 60 %, Transforms 22 % (the one with motion blur: 10 %), point
-       operations 17 %
-     - about 60 ms with Blur 5 and the transforms ported: **about 2×**
-   * - BayMax
-     - 408 ms
-     - GodRays 86 %, Blurs 8 %, point operations 5 %
-     - about 54 ms with Blur 5 and GodRays 2 ported: **about 7×**; without
-       GodRays, only about 5 % faster
+   * - Case
+     - CPU time
+     - GPU gain (model)
+   * - ZDefocus, Disc or Bladed, sizes 10 to 40
+     - 191–713 ms
+     - 15–24×
+   * - Transform with motion blur, on a smooth and a noisy image
+     - 108 and 270 ms
+     - 11 and 18×
+   * - DirBlur: Radial 10°; Linear or Zoom, 20 to 100 pixels
+     - 260 ms; 14–44 ms
+     - 17×; 2–6×
+   * - IDistort with a blur of up to 8 pixels
+     - 162 ms
+     - 14×
+   * - VectorBlur, motion up to 16 pixels
+     - 77 ms
+     - 9×
+   * - LensDistortion
+     - 58–66 ms
+     - 7×
+   * - GodRays 2 at BayMax's settings, Steps 5
+     - 49–53 ms
+     - 6×
+   * - STMap, IDistort without a blur
+     - 28–37 ms
+     - 4–5×
+   * - Blur 5, sizes 1 to 65, default Quality
+     - 5–14 ms
+     - 0.8–2×
+   * - Blur 5, size 60, Quality 60
+     - 32 ms
+     - 4×
+   * - Merge, Grade, ColorCorrect
+     - 2–11 ms
+     - at most 1.7×
+   * - Transform without motion blur
+     - 0–7 ms
+     - none
 
-Per node, a Blur of size 4 or more gains an estimated 2–5×, the Transform
-with motion blur about 6×, and GodRays about 25×. Smaller blurs, plain Cubic
-transforms and point operations gain nothing on a discrete GPU, because their
-CPU render costs less than the copies. They would gain if the copies were
-cheaper, as on Apple Silicon, where the CPU and the GPU share one memory and
-Metal buffers are copied within it, or if the images stayed on the GPU
-between nodes, as in hosts that keep them there. With no copy cost at all,
-Spaceship would be an estimated 3–4× faster.
+Added up over the nodes of a project, each rendered on a whole 960×540 frame,
+Spaceship takes about 300 ms (the Blurs 38 %, the Merges 30 %, the Grades 14 %,
+the Transform with motion blur 10 to 19 %), and BayMax about 230 ms (the Blurs
+40 %, the Merges 36 %, the Grades 8 %, GodRays 7 %, LensDistortion 6 %). With
+Blur 5, motion blur, GodRays 2 and LensDistortion on the GPU, the model makes
+them 1.6 to 1.8 times faster: the Merges and the Grades keep most of the time
+that remains.
 
-Three conclusions shape the plan. The Blur family is the heavy node that
-matters most often, and it needs only the shared basics, so it comes first.
-The transforms matter through motion blur, not through their filters, so the
-motion blur is ported first. A single GodRays outweighs everything else in
-BayMax, and it reuses the transform sampling, so it comes right after the
-transforms.
+One port was timed on the same Mac after it was made, GodRays 2 with Metal in
+hostDemo, the copies included on both sides: 80 ms on the CPU against 47 ms on
+the GPU for five Cubic passes at Scale 0.5, and 299 ms against 109 ms with
+Mitchell, Deringing and a rotation (`GodRays.md
+<https://github.com/NatronGitHub/openfx-misc/blob/master/GodRays/GodRays.md>`_
+has the whole table). That is 1.7 to 2.7 times, less than the model's 6 times
+for a discrete GPU.
+
+Two conclusions shaped the steps. The Blur family is the heavy node that
+matters most often, and it needs only the shared basics, so it came first. The
+transforms matter through motion blur, not through their filters, so the motion
+blur was ported first, and GodRays 2, which reuses the transform sampling, came
+right after. What limits the gain now is Natron's copies: if the images stayed
+on the GPU between nodes, the small blurs, the plain transforms and the point
+operations would gain too.
 
 The OFX side
 ------------
 
-Those ports need a way for a host to hand a plug-in GPU images, and the
+The ports need a way for a host to hand a plug-in GPU images, and the
 standard has had one for each API since OFX 1.5. The reference here is
 upstream OpenFX's `ofxGPURender.h
 <https://github.com/AcademySoftwareFoundation/openfx/blob/main/include/ofxGPURender.h>`_,
@@ -182,7 +204,7 @@ after OFX 1.5.1. The ports use the buffer modes only, Metal buffers and OpenCL
 Buffers, and leave the texture modes off: buffers keep the bounds and row-bytes
 arithmetic of the CPU code, while a texture's sampler computes the filter
 weights with only a few bits, which is why the kernels compute their weights
-themselves (step S3).
+themselves.
 
 **Keeping the CPU render.** OFX 1.5.1 adds
 ``kOfxImageEffectPropCPURenderSupported``, "true" by default, and upstream
@@ -193,7 +215,7 @@ an OFX 1.4 host, or a host with partial OFX support (openfx-misc's
 `README-hosts.txt
 <https://github.com/NatronGitHub/openfx-misc/blob/master/README-hosts.txt>`_),
 which never enables a GPU API, renders the plug-in on the CPU exactly as
-today. A GPU render that fails returns ``kOfxStatGPURenderFailed`` or
+before. A GPU render that fails returns ``kOfxStatGPURenderFailed`` or
 ``kOfxStatGPUOutOfMemory``. After the first, the host should render again
 without that API; after the second, it "may choose to free resources on the
 GPU and retry", rather than fall back to the CPU at once. Natron renders again
@@ -205,7 +227,7 @@ render arguments have ``isEnabledOpenCLRender``, ``isEnabledCudaRender``,
 ``isEnabledMetalRender`` and the queues ``pOpenCLCmdQ``, ``pCudaStream`` and
 ``pMetalCmdQ``, and the descriptor has ``setSupportsOpenCLRender``,
 ``setSupportsCudaRender``, ``setSupportsCudaStream``,
-``setSupportsMetalRender`` and ``setSupportsCPURender``. The plan uses only
+``setSupportsMetalRender`` and ``setSupportsCPURender``. The plug-ins use only
 properties of OFX 1.5 and 1.5.1, so the OFX ABI doesn't change. OFX has no
 property for HIP, or for `SYCL <https://www.khronos.org/sycl/>`_, the C++
 programming model of oneAPI: those need an extension, discussed in
@@ -254,8 +276,9 @@ kernels the required Linux CI jobs can execute, on the `PoCL
 <https://portablecl.org/>`_ CPU implementation (Natron's CI also has a fake
 CUDA driver, which tests the host's calls but runs no kernel). Metal covers
 the Mac users of both hosts, and Natron prefers it on macOS. CUDA covers
-Resolve's default mode on NVIDIA GPUs, and Natron prefers it there, but its
-toolchain waits for a licence check first. OpenGL stays a low-priority
+Resolve's default mode on NVIDIA GPUs, and Natron prefers it there; until the
+plug-ins have it, Natron renders them with OpenCL on an NVIDIA GPU, and
+Resolve, in that mode, on the CPU. OpenGL stays a low-priority
 option for the simplest gathers: it reaches only Natron, needs a second
 source in GLSL, whose handling of NaN is not guaranteed, is limited to
 OpenGL 4.1 (no compute shaders) on macOS, and Resolve never enables it.
@@ -265,7 +288,18 @@ In openfx-misc, the latest major versions of these plug-ins render with OpenCL
 on Linux and Windows, and with Metal on macOS: Blur, Laplacian, Sharpen,
 Soften, ErodeBlur, Erode, Dilate, Transform, TransformMasked, CornerPin,
 CornerPinMasked, Card3D, Reformat and GodRays. They declare these APIs through
-SupportExt's ``ofxsGPUDescribe()``, and they still render on the CPU.
+SupportExt's ``ofxsGPUDescribe()``, and they still render on the CPU, always
+for the settings that have no kernel: for the blurs, the recursive Gaussian
+filters, the derivatives and the Periodic boundary; for the transforms, the
+Downscale Filtering options Rows and Rows (compat), Directional Blur and a
+choice of channels that leaves some out; for GodRays, the most extreme
+downscales. An instance of a blur or a transform whose settings need the CPU
+says so to the host (``OFX::GPUInstanceDecision``), which then doesn't try the
+GPU. GodRays fails its GPU render instead, and the host renders the frame again
+on the CPU.
+
+The OCIO plug-ins of openfx-io can render with OpenGL (their Enable GPU Render
+parameter, off by default). openfx-arena and openfx-gmic have no GPU render.
 Shadertoy renders with OpenGL, with an OSMesa fallback on the CPU, and
 TestOpenGL, in the Test bundle, exercises the OpenGL suite. The plug-in
 documents of `CImgBlur
@@ -273,9 +307,10 @@ documents of `CImgBlur
 `ZDefocus
 <https://github.com/NatronGitHub/openfx-misc/blob/master/CImg/ZDefocus/ZDefocus.md>`_,
 DirBlur, GodRays, Distortion, VectorBlur, PIK and DenoiseSharpen each have a
-"Porting to the GPU" section with its precision analysis; several of them
-recommend OpenGL first, because they were written before Natron 2.6 had the
-buffer APIs and before Resolve was weighed. `SupportExt
+section on the GPU, which describes the GPU render where there is one, and
+otherwise how to port the plug-in, with its precision analysis; several of the
+latter recommend OpenGL first, because they were written before Natron 2.6 had
+the buffer APIs and before Resolve was weighed. `SupportExt
 <https://github.com/NatronGitHub/openfx-supportext>`_ has the CPU building
 blocks that the kernels mirror (the interpolation and downscale filters of
 ``ofxsFilter.h``, the Transform3x3 render of ``ofxsTransform3x3*``, and the
@@ -315,21 +350,42 @@ mechanisms:
   Intel GPUs, with a just-in-time image as the fallback; and the CPU build
   compiles the same kernels as C++.
 
-The plug-ins would use the same structure at a much smaller scale, in
-SupportExt, so that every plug-in repository shares it. A kernel dialect
-header, with one compatibility header per device (OpenCL C, the Metal Shading
-Language, CUDA, later HIP and SYCL, and C++), lets one source compile
-everywhere; since OpenCL C 1.2 is one of the targets, the dialect has no
-templates and no references. A helper in ``cmake/SupportExt.cmake`` embeds the
-kernel sources (OpenCL, Metal) as strings, and the compiled CUDA kernels as
-data. A thin device layer (a new ``ofxsGPU.h`` and ``ofxsGPU.cpp``) picks the
-API from the render arguments, wraps the device images, loads OpenCL and the
-CUDA driver at run time, so that it links nothing beyond the system drivers,
-builds and caches its OpenCL programs, and maps the errors to the OFX status
-codes. Building the plug-ins thus needs no CUDA or OpenCL SDK; only the CUDA
-kernels need a CUDA compiler, on one builder (see the last section). The
-C++ build of every kernel lets CI test the kernel source on any machine, with
-no GPU (see `Testing and precision`_).
+SupportExt's GPU layer has the same structure at a much smaller scale, so that
+every plug-in repository shares it; its documents `gpu-layer.md
+<https://github.com/NatronGitHub/openfx-supportext/blob/master/doc/gpu-layer.md>`_
+(the layer) and `gpu-filters.md
+<https://github.com/NatronGitHub/openfx-supportext/blob/master/doc/gpu-filters.md>`_
+(the filters and the transforms) are its reference. A kernel dialect header,
+with one compatibility header per device (OpenCL C, the Metal Shading Language,
+CUDA and HIP, SYCL, and C++), lets one source compile everywhere; since OpenCL
+C 1.2 is one of the targets, the dialect has no templates and no references. A
+helper in ``cmake/SupportExt.cmake`` embeds the kernel sources (OpenCL, Metal)
+as strings, and the compiled CUDA kernels as data. A thin device layer
+(``ofxsGPU.h`` and ``ofxsGPU.cpp``, with a source per backend) picks the API
+from the render arguments, wraps the device images, loads OpenCL and the CUDA
+driver at run time, so that it links nothing beyond the system drivers, builds
+its programs and caches them in memory, and maps the errors to the OFX status
+codes. Building the plug-ins thus needs no CUDA or OpenCL SDK. The C++ build of
+every kernel lets CI test the kernel source on any machine, with no GPU (see
+`Testing and precision`_).
+
+**CUDA.** SupportExt's CUDA backend (its component ``GPU_CUDA``) loads the CUDA
+driver API at run time, so that the bundles link neither the CUDA runtime nor
+the driver. The proprietary driver is then a system library that the bundles
+load, which the GPL's system-library exception covers; Natron 2.6 loads it the
+same way for its own CUDA renders. clang compiles the kernels into PTX when the
+plug-in is built, with no header or library of NVIDIA's: NVIDIA's nvcc would
+put code of the CUDA Toolkit, which isn't under the GPL, into them, so it only
+serves private builds. PTX doesn't depend on the operating system, and the
+driver compiles it for its GPU at the first load. The backend needs a driver
+for CUDA 12.0 or later (it calls ``cuCtxGetId``), while Natron's own CUDA
+renders need one for CUDA 11.0 or later, so a plug-in with that backend sets the minimum.
+No plug-in builds the backend yet: what is left is to build the kernels in the
+release builds, to run them on a real NVIDIA GPU in CI, and to declare CUDA.
+The `VFX Reference Platform <https://vfxplatform.com/>`_ lists no CUDA toolkit,
+GPU driver or compute capability, so the guide's rule that shipped libraries
+are no newer than the platform's (in :ref:`maint-guidelines-ci-and-packages`)
+doesn't constrain CUDA.
 
 Two things are not taken from Cycles. Cycles builds with fast math on every
 device; the plug-ins build without it everywhere, since their handling of NaN
@@ -342,9 +398,10 @@ therefore sets the compiler options of every API itself:
   correctly unless asked to, and the option that asks for it,
   ``-cl-fp32-correctly-rounded-divide-sqrt``, makes the build fail on a
   device that doesn't report ``CL_FP_CORRECTLY_ROUNDED_DIVIDE_SQRT``. The
-  layer passes it only where the device reports that capability; elsewhere,
-  the plug-in's precision analysis covers OpenCL C's minimum accuracy of
-  2.5 ulp for division and 3 ulp for the square root. The layer builds its
+  layer always passes it, since OpenCL C's minimum accuracy (2.5 ulp for
+  division, 3 ulp for the square root) would break the precision rule; on a
+  device without that capability, its renders fail before they start, and the
+  host renders on the CPU. The layer builds its
   programs itself, with ``clBuildProgram``, rather than through
   ``kOfxOpenCLProgramSuite``: the suite's ``compileProgram(const char
   *pszProgramSource, int fOptional, void *pResult)`` takes no build options,
@@ -359,7 +416,7 @@ openfx-misc and SupportExt are GPLv2 or later, and the `FSF
 <https://www.gnu.org/licenses/license-list.html#apache2>`_ considers Apache-2.0
 compatible with GPLv3 but not with GPLv2, so copied Cycles files would make the
 bundles effectively GPLv3. The mechanisms are therefore reimplemented in a
-clean room:
+clean room, which also holds for the later changes of the layer:
 
 - **The analysis side** reads Cycles and writes specifications and design
   documents that contain no code. They live in SupportExt's ``doc/``
@@ -369,165 +426,147 @@ clean room:
 - **The implementers** work from those documents only, without ever seeing
   the Cycles source. Their questions are asked and answered in prose, in the
   same documents, never with code.
-- **Before the SupportExt layer merges,** the analysis side compares it with
-  Cycles for literal similarity, which also catches what an implementer may
+- **Before a change of the SupportExt layer merges,** the analysis side compares
+  it with Cycles for literal similarity, which also catches what an implementer may
   remember from an earlier reading.
 
 This page, likewise, describes the mechanisms in its own words and cites the
 Cycles source by name and commit only.
 
-The plan
---------
+The steps
+---------
 
 With the order set by the costs and the structure set by the kernels, the
-steps follow from what each one needs. The graph shows the dependencies; the
-list after it gives the order in which the steps are done, S0 to S11.
+steps follow from what each one needs. The graph shows the dependencies, with
+the finished steps in green; the list after it says what each step is.
 
 .. mermaid::
-   :alt: Step S0 measures the CPU timings and the copy costs. It leads to S1,
-         the device layer, the kernel dialect and the basic kernels in
-         SupportExt, with OpenCL, Metal and the C++ build. S1 leads to S2, the
-         Blur 5 family, and to S3, the filters and the Transform3x3 path with
-         motion blur first. S3 leads to S4, GodRays 2, and to S5, DirBlur, the
-         distortion family and VectorBlur. S2 and S5 lead to S6, ZDefocus. S1
-         also leads to S7, the CUDA backend. S8, in Natron, keeps images on
-         the GPU between GPU nodes, and uses S0's measured copy costs. Dotted
-         links lead from S0 to S8; from S7 to S9, HIP and oneAPI through an
-         OFX extension, a later option gated on a measurement; from S3 to
-         S10, OpenGL for the simplest gathers, a low priority; and from S1
-         and S8 to S11, the point operations, last.
-   :caption: The steps of the plan and what each one needs; dotted links lead
-             to low-priority or optional steps, or to S8, which needs S0's
-             figures but no plug-in step.
+   :alt: The finished steps are S0, the measures, S1, the device layer, the
+         kernel dialect and the basic kernels in SupportExt, with OpenCL,
+         Metal and the C++ build, S2, the Blur 5 family, S3, the filters and
+         the Transform3x3 path, and S4, GodRays 2. S0 leads to S1. S1 leads to
+         S2 and to S3. S3 leads to S4 and to S5, DirBlur, the distortion
+         family and VectorBlur. S2 and S5 lead to S6, ZDefocus. S1 also leads
+         to S7, CUDA, whose backend is done and which no plug-in uses. S8, in
+         Natron, keeps images on the GPU between GPU nodes. Dotted links lead
+         from S0 to S8; from S7 to S9, HIP and oneAPI through an OFX
+         extension, a later option gated on a measurement; from S3 to S10,
+         OpenGL for the simplest gathers, a low priority; and from S1 and S8
+         to S11, the point operations, last.
+   :caption: The steps and what each one needs; the finished ones are green,
+             and dotted links lead to low-priority or optional steps, or to
+             S8, which needs S0's figures but no plug-in step.
 
    flowchart TD
-       S0["S0 measure: CPU timings,<br/>copy costs, speed-up targets"] --> S1["S1 SupportExt: device layer,<br/>kernel dialect, basic kernels;<br/>OpenCL and Metal; C++ build"]
+       S0["S0 measure: CPU timings,<br/>speed-up targets"] --> S1["S1 SupportExt: device layer,<br/>kernel dialect, basic kernels;<br/>OpenCL and Metal; C++ build"]
        S1 --> S2["S2 Blur 5 family"]
        S1 --> S3["S3 filters and Transform3x3,<br/>motion blur first"]
        S3 --> S4["S4 GodRays 2"]
        S3 --> S5["S5 DirBlur, distortion,<br/>VectorBlur"]
        S2 --> S6["S6 ZDefocus"]
        S5 --> S6
-       S1 --> S7["S7 CUDA backend"]
+       S1 --> S7["S7 CUDA (backend done,<br/>no plug-in uses it)"]
        S0 -.-> S8["S8 Natron: images stay<br/>on the GPU between GPU nodes"]
        S7 -.-> S9["S9 HIP and oneAPI<br/>(later option, if measured faster)"]
        S3 -.-> S10["S10 OpenGL, simplest gathers<br/>(low priority)"]
        S1 -.-> S11["S11 point operations<br/>(last)"]
        S8 -.-> S11
+       classDef done fill:#c8e6c9,stroke:#2e7d32,color:#000
+       class S0,S1,S2,S3,S4 done
 
 Every step keeps the CPU path as it is, and adds the GPU path next to it, for
 the latest major of each plug-in only. Like the old majors, the options and
 code that reproduce the reference host (Downscale Filtering's "Rows
 (compat)", and the blocks of the ``<PLUGIN>_<XX>_COMPAT`` macros) get no GPU
 path: they render on the CPU. The efforts below are estimates in
-working weeks of one author with the review cycle, and the gains are the
-estimates of the cost model.
+working weeks of one author with the review cycle.
 
-1. **S0, measure.** Time the cases of the cost model with hostDemo, among them
-   Spaceship's blur sizes 1 to 60, its Transform with motion blur, and
-   GodRays 2 at Steps 5, and measure the two assumptions of the cost model,
-   the cost of the copies per GPU node and the speed of a kernel. The timings
-   check the estimates and the recommendations per plug-in. *Two to three
-   days.*
-2. **S1, the shared layer in SupportExt.** The device layer, the dialect and
-   compatibility headers, the embedding helper, the C++ build of the kernels,
-   and the basic kernels: the pixel fetch with its edge modes, inputs smaller
-   than the render window (Natron renders the whole window in one GPU
-   action), the mask, mix and premultiplication of ``ofxsMaskMix.h``, a
-   separable 1D pass and a 2D gather. Metal compiles the same source at run
-   time, on macOS 14.0 and later. *No user-visible gain by itself; three to
-   five weeks.*
-3. **S2, the Blur 5 family.** The Quality path (reduce, blur, enlarge), the
-   FIR Gaussian and the sampled Box, Triangle and Quadratic of Blur 5, then
-   Laplacian, Sharpen and Soften 5 and ErodeBlur 5, and Dilate and Erode on the
-   separable pass. The recursive and iterated-box filters of the older majors
-   and of ChromaBlur, Bloom, EdgeExtend and EdgeDetect stay on the CPU. This
-   step also adds GPU modes to openfx-misc's render tests and PoCL to its
-   Linux CI. *An estimated 2–5× per node from size 4; about two weeks.*
-4. **S3, the filters and the Transform3x3 path.** The 13 interpolation
-   filters of ``ofxsFilter.h`` with their Clamp and Deringing, and the
-   downscale paths, with the weights computed in the kernel rather than by the
-   texture unit, whose bilinear weights keep only a few bits; then the
-   Transform3x3 path of Transform, CornerPin, Reformat and Card3D, motion blur
-   first (its matrices computed on the CPU in double), then the plain filters.
-   The values that pick a pixel or a branch (sample positions under Impulse
-   and ``floor``, thresholds) are computed so that both paths agree, or the
-   precision analysis says how the tests leave out such ties.
-   *An estimated 5–20× with motion blur, none for a plain Cubic transform;
-   four to five weeks.*
-5. **S4, GodRays 2.** Each of its Steps passes reads one transformed,
-   filtered sample per pixel, so it reuses S3. *An estimated 20–30×; one to
-   two weeks.*
-6. **S5, the other gathers.** DirBlur, the distortion family (STMap,
-   IDistort, LensDistortion, whose summed-area table needs a parallel scan)
-   and VectorBlur (whose scatter, in which each input pixel writes to many
-   output pixels, becomes a gather). *An estimated 5–100× for DirBlur and
-   VectorBlur, 1–10× for the distortion family; three to four weeks.*
-7. **S6, ZDefocus.** The per-pixel stages, the direct blurs, then the FFT
-   path, with `VkFFT <https://github.com/DTolm/VkFFT>`_ (MIT licence; Vulkan,
-   CUDA, HIP, OpenCL, Level Zero and Metal backends) or a GPU port of the
-   algorithm of `pocketfft <https://github.com/mreineck/pocketfft>`_, which
-   the CPU FFT path uses by default. The choice is made at this step, from the
-   timings of S0 and of the Blur 5 family (S2). Memory is the risk: at 4K, a
-   render with several buffers needs about 1 GB of device memory, and
-   ``kOfxStatGPUOutOfMemory`` makes the host free memory and retry, or fall
-   back. *An estimated 10–50×; two to three weeks.*
-8. **S7, the CUDA backend**, once its licence check is done: the same kernels
-   through the CUDA compatibility header, with the driver API loaded at run
-   time. *One to two weeks.*
-9. **S8, images on the GPU between GPU nodes, in Natron.** The host change
-   decided in :ref:`maint-gpu-plugins-host`, within a frame first. It uses
-   S0's measured copy costs, but doesn't depend on the plug-in steps, and can
-   run alongside them. *It raises the
-   gains of every port and makes the point operations worth porting; an
-   estimated three to five weeks for the version within a frame.*
-10. **S9, HIP and oneAPI**, a later option: only if S0's method, applied to
-    an AMD or Intel GPU, shows OpenCL markedly slower than HIP or SYCL on the
-    same GPU, and then once Natron has the extension: the same kernels
-    through their compatibility headers.
-11. **S10, OpenGL**, low priority: at most the simplest gathers, for Natron
-    2.5 and OpenGL-only setups, and only if users ask for it.
-12. **S11, the point operations**, last: Merge, Grade, ColorCorrect and the
-    like gain nothing while Natron copies images to RAM between nodes, but are
-    cheap to port once S1 exists, and become worth it with S8.
+These steps are done:
 
-Every GPU path is declared by default. A switch turns them off for bug
+- **S0, measure.** The CPU timings of `Where the time goes`_. The copies and
+  the speed of a kernel were not measured on a discrete GPU in Natron: they are
+  the model's assumptions.
+- **S1, the shared layer in SupportExt.** The device layer, the dialect and
+  compatibility headers, the embedding helper, the C++ build of the kernels,
+  and the basic kernels: the pixel fetch with its edge modes, inputs smaller
+  than the render window (Natron renders the whole window in one GPU
+  action), the mask, mix and premultiplication of ``ofxsMaskMix.h``, a
+  separable 1D pass and a 2D gather. Metal compiles the same source at run
+  time, on macOS 14.0 and later.
+- **S2, the Blur 5 family.** The Quality path (reduce, blur, enlarge), the
+  FIR Gaussian and the sampled Box, Triangle and Quadratic of Blur 5, then
+  Laplacian, Sharpen and Soften 5 and ErodeBlur 5, and Dilate and Erode on the
+  separable pass. The recursive and iterated-box filters of the older majors
+  and of ChromaBlur, Bloom, EdgeExtend and EdgeDetect stay on the CPU.
+- **S3, the filters and the Transform3x3 path.** The 13 interpolation
+  filters of ``ofxsFilter.h`` with their Clamp and Deringing, with the weights
+  computed in the kernel rather than by the texture unit, whose bilinear
+  weights keep only a few bits; the downscale paths None, Supersampling, Exact
+  and Feline; and the Transform3x3 path of Transform, CornerPin, Reformat and
+  Card3D, with its motion blur (its matrices computed on the CPU in double).
+  The positions are computed in pairs of floats, so that both paths pick the
+  same pixels and branches but for ties, which the tests count. Left: kernels
+  for Rows, for Directional Blur and for a choice of channels that leaves some
+  out.
+- **S4, GodRays 2.** Each of its Steps passes reads one transformed,
+  filtered sample per pixel, so it reuses S3.
+
+These steps are left:
+
+- **S5, the other gathers.** DirBlur, the distortion family (STMap,
+  IDistort, LensDistortion, whose summed-area table needs a parallel scan)
+  and VectorBlur (whose scatter, in which each input pixel writes to many
+  output pixels, becomes a gather). *Three to four weeks.*
+- **S6, ZDefocus.** The per-pixel stages, the direct blurs, then the FFT
+  path, with `VkFFT <https://github.com/DTolm/VkFFT>`_ (MIT licence; its OpenCL
+  and Metal backends), added to SupportExt's layer once it is checked within
+  the GPU threshold against `pocketfft
+  <https://github.com/mreineck/pocketfft>`_, which stays the FFT of the CPU
+  path. Memory is the risk: at 4K, a render with several buffers needs about
+  1 GB of device memory, and ``kOfxStatGPUOutOfMemory`` makes the host render
+  on the CPU. *Two to three weeks.*
+- **S7, CUDA in the plug-ins.** The backend is in SupportExt (see `How the
+  kernels are built`_). *One to two weeks for the rest.*
+- **S8, images on the GPU between GPU nodes, in Natron.** The host change
+  decided in :ref:`maint-gpu-plugins-host`, within a frame first. *It raises
+  the gains of every port and makes the point operations worth porting; three
+  to five weeks for the version within a frame.*
+- **S9, HIP and oneAPI**, a later option: only if a measurement on an AMD or
+  Intel GPU shows OpenCL markedly slower than HIP or SYCL on the same GPU, and
+  then once Natron has the extension. SupportExt's backends for them work
+  under provisional property names, which no host defines.
+- **S10, OpenGL**, low priority: at most the simplest gathers, for Natron
+  2.5 and OpenGL-only setups, and only if users ask for it.
+- **S11, the point operations**, last: Merge, Grade, ColorCorrect and the
+  like gain little or nothing while Natron copies images to RAM between nodes,
+  but are cheap to port, and become worth it with S8.
+
+Every GPU path is declared by default. Two switches turn them off for bug
 reports and comparisons: the host's own preference where it has one (Natron
-has a GPU API order, for all the nodes, per plug-in and per node), and an environment
-variable read by the SupportExt layer, which also covers hosts without such a
-preference, such as Resolve.
-
-The plug-in steps S0 to S7 are an estimated four to six months of work.
-Natron's S8 adds three to five weeks, alongside them; HIP, oneAPI, OpenGL
-and the point operations are not counted. The first user-visible gain,
-Blur 5, would come about six to eight weeks after the start, and GodRays 2
-about twelve weeks after it.
+has a GPU API order, for all the nodes, per plug-in and per node), and the
+environment variable ``OFXS_GPU_DISABLE``, which SupportExt's layer reads once
+and which also covers hosts without such a preference, such as Resolve: ``1``
+or ``all`` turns every API off, and a list such as ``opencl,metal`` only those.
 
 Testing and precision
 ---------------------
 
 Two render paths for one plug-in can drift apart, so each step comes with the
 tests that hold them together. The reference is always the plug-in's CPU
-render, from its CPU processors. Every GPU render is compared with the CPU
-render of the same case, including the sweeps of NaN and ±inf inputs that the
-plug-ins' tests already have, and the C++ build of the kernels is compared
-with the same CPU processors in every CI job, without a GPU, so that a bug in
-the kernel source shows on any machine. openfx-misc's render tests gain GPU
-modes (OpenCL, Metal, CUDA) next to the OpenGL one, so that their interface
-only grows. The required Linux CI jobs run OpenCL on PoCL; the informative
-macOS job and the developers' Macs run Metal; CUDA runs on the NVIDIA GPU of
-the shared EC2 hosts. Since Natron prefers Metal on macOS and CUDA on NVIDIA
-GPUs, every change to a kernel or a compatibility header also records a
-local Metal run and an EC2 CUDA run in its final reconciled review. A test of
-the fallback sets the SupportExt environment variable to a test-only value
-that makes the GPU render return ``kOfxStatGPURenderFailed``, then
-``kOfxStatGPUOutOfMemory``, and checks that the host's render on the CPU
-gives the CPU render's image. Reference-host parity tests and Natron-Tests'
-render regressions run with GPU renders off (through the same environment
-variable, or Natron's preference), so that their thresholds and references
-stay those of the CPU path on every platform; the GPU path is checked by the
-GPU-against-CPU comparison. Natron-Tests would get upgraded copies of
-BayMax and Spaceship as a GPU benchmark and a GPU-versus-CPU test.
+render, from its CPU processors. SupportExt's tests compare the C++ build of
+the kernels with the CPU processors in every CI job, without a GPU, the sweeps
+of NaN and ±inf inputs included, so that a bug in the kernel source shows on any
+machine; they also run the kernels on a device, PoCL on Linux and Windows and
+Metal on macOS. openfx-misc's render tests have two GPU modes
+(``RENDERTEST_GPU=opencl`` or ``metal``), which render each case again on the
+GPU and compare it with the CPU render. Its required Linux CI job runs the
+OpenCL mode on PoCL. The Metal mode runs on the developers' Macs, and the
+CUDA tests of SupportExt on the NVIDIA GPU of the shared EC2 hosts, since no CI
+runner has one: every change to a kernel or a compatibility header records a
+local Metal run in its final reconciled review, and an EC2 CUDA run for
+SupportExt's. Natron's own tests check what the host does when a GPU render
+fails, with test plug-ins. Parity tests against the reference host, which has no
+GPU render, check the CPU path.
 
 The comparisons need thresholds. The CPU paths often sum in double, while
 Metal has no double and consumer GPUs run it slowly, so a float GPU path
@@ -554,8 +593,8 @@ render gives the same result every time. A GPU path within its threshold
 needs no version switch of the plug-in, and a refactor of a GPU kernel keeps
 the output within a few ulp of the old kernel's on the same device.
 
-Two steps sum over far more values than the others, and their precision
-analyses set how they meet the rule. The summed-area table of S5's
+Two of the steps left sum over far more values than the others, and their
+precision analyses set how they meet the rule. The summed-area table of S5's
 LensDistortion and IDistort reaches totals of about :math:`2 \cdot 10^{6}` at
 1920×1080, where a plain float table would lose about 0.2 in absolute terms:
 the table is built in double where the device has it, and otherwise as a
@@ -571,58 +610,55 @@ Recommendations per plug-in
 ---------------------------
 
 Whether a GPU path pays off depends on the plug-in and on its settings, and
-the plug-ins don't switch their GPU path on or off per instance: each ported
-plug-in declares its GPU API for every instance. The cost model therefore
-gives one recommendation per plug-in, to be checked by S0's timings. Until
-Natron keeps images on the GPU, small Blurs and plain transforms may render
-slower on a discrete GPU than on the CPU, since GPU renders are on by
-default; the table below says where, and Natron's per-node switch turns the
-GPU off for such a node. Once Natron keeps images on the GPU between nodes
-(S8, next section), the copies that make the cheap plug-ins lose today mostly
-go away, and the point operations move from "not worth it" to "cheap to
-add".
+the plug-ins don't switch their GPU path on or off per instance for speed: each
+ported plug-in offers its GPU API for every instance whose settings have a GPU
+path. The timings and the model of `Where the time goes`_ therefore give one
+recommendation per plug-in. Until Natron keeps images on the GPU, small Blurs
+and plain transforms may render slower on a discrete GPU than on the CPU, since
+GPU renders are on by default; the table below says where, and the GPU API
+order of the node (CPU first) turns the GPU off for such a node. Once Natron
+keeps images on the GPU between nodes (S8, next section), the copies that make
+the cheap plug-ins lose today mostly go away, and the point operations move from
+"not worth it" to "cheap to add".
 
-.. list-table:: Estimated gain of a GPU path per plug-in on a discrete GPU, with Natron's copies of today
+.. list-table:: Gain of a GPU path per plug-in on a discrete GPU, with Natron's copies of today (model)
    :header-rows: 1
    :widths: 30 25 45
 
    * - Plug-in
-     - Estimated gain
-     - Recommendation
-   * - GodRays 2
-     - 20–30×
-     - port (S4)
-   * - DirBlur, VectorBlur
-     - 5–100×
-     - port (S5)
-   * - ZDefocus
-     - 10–50×
-     - port (S6)
+     - Gain
+     - State
    * - Transform, CornerPin, Reformat, Card3D with motion blur
-     - 5–20×
-     - port, motion blur first (S3)
-   * - the same with a strong downscale or a wide filter
-     - 1–5×
-     - port with S3
-   * - the same, plain Cubic, no downscale
-     - none (≤ 1×)
-     - comes with S3; gains only when images stay on the GPU
-   * - Blur 5 family, size 4 and more
-     - 2–5×
-     - port first (S2)
-   * - Blur 5 family, below size 4
-     - none
-     - comes with S2; gains only when images stay on the GPU
-   * - STMap, IDistort, LensDistortion
-     - 1–10×
-     - port (S5)
+     - 11–18×
+     - done (S3)
+   * - the same, without motion blur
+     - none (about 1×)
+     - done with S3; gains only when images stay on the GPU
+   * - GodRays 2
+     - 6×, at Steps 5
+     - done (S4)
+   * - Blur 5 family
+     - up to 2× at the default Quality, 4× at a high one
+     - done (S2); gains more when images stay on the GPU
+   * - ZDefocus
+     - 15–24×
+     - to port (S6)
+   * - DirBlur, VectorBlur
+     - 2–17×, 9×
+     - to port (S5)
+   * - IDistort with a blur, LensDistortion
+     - 14×, 7×
+     - to port (S5)
+   * - STMap, IDistort without a blur
+     - 4–5×
+     - to port (S5)
    * - Blur 3 and 4, ChromaBlur, Bloom, EdgeExtend, EdgeDetect (recursive and
        iterated-box filters)
      - poor fit for a GPU
      - stay on the CPU
    * - Merge, Grade, ColorCorrect and the other point operations; Crop,
        Shuffle
-     - none
+     - little or none
      - last (S11), once images stay on the GPU (S8)
 
 .. _maint-gpu-plugins-host:
@@ -745,49 +781,3 @@ a. **Its names and values**: Natron properties in ``ofxNatron.h``, with the
 b. **The SYCL interface**: a ``sycl::queue*``, or Level Zero handles.
 c. **The order**: where HIP and oneAPI go in ``GPUApi``, before or after
    OpenCL.
-
-Open questions for the plug-ins
--------------------------------
-
-One plug-in question remains open: **the licence of shipping CUDA
-kernels.** The rest of the CUDA toolchain has proposed defaults. The `VFX
-Reference Platform <https://vfxplatform.com/>`_ lists no CUDA toolkit, GPU
-driver or compute capability in any year from CY2016 to CY2027, so the
-guide's rule that shipped libraries are no newer than the platform's (in
-:ref:`maint-guidelines-ci-and-packages`) doesn't constrain CUDA. The
-proposed defaults are:
-
-- the CUDA driver API, loaded at run time, so that the bundles link neither
-  the CUDA runtime nor the driver. The proprietary driver is then a system
-  library that the bundles load, which the GPL's system-library exception
-  covers; Natron 2.6 already loads it that way for its own CUDA renders;
-- nvcc from the oldest CUDA toolkit that supports the targeted GPUs, on the
-  Linux builder only: SASS (the compiled machine code of one GPU
-  architecture) and PTX don't depend on the operating system, so the kernels
-  are built once and embedded in the bundles of every OS, and no Windows
-  builder needs nvcc, which there needs MSVC as its host compiler;
-- SASS for compute capability 7.5 (``sm_75``, Turing) and later, and PTX for
-  the newest of them, which the driver compiles at run time for GPUs newer
-  than the build;
-- the minimum driver version is an outcome of that choice: kernels built
-  with a toolkit need a driver at least as new as that toolkit requires,
-  which is why the oldest suitable toolkit is chosen.
-
-What is still open is whether the CUDA EULA allows the GPL bundles to
-redistribute what NVIDIA's tools produce: the PTX that nvcc emits, which can
-include code from the toolkit's headers and its ``libdevice`` math library,
-and the SASS that the toolkit's ``ptxas`` assembles from it. If it doesn't,
-the alternatives are:
-
-- clang, which compiles CUDA kernels to PTX itself, with ``-nocudainc
-  -nocudalib`` and the layer's own declarations, so that no CUDA header or
-  library goes into the PTX. SASS would still need the toolkit's ``ptxas``,
-  so a build that ships nothing made by NVIDIA's tools is PTX only, which
-  the driver compiles at first load and caches;
-- NVRTC, loaded at run time from the user's CUDA installation, so that
-  nothing compiled by NVIDIA's tools is shipped;
-- no CUDA, so that NVIDIA users get OpenCL in Natron and the CPU in
-  Resolve's CUDA mode.
-
-The FFT library of ZDefocus is decided at its own step (S6), between VkFFT
-and a GPU port of pocketfft's algorithm.

@@ -8233,7 +8233,7 @@ void
 KnobHolder::incrHashAndEvaluate(bool isSignificant,
                                 bool refreshMetadata)
 {
-    onSignificantEvaluateAboutToBeCalled(0, true);
+    onSignificantEvaluateAboutToBeCalled(0, true, true);
     evaluate(isSignificant, refreshMetadata);
 }
 
@@ -8419,6 +8419,8 @@ KnobHolder::endChanges(bool discardRendering)
     // a change of the project: not a knob that follows a link or an expression (its saved state is the link, which
     // didn't change), nor values that leave the project as it was (UnchangedValuesScope)
     bool marksProjectModified = false;
+    // the same, and the knobs that follow a link or an expression: they change what the node renders
+    bool hasNewValues = false;
     KnobChanges knobChanged;
     {
         QMutexLocker l(&_imp->evaluationBlockedMutex);
@@ -8427,8 +8429,11 @@ KnobHolder::endChanges(bool discardRendering)
         for (KnobChanges::iterator it = knobChanged.begin(); it != knobChanged.end(); ++it) {
             if ( it->knob->getEvaluateOnChange() ) {
                 thisChangeSignificant = true;
-                if ( (it->reason != eValueChangedReasonSlaveRefresh) && !it->unchangedValue ) {
-                    marksProjectModified = true;
+                if (!it->unchangedValue) {
+                    hasNewValues = true;
+                    if (it->reason != eValueChangedReasonSlaveRefresh) {
+                        marksProjectModified = true;
+                    }
                 }
             }
 
@@ -8473,7 +8478,7 @@ KnobHolder::endChanges(bool discardRendering)
 
     // Increment hash only if significant
     if (thisChangeSignificant && thisBracketHadChange && !isLoadingProject && !duringInputChangeAction && !isChangeDueToTimeChange) {
-        onSignificantEvaluateAboutToBeCalled(firstKnobChanged.get(), marksProjectModified);
+        onSignificantEvaluateAboutToBeCalled(firstKnobChanged.get(), marksProjectModified, hasNewValues);
     }
 
     bool guiFrozen = firstKnobChanged ? getApp() && firstKnobChanged->getKnobGuiPointer() && firstKnobChanged->getKnobGuiPointer()->isGuiFrozenForPlayback() : false;

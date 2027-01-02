@@ -494,8 +494,41 @@ TEST_F(CUDARender, CUDABeforeOpenCLAndOpenGL)
     EXPECT_NEAR( next, value(image, 10, 10, 0), kTolerance ) << "the next API after CUDA";
 }
 
+// At startup, a line says which CUDA devices were found, as for the other APIs, or that CUDA isn't available, and why:
+// it used to say nothing, whether CUDA was found or not.
+TEST_F(CUDARender, StartupSaysWhetherCUDAIsFound)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() ) {
+        return;
+    }
+    const auto probeAtStartup = [] {
+        testing::internal::CaptureStderr();
+        setGPUStartupLogging(true);
+        appPTR->reprobeGPUApi(GPUApi::CUDA);
+        setGPUStartupLogging(false);
+
+        return testing::internal::GetCapturedStderr();
+    };
+    const std::string found = probeAtStartup();
+    EXPECT_NE( std::string::npos, found.find("CUDA: ") ) << found;
+    EXPECT_NE( std::string::npos, found.find(": found (CUDA driver ") ) << found;
+    EXPECT_EQ( std::string::npos, found.find("not available") ) << found;
+    if ( cuda.isFake() ) {
+        fake().setDeviceCount(0);
+        const std::string none = probeAtStartup();
+        EXPECT_NE( std::string::npos, none.find("CUDA: not available: no CUDA device\n") ) << none;
+        EXPECT_EQ( std::string::npos, none.find("found (") ) << none;
+        setCUDAProcAddressForTests([](const char*) -> void* { return nullptr; });
+        const std::string noDriver = probeAtStartup();
+        EXPECT_NE( std::string::npos, noDriver.find("CUDA: not available: cuInit not found\n") ) << noDriver;
+        setCUDAProcAddressForTests(fake().getProcAddress); // (CUDAScope's end probes again)
+    }
+}
+
 // kOfxStatGPURenderFailed from the CUDA render: the node renders again without CUDA (the CPU); a plug-in that can't
-// render on the CPU fails, with a message that says so
+// render on the CPU fails, with a message that says so. With NATRON_GPU_RENDER_LOG=1, a line names the node, the API and
+// what renders next.
 TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
 {
     CUDAScope cuda;
@@ -508,7 +541,12 @@ TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
     ASSERT_TRUE( setBool(node, "failCUDA", true) );
     const int failed = counter("GPUApis.failed.CUDA");
     const int cpu = counter("GPUApis.CPU");
+    const NatronTest::ScopedGPURenderLog log;
+    testing::internal::CaptureStderr();
     ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
+    std::string err = testing::internal::GetCapturedStderr();
+    EXPECT_NE( std::string::npos, err.find("CUDA render failed: " + node->getScriptName_mt_safe() + " frame 1, next: CPU\n") ) << err;
+    EXPECT_EQ( std::string::npos, err.find("CUDA render: ") ) << err;
     EXPECT_EQ( 1, counter("GPUApis.failed.CUDA") - failed );
     EXPECT_EQ( 1, counter("GPUApis.CPU") - cpu );
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance ) << "rendered again on the CPU";
@@ -522,7 +560,11 @@ TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
     const int noCPUFailed = counter("GPUApisNoCPU.failed.CUDA");
     // (in the background, the persistent message is printed: Node::setPersistentMessage())
     testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
     image = NatronTestPlugin::renderFrame(noCPU, 1.);
+    err = testing::internal::GetCapturedStderr();
+    EXPECT_NE( std::string::npos, err.find("CUDA render failed: " + noCPU->getScriptName_mt_safe() +
+                                           " frame 1, next: none (this plug-in cannot render on the CPU)\n") ) << err;
     const std::string out = testing::internal::GetCapturedStdout();
     EXPECT_EQ( 1, counter("GPUApisNoCPU.failed.CUDA") - noCPUFailed );
     // its CPU "false" with OpenGL makes it need OpenGL, which is off: the message says that CUDA failed first

@@ -259,6 +259,9 @@ private:
     void syncFontWithText(const QString& text);
 
 
+    // the multi-line text, and the bar that sets its font
+    void setTextEditReadOnly(bool readOnly);
+
     QString addHtmlTags(QString text) const;
 
     /**

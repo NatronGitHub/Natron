@@ -3644,8 +3644,9 @@ protected:
     }
 
     // marksProjectModified: the change is one of the project (not only of values that leave it as it was, see
-    // UnchangedValuesScope, or of the knobs that follow a link or an expression, whose saved state is the link)
-    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* /*knob*/, bool /*marksProjectModified*/) {}
+    // UnchangedValuesScope, or of the knobs that follow a link or an expression, whose saved state is the link).
+    // hasNewValues: the same, but also true for the knobs that follow a link or an expression
+    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* /*knob*/, bool /*marksProjectModified*/, bool /*hasNewValues*/) {}
 
     /**
      * @brief Called when the knobHolder is made slave or unslaved.

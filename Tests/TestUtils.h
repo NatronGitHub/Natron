@@ -814,6 +814,17 @@ withGPUApi(const std::string& list,
     return List::join(ret);
 }
 
+// The lines of NATRON_GPU_RENDER_LOG=1 (logGPURender(), logGPURenderFailed()) for the lifetime of the object
+struct ScopedGPURenderLog
+{
+    ScopedGPURenderLog() { NATRON_NAMESPACE::setGPURenderLogForTests(true); }
+
+    ~ScopedGPURenderLog() { NATRON_NAMESPACE::setGPURenderLogForTests(false); }
+
+    ScopedGPURenderLog(const ScopedGPURenderLog&) = delete;
+    ScopedGPURenderLog& operator=(const ScopedGPURenderLog&) = delete;
+};
+
 // Allows or refuses a GPU API (OpenGL by default) for the lifetime of the object, in Preferences > GPU Rendering: above
 // the CPU in the GPU API order, or not in it, with GPU Rendering enabled. The tests run in the background, where GPU Rendering
 // is off by default: then the first object refuses the other APIs.

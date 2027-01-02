@@ -86,10 +86,8 @@ protected:
     {
     }
 
-    virtual void reflectExpressionState(int /*dimension*/,
-                                        bool /*hasExpr*/) OVERRIDE
-    {
-    }
+    virtual void reflectExpressionState(int dimension,
+                                        bool hasExpr) OVERRIDE;
 
     virtual void updateToolTip() OVERRIDE;
     virtual bool addNewUserEntry(QStringList& row) = 0;

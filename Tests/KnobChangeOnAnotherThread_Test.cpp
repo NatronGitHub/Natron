@@ -98,7 +98,8 @@ protected:
     }
 
     virtual void onSignificantEvaluateAboutToBeCalled(KnobI* knob,
-                                                      bool marksProjectModified) OVERRIDE FINAL
+                                                      bool marksProjectModified,
+                                                      bool /*hasNewValues*/) OVERRIDE FINAL
     {
         ++hashChanges;
         projectMarks.push_back( std::make_pair(knob, marksProjectModified) );

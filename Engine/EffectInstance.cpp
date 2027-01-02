@@ -3277,7 +3277,8 @@ EffectInstance::openImageFileKnob()
 
 void
 EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob,
-                                                     bool marksProjectModified)
+                                                     bool marksProjectModified,
+                                                     bool hasNewValues)
 {
     //We changed, abort any ongoing current render to refresh them with a newer version (not the renders to disk: their
     //next frames use the new value)
@@ -3292,6 +3293,10 @@ EffectInstance::onSignificantEvaluateAboutToBeCalled(KnobI* knob,
 
     if ( isMT && ( !knob || knob->getEvaluateOnChange() ) && marksProjectModified ) {
         getApp()->triggerAutoSave();
+    }
+    if (isMT && hasNewValues) {
+        // before the plug-in is told of the change: a message that it sets then stays
+        node->clearErrorOfRenderToDisk(false);
     }
 
 

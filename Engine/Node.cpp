@@ -5311,7 +5311,7 @@ Node::makePreviewImage(SequenceTime time,
     assert(rootNode);
     U64 nodeHash = rootNode->getHashValue();
 
-    effect->clearPersistentMessage(false);
+    rootNode->clearMessageBeforePreview();
 
     RenderingFlagSetter flagIsRendering(rootNode);
 
@@ -5923,6 +5923,46 @@ void
 Node::setPersistentMessage(MessageTypeEnum type,
                            const std::string & content)
 {
+    setPersistentMessageFrom(getMessageOrigin(), type, content);
+}
+
+Node::MessageOriginEnum
+Node::getMessageOrigin() const
+{
+    // a decoder or encoder has no render args in an action before its render (e.g. the region of definition): those of its
+    // Read or Write node
+    const NodePtr container = getIOContainer();
+    const EffectInstancePtr effects[2] = { _imp->effect, container ? container->getEffectInstance() : EffectInstancePtr() };
+    const bool isMainThread = QThread::currentThread() == qApp->thread();
+
+    for (const EffectInstancePtr& effect : effects) {
+        const ParallelRenderArgsPtr args = effect ? effect->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();
+        if (!args) {
+            continue;
+        }
+        // as EffectInstance::onKnobValueChanged_public() sets them (a tracker's are on another thread)
+        if ( isMainThread && args->isAnalysis && args->treeRoot && ( (args->treeRoot.get() == this) || (args->treeRoot == container) ) ) {
+            return eMessageOriginParamChange;
+        }
+        // (a playback is sequential too)
+        const bool isPlayback = args->treeRoot && args->treeRoot->isEffectViewer();
+
+        return (args->isSequentialRender && !isPlayback) ? eMessageOriginRenderToDisk : eMessageOriginShown;
+    }
+    // The start and the end of the render of a movie. Natron may set an error there itself (an unlicensed plug-in), and the
+    // next render only clears an error of this origin.
+    if (!isMainThread && _imp->effect && _imp->effect->isDiskRenderInProgress()) {
+        return eMessageOriginRenderToDisk;
+    }
+
+    return eMessageOriginShown;
+}
+
+void
+Node::setPersistentMessageFrom(MessageOriginEnum origin,
+                               MessageTypeEnum type,
+                               const std::string & content)
+{
     if ( (!_imp->nodeCreated && _imp->wasCreatedSilently) || _imp->isDetachedFromIOContainer() ) {
         std::cerr << getScriptName_mt_safe() << " message: " << content << std::endl;
         return;
@@ -5932,7 +5972,7 @@ Node::setPersistentMessage(MessageTypeEnum type,
         //if the message is just an information, display a popup instead.
         NodePtr ioContainer = getIOContainer();
         if (ioContainer) {
-            ioContainer->setPersistentMessage(type, content);
+            ioContainer->setPersistentMessageFrom(origin, type, content);
 
             return;
         }
@@ -5940,7 +5980,7 @@ Node::setPersistentMessage(MessageTypeEnum type,
         if ( !isPartOfProject() && getGroup() ) {
             NodeGroup* isGroup = dynamic_cast<NodeGroup*>( getGroup().get() );
             if (isGroup) {
-                isGroup->setPersistentMessage(type, content);
+                isGroup->getNode()->setPersistentMessageFrom(origin, type, content);
             }
         }
 
@@ -5953,9 +5993,19 @@ Node::setPersistentMessage(MessageTypeEnum type,
         {
             QMutexLocker k(&_imp->persistentMessageMutex);
             QString mess = QString::fromUtf8( content.c_str() );
+            const bool keepsError = _imp->hasErrorOfRenderToDisk();
             if (mess == _imp->persistentMessage) {
+                if (!keepsError) {
+                    _imp->persistentMessageOrigin = origin;
+                }
+
                 return;
             }
+            const bool isErrorOfRenderToDisk = (origin == eMessageOriginRenderToDisk) && (type == eMessageTypeError);
+            if ( keepsError && !isErrorOfRenderToDisk && (origin != eMessageOriginParamChange) ) {
+                return;
+            }
+            _imp->persistentMessageOrigin = origin;
             _imp->persistentMessageType = (int)type;
             _imp->persistentMessage = mess;
             _imp->persistentMessageStamp = nextPersistentMessageStamp();
@@ -5984,13 +6034,13 @@ Node::hasPersistentMessage() const
     if ( _imp->isDetachedFromIOContainer() ) {
         return false;
     }
-    NodePtr ioContainer = getIOContainer();
-    if (ioContainer) {
-        return ioContainer->hasPersistentMessage();
-    }
-    QMutexLocker k(&_imp->persistentMessageMutex);
+    const bool isRenderToDisk = getMessageOrigin() == eMessageOriginRenderToDisk;
+    const NodePtr ioContainer = getIOContainer();
+    const Implementation& holder = ioContainer ? *ioContainer->_imp : *_imp;
+    QMutexLocker k(&holder.persistentMessageMutex);
+    const bool hasMessage = isRenderToDisk ? holder.hasErrorOfRenderToDisk() : !holder.persistentMessage.isEmpty();
 
-    return !_imp->persistentMessage.isEmpty() || !_imp->pluginUnavailableMessage.isEmpty();
+    return hasMessage || !holder.pluginUnavailableMessage.isEmpty();
 }
 
 U64
@@ -6059,12 +6109,12 @@ Node::getPersistentMessage(QString* message,
 }
 
 void
-Node::clearPersistentMessageUpstream()
+Node::clearPersistentMessageUpstream(ClearedMessageEnum which)
 {
     std::unordered_set<const Node*> visited;
 
-    visitNodesDepthFirst( this, visited, [](Node * node) {
-        node->clearPersistentMessageInternal();
+    visitNodesDepthFirst( this, visited, [which](Node * node) {
+        node->clearPersistentMessageInternal(which);
         NodesList inputs;
         int nInputs = node->getNInputs();
         ///No need to lock, guiInputs is only written to by the main-thread
@@ -6080,21 +6130,30 @@ Node::clearPersistentMessageUpstream()
 }
 
 void
-Node::clearPersistentMessageInternal()
+Node::clearPersistentMessageInternal(ClearedMessageEnum which)
 {
     if ( _imp->isDetachedFromIOContainer() ) {
         return; // the message of the Read or Write node may be its new decoder's or encoder's
     }
     NodePtr ioContainer = getIOContainer();
     if (ioContainer) {
-        ioContainer->clearPersistentMessageInternal();
+        ioContainer->clearPersistentMessageInternal(which);
 
         return;
+    }
+    if ( (which != eClearedMessageOther) && !isPartOfProject() ) {
+        // the group of a hidden node has its error too (setPersistentMessageFrom())
+        const NodeGroup* const group = dynamic_cast<NodeGroup*>( getGroup().get() );
+        if (group) {
+            group->getNode()->clearPersistentMessageInternal(eClearedMessageErrorOfRenderToDisk);
+        }
     }
     bool changed;
     {
         QMutexLocker k(&_imp->persistentMessageMutex);
-        changed = !_imp->persistentMessage.isEmpty();
+        changed = !_imp->persistentMessage.isEmpty() &&
+                  ( (which == eClearedMessageAny) ||
+                    ( _imp->hasErrorOfRenderToDisk() == (which == eClearedMessageErrorOfRenderToDisk) ) );
         if (changed) {
             _imp->persistentMessage.clear();
         }
@@ -6117,10 +6176,35 @@ Node::clearPersistentMessage(bool recurse)
         return;
     }
     if (recurse) {
-        clearPersistentMessageUpstream();
+        clearPersistentMessageUpstream(eClearedMessageAny);
     } else {
-        clearPersistentMessageInternal();
+        clearPersistentMessageInternal(eClearedMessageAny);
     }
+}
+
+void
+Node::clearErrorOfRenderToDisk(bool recurse)
+{
+    if (recurse) {
+        clearPersistentMessageUpstream(eClearedMessageErrorOfRenderToDisk);
+    } else {
+        clearPersistentMessageInternal(eClearedMessageErrorOfRenderToDisk);
+    }
+}
+
+void
+Node::clearMessageOfPlugin()
+{
+    const AppInstancePtr app = getApp();
+    if ( app && !app->isBackground() ) {
+        clearPersistentMessageInternal(getMessageOrigin() == eMessageOriginParamChange ? eClearedMessageAny : eClearedMessageOther);
+    }
+}
+
+void
+Node::clearMessageBeforePreview()
+{
+    clearPersistentMessageInternal(eClearedMessageOther);
 }
 
 void

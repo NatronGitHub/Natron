@@ -563,9 +563,12 @@ void
 KnobGuiChoice::setReadOnly(bool readOnly,
                            int dimension)
 {
+    KnobChoicePtr knob = _knob.lock();
+
     for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
         if ( (dimension == -1) || (dimension == i) ) {
-            _comboBoxes[i]->setEnabled_natron(!readOnly);
+            // not editable under an expression
+            _comboBoxes[i]->setEnabled_natron( !readOnly && knob && knob->getExpression(i).empty() );
         }
     }
 }

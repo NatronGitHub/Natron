@@ -255,7 +255,7 @@ Code (plug-ins)
     `Reference host: its features, not its bugs`_) get no GPU path: they
     render on the CPU.
 
-  The plan for the GPU renders is in :ref:`maint-gpu-plugins`. *Why: the
+  The GPU renders are described in :ref:`maint-gpu-plugins`. *Why: the
   few-ulp rule covers changes to one path, not a second one; a GPU path
   often sums in float where its CPU path sums in double, and a render that
   changed from run to run couldn't be tested.*

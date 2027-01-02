@@ -2986,11 +2986,11 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                 // without OpenGL, whatever the action returned (the plug-in rendered with a black input)
                 setThreadLocalGPUInputFailed();
             } else if (stat == kOfxStatOK) {
-                // NATRON_GPU_RENDER_LOG=1 or NATRON_OPENGL_RENDER_LOG=1: a line per OpenGL render action, to check that a
-                // render used OpenGL (e.g. NatronRenderer on Natron-Tests' GPU projects)
-                logGPURender( GPUApi::OpenGL, getScriptName_mt_safe(), args.time, glScope->session().context().info().renderer );
                 try {
                     glScope->session().readOutput();
+                    // NATRON_GPU_RENDER_LOG=1 or NATRON_OPENGL_RENDER_LOG=1: a line per OpenGL render action, to check
+                    // that a render used OpenGL (e.g. NatronRenderer on Natron-Tests' GPU projects)
+                    logGPURender( GPUApi::OpenGL, getScriptName_mt_safe(), args.time, glScope->session().context().info().renderer );
                 } catch (const std::exception& e) {
                     qDebug() << getScriptName_mt_safe().c_str() << "OpenGL render:" << e.what() << "- rendering on the CPU";
                     stat = kOfxStatErrMemory;

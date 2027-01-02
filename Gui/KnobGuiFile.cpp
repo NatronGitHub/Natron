@@ -407,7 +407,8 @@ KnobGuiFile::_show()
 void
 KnobGuiFile::setEnabled()
 {
-    bool enabled = getKnob()->isEnabled(0);
+    // not editable under an expression
+    const bool enabled = getKnob()->isEnabled(0) && getKnob()->getExpression(0).empty();
 
     _openFileButton->setEnabled(enabled);
     _lineEdit->setReadOnly_NoFocusRect(!enabled);
@@ -419,8 +420,12 @@ void
 KnobGuiFile::setReadOnly(bool readOnly,
                          int /*dimension*/)
 {
-    _openFileButton->setEnabled(!readOnly);
-    _lineEdit->setReadOnly_NoFocusRect(readOnly);
+    if (readOnly) {
+        _openFileButton->setEnabled(false);
+        _lineEdit->setReadOnly_NoFocusRect(true);
+    } else {
+        setEnabled(); // not under an expression
+    }
 }
 
 void
@@ -507,17 +512,15 @@ KnobGuiFile::reflectAnimationLevel(int /*dimension*/,
 
 void
 KnobGuiFile::reflectExpressionState(int /*dimension*/,
-                                    bool hasExpr)
+                                    bool /*hasExpr*/)
 {
     KnobFilePtr knob = _knob.lock();
     if (!knob) {
         return;
     }
-    bool isEnabled = knob->isEnabled(0);
 
     _lineEdit->setAnimation(3);
-    _lineEdit->setReadOnly_NoFocusRect(hasExpr || !isEnabled);
-    _openFileButton->setEnabled(!hasExpr || isEnabled);
+    setEnabled();
 }
 
 void
@@ -715,7 +718,8 @@ KnobGuiOutputFile::_show()
 void
 KnobGuiOutputFile::setEnabled()
 {
-    bool enabled = getKnob()->isEnabled(0);
+    // not editable under an expression
+    const bool enabled = getKnob()->isEnabled(0) && getKnob()->getExpression(0).empty();
 
     _openFileButton->setEnabled(enabled);
     _lineEdit->setReadOnly_NoFocusRect(!enabled);
@@ -727,8 +731,12 @@ void
 KnobGuiOutputFile::setReadOnly(bool readOnly,
                                int /*dimension*/)
 {
-    _openFileButton->setEnabled(!readOnly);
-    _lineEdit->setReadOnly_NoFocusRect(readOnly);
+    if (readOnly) {
+        _openFileButton->setEnabled(false);
+        _lineEdit->setReadOnly_NoFocusRect(true);
+    } else {
+        setEnabled(); // not under an expression
+    }
 }
 
 void
@@ -808,17 +816,15 @@ KnobGuiOutputFile::onSimplifyTriggered()
 
 void
 KnobGuiOutputFile::reflectExpressionState(int /*dimension*/,
-                                          bool hasExpr)
+                                          bool /*hasExpr*/)
 {
     KnobOutputFilePtr knob = _knob.lock();
     if (!knob) {
         return;
     }
-    bool isEnabled = knob->isEnabled(0);
 
     _lineEdit->setAnimation(3);
-    _lineEdit->setReadOnly_NoFocusRect(hasExpr || !isEnabled);
-    _openFileButton->setEnabled(!hasExpr || isEnabled);
+    setEnabled();
 }
 
 void
@@ -1082,7 +1088,8 @@ KnobGuiPath::setEnabled()
     if ( knob->isMultiPath() ) {
         KnobGuiTable::setEnabled();
     } else {
-        bool enabled = getKnob()->isEnabled(0);
+        // not editable under an expression
+        const bool enabled = knob->isEnabled(0) && knob->getExpression(0).empty();
         _lineEdit->setReadOnly_NoFocusRect(!enabled);
         // a linked path is drawn readable, in italic (a link disables the dimension)
         _lineEdit->setLinked( getKnob()->isSlave(0) );
@@ -1100,9 +1107,11 @@ KnobGuiPath::setReadOnly(bool readOnly,
     }
     if ( knob->isMultiPath() ) {
         KnobGuiTable::setReadOnly(readOnly, dimension);
+    } else if (readOnly) {
+        _lineEdit->setReadOnly_NoFocusRect(true);
+        _openFileButton->setEnabled(false);
     } else {
-        _lineEdit->setReadOnly_NoFocusRect(readOnly);
-        _openFileButton->setEnabled(!readOnly);
+        setEnabled(); // not under an expression
     }
 }
 
@@ -1200,16 +1209,14 @@ KnobGuiPath::reflectAnimationLevel(int /*dimension*/,
 
 void
 KnobGuiPath::reflectExpressionState(int /*dimension*/,
-                                    bool hasExpr)
+                                    bool /*hasExpr*/)
 {
     KnobPathPtr knob = _knob.lock();
 
     if ( !knob->isMultiPath() ) {
-        bool isEnabled = knob->isEnabled(0);
         _lineEdit->setAnimation(3);
-        _lineEdit->setReadOnly_NoFocusRect(hasExpr || !isEnabled);
-        _openFileButton->setEnabled(!hasExpr || isEnabled);
     }
+    setEnabled();
 }
 
 void

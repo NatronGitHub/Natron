@@ -2022,6 +2022,7 @@ Node::onInputChanged(int inputNb,
          * above): the tree is refreshed once complete, as in endInputEdition().
          */
         if ( !getApp()->isCreatingNodeTree() ) {
+            clearErrorOfRenderToDisk(false);
             markAllInputRelatedDataDirty();
             InputRelatedDataRefresh refresh;
             refreshInputRelatedDataInternal(refresh);

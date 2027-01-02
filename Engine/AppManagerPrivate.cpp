@@ -1110,7 +1110,7 @@ AppManagerPrivate::probeOpenGLRendering()
     // the renderers without OpenGL 2.0, framebuffer objects or float textures are not listed
     // (OpenGL's backend of the GPU APIs, GPURender.h, on the pool)
     gpuBackends[static_cast<int>(GPUApi::OpenGL)].reset( new OpenGLBackend( renderingContextPool.get() ) );
-    const bool ok = gpuBackends[static_cast<int>(GPUApi::OpenGL)]->probe(&error);
+    const bool ok = probeGPUApi(*gpuBackends[static_cast<int>(GPUApi::OpenGL)], &error);
     QMutexLocker k(&openGLFunctionsMutex);
     OpenGLRequirementsData& renderingReq = glRequirements[eOpenGLRequirementsTypeRendering];
     renderingReq.hasRequirements = ok;
@@ -1120,7 +1120,6 @@ AppManagerPrivate::probeOpenGLRendering()
         // The reason names the requirements that the renderers don't meet.
         renderingReq.error = error.empty() ? tr("No usable OpenGL renderer was found.") :
                              tr("No usable OpenGL renderer: %1.").arg( QString::fromUtf8( error.c_str() ) );
-        qDebug() << "OpenGL rendering is disabled:" << renderingReq.error;
     }
 }
 
@@ -1135,10 +1134,7 @@ AppManagerPrivate::probeGPUApis()
         if (!backend) {
             continue; // not in this build, or not on this OS
         }
-        std::string why;
-        if ( !backend->probe(&why) ) {
-            qDebug() << gpuApiName(api) << "rendering is disabled:" << why.c_str();
-        }
+        probeGPUApi(*backend, nullptr);
         gpuBackends[static_cast<int>(api)] = std::move(backend);
     }
 }

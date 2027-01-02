@@ -518,12 +518,14 @@ KnobGuiTable::_show()
 void
 KnobGuiTable::setEnabled()
 {
-    bool enabled = getKnob()->isEnabled(0);
+    // not editable under an expression
+    const bool enabled = getKnob()->isEnabled(0) && getKnob()->getExpression(0).empty();
 
     if (_imp->table) {
         _imp->table->setEnabled(enabled);
         _imp->addPathButton->setEnabled(enabled);
         _imp->removePathButton->setEnabled(enabled);
+        _imp->editPathButton->setEnabled(enabled);
     }
 }
 
@@ -531,11 +533,21 @@ void
 KnobGuiTable::setReadOnly(bool readOnly,
                           int /*dimension*/)
 {
-    if (_imp->table) {
-        _imp->table->setEnabled(!readOnly);
-        _imp->addPathButton->setEnabled(!readOnly);
-        _imp->removePathButton->setEnabled(!readOnly);
+    if (!readOnly) {
+        setEnabled(); // not under an expression
+    } else if (_imp->table) {
+        _imp->table->setEnabled(false);
+        _imp->addPathButton->setEnabled(false);
+        _imp->removePathButton->setEnabled(false);
+        _imp->editPathButton->setEnabled(false);
     }
+}
+
+void
+KnobGuiTable::reflectExpressionState(int /*dimension*/,
+                                     bool /*hasExpr*/)
+{
+    setEnabled();
 }
 
 void

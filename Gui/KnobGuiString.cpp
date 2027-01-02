@@ -1343,6 +1343,16 @@ KnobGuiString::_show()
 }
 
 void
+KnobGuiString::setTextEditReadOnly(bool readOnly)
+{
+    _textEdit->setReadOnlyNatron(readOnly);
+    if (_richTextOptions) {
+        // the font, its size, its style and its colour are in the value too
+        _richTextOptions->setEnabled(!readOnly);
+    }
+}
+
+void
 KnobGuiString::setEnabled()
 {
     KnobStringPtr knob = _knob.lock();
@@ -1355,7 +1365,7 @@ KnobGuiString::setEnabled()
         //_textEdit->setEnabled(b);
         //_textEdit->setReadOnly(!b);
         if ( !knob->isCustomHTMLText() ) {
-            _textEdit->setReadOnlyNatron(!b);
+            setTextEditReadOnly(!b);
             _textEdit->setLinked(linked);
         }
     } else if ( knob->isLabel() ) {
@@ -1414,13 +1424,15 @@ KnobGuiString::setReadOnly(bool readOnly,
     if (!knob) {
         return;
     }
+    // not editable under an expression
+    const bool editable = !readOnly && knob->getExpression(0).empty();
     if (_textEdit) {
         if ( !knob->isCustomHTMLText() ) {
-            _textEdit->setReadOnlyNatron(readOnly);
+            setTextEditReadOnly(!editable);
         }
     } else if (_lineEdit) {
         if ( !knob->isCustomKnob() ) {
-            _lineEdit->setReadOnly_NoFocusRect(readOnly);
+            _lineEdit->setReadOnly_NoFocusRect(!editable);
         }
     }
 }
@@ -1454,7 +1466,7 @@ KnobGuiString::reflectExpressionState(int /*dimension*/,
     if (_textEdit) {
         _textEdit->setAnimation(3);
         if ( !knob->isCustomHTMLText() ) {
-            _textEdit->setReadOnlyNatron(hasExpr || !isEnabled);
+            setTextEditReadOnly(hasExpr || !isEnabled);
         }
     } else if (_lineEdit) {
         _lineEdit->setAnimation(3);
