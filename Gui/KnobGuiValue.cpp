@@ -1154,7 +1154,6 @@ void
 KnobGuiValue::setEnabled()
 {
     KnobIPtr knob = _imp->getKnob();
-    bool enabled0 = knob->isEnabled(0)  && !knob->isSlave(0) && knob->getExpression(0).empty();
 
     for (std::size_t i = 0; i < _imp->spinBoxes.size(); ++i) {
         bool b = knob->isEnabled(i) && !knob->isSlave(i);
@@ -1165,11 +1164,30 @@ KnobGuiValue::setEnabled()
             _imp->spinBoxes[i].second->setReadOnly(!b);
         }
     }
-    if (_imp->slider) {
-        _imp->slider->setReadOnly( !enabled0 );
+    setWholeValueWidgetsReadOnly( !isWholeValueEditable() );
+}
+
+bool
+KnobGuiValue::isWholeValueEditable() const
+{
+    KnobIPtr knob = _imp->getKnob();
+
+    for (int i = 0; i < knob->getDimension(); ++i) {
+        if ( knob->isSlave(i) || !knob->getExpression(i).empty() ) {
+            return false;
+        }
     }
 
-    setEnabledExtraGui(enabled0);
+    return knob->isEnabled(0);
+}
+
+void
+KnobGuiValue::setWholeValueWidgetsReadOnly(bool readOnly)
+{
+    if (_imp->slider) {
+        _imp->slider->setReadOnly(readOnly);
+    }
+    setEnabledExtraGui(!readOnly);
 }
 
 void
@@ -1178,8 +1196,8 @@ KnobGuiValue::setReadOnly(bool readOnly,
 {
     assert( dimension < (int)_imp->spinBoxes.size() );
     _imp->spinBoxes[dimension].first->setReadOnly_NoFocusRect(readOnly);
-    if ( _imp->slider && (dimension == 0) ) {
-        _imp->slider->setReadOnly(readOnly);
+    if (dimension == 0) {
+        setWholeValueWidgetsReadOnly( readOnly || !isWholeValueEditable() );
     }
 }
 
@@ -1206,19 +1224,13 @@ KnobGuiValue::reflectExpressionState(int dimension,
     if (hasExpr) {
         _imp->spinBoxes[dimension].first->setAnimation(3);
         //_spinBoxes[dimension].first->setReadOnly_NoFocusRect(true);
-        if (_imp->slider) {
-            _imp->slider->setReadOnly(true);
-        }
     } else {
         AnimationLevelEnum lvl = knob->getAnimationLevel(dimension);
         _imp->spinBoxes[dimension].first->setAnimation( (int)lvl );
         bool isEnabled = knob->isEnabled(dimension);
         _imp->spinBoxes[dimension].first->setReadOnly_NoFocusRect(!isEnabled);
-        if (_imp->slider) {
-            bool isEnabled0 = knob->isEnabled(0);
-            _imp->slider->setReadOnly(!isEnabled0);
-        }
     }
+    setWholeValueWidgetsReadOnly( !isWholeValueEditable() );
 }
 
 void

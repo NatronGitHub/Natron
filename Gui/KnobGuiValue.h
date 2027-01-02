@@ -155,6 +155,12 @@ private:
 
     void sliderEditingEnd(double d);
 
+    /// whether the widgets that set every dimension at once (the slider, the colour wheel and the colour picker) may edit
+    /// the parameter: not when one is linked or controlled by an expression (a number field then edits the expression)
+    bool isWholeValueEditable() const;
+
+    void setWholeValueWidgetsReadOnly(bool readOnly);
+
     virtual void createWidget(QHBoxLayout* layout) OVERRIDE FINAL;
 
     void setMaximum(int);
