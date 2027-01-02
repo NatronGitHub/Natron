@@ -495,13 +495,15 @@ a frame render of a render thread on that device ends with a free context and de
 (``OpenGLRenderScope``): it attaches the instance
 (``kOfxActionOpenGLContextAttached``), uploads the inputs in
 ``clipLoadTexture``, renders into an output texture and reads it back into the
-output image. Images between nodes are always in RAM (OpenGL renders are still
-not cached, as before). Natron sets the projection of the render window after
+output image. Between two connected nodes that render with OpenGL, the image
+stays in its texture instead: see :ref:`maint-gpu-chains`. OpenGL renders are
+still not cached. Natron sets the projection of the render window after
 ``setOutput()``, which third-party plug-ins expect.
 ``NATRON_OPENGL_RENDER_LOG=1`` (or ``NATRON_GPU_RENDER_LOG=1``, for every
 GPU API) prints a line per OpenGL render action
 ("OpenGL render: <node> frame <t> (<renderer>)"), e.g. to check that
-NatronRenderer rendered a GPU project with OpenGL.
+NatronRenderer rendered a GPU project with OpenGL, and the images that the
+action copied to the GPU and back ("GPU transfers: ...").
 
 **Texture reuse.** Each context keeps the textures of its finished renders
 for the next ones (HostSupport's texture pool: the output's, and the inputs'
@@ -678,8 +680,9 @@ with one mechanism for all of them:
   the host's output image, gives the plug-in the API's images in
   ``clipGetImage`` (``OfxClipInstance``, also on the threads of the
   multi-thread suite, where ``SpawnedThreadEffect_RAII`` opens the session's
-  scope), and copies the render window back after the action. Images between
-  nodes, and between APIs, are in RAM, and a GPU render isn't cached.
+  scope), and copies the render window back after the action. With
+  these APIs, images between nodes are in RAM (not with OpenGL, see
+  :ref:`maint-gpu-chains`), and a GPU render isn't cached.
   HostSupport's ``Device`` of each device keeps the device memory of the
   finished sessions for the next ones (its buffer pool, at most 512 MiB and
   64 idle buffers per ``Device`` by default, ``Hooks::bufferPoolBytes``; for
@@ -824,8 +827,9 @@ machine's CUDA driver.
 GPU only between GPU nodes
 --------------------------
 
-The images between two nodes are in RAM, so a GPU render costs the copies of its
-inputs to the GPU and of its output back. For a merge, a crop or a grade, that is
+The images between two nodes are in RAM, except between two nodes that render with
+OpenGL (:ref:`maint-gpu-chains`), so a GPU render costs the copies of its inputs to
+the GPU and of its output back. For a merge, a crop or a grade, that is
 more than the whole render on the CPU. Even when images stay on the GPU between two
 GPU nodes, such an effect is only worth rendering there if its neighbours do:
 elsewhere it adds copies. Only the plug-in knows that it is such an effect, and only
@@ -889,16 +893,16 @@ settings and the devices, never from the cache or from timings:
   first view instead;
 - a node asked at another time than its reader's renders on the CPU, to be cached, and
   counts as a CPU node, unless it can't render there;
-- a node with the property that several nodes read renders on the CPU too, to be cached,
-  also when they read it through a Dot or a disabled node;
+- a node that the rule applies to and that several nodes read renders on the CPU too, to be
+  cached, also when they read it through a Dot or a disabled node;
 - when a GPU render fails, this node renders again with the next API that satisfies the
   rule, or on the CPU, and the answers of the others don't change;
 - an image larger than the OpenGL textures, several output planes, a device lost in this
   frame, or a plug-in that refuses a frame in its render action are found in the render: a
   neighbour that the passes took for a GPU node then renders on the CPU. The image is
   right, with more copies;
-- a GPU node *without* the property that several nodes read through a Dot or a disabled
-  node still renders on the GPU, once per reader: the number of visits that
+- a GPU node that the rule doesn't apply to (without the property, or with its own GPU API
+  order) and that several nodes read through a Dot or a disabled node still renders on the GPU, once per reader: the number of visits that
   ``renderRoI()`` checks stops at the Dot.
 
 The engine depends on the root of the render: a node may render on the CPU when the

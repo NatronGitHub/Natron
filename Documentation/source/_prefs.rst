@@ -78,7 +78,7 @@ Rendering
 
 **Convert NaN values**
 
-When activated, any pixel that is a Not-a-Number will be converted to 1 to avoid potential crashes from downstream nodes. These values can be produced by faulty plug-ins when they use wrong arithmetic such as division by zero. Disabling this option will keep the NaN(s) in the buffers: this may lead to an undefined behavior.
+When activated, any pixel that is a Not-a-Number will be converted to 1 to avoid potential crashes from downstream nodes. These values can be produced by faulty plug-ins when they use wrong arithmetic such as division by zero. Between nodes that render with OpenGL, the conversion is done when the image is copied to RAM, after the last of them. Disabling this option will keep the NaN(s) in the buffers: this may lead to an undefined behavior.
 
 **Copy input image before rendering any plug-in**
 

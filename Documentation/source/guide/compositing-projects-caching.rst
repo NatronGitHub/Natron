@@ -312,7 +312,15 @@ Keeping a large script fast
   **Settings** tab of the project settings. Each can enable it, disable it,
   or disable it only when rendering with NatronRenderer. The GPU API is chosen
   by the :ref:`GPU API order <gpu-api-order>`. It only helps with
-  the plug-ins that support it. Natron keeps up to 512 MiB of memory on each
+  the plug-ins that support it. Between two nodes that both render
+  with OpenGL, the image stays on the GPU, also through the Dots, the disabled
+  nodes and the nodes that change nothing between them. It is copied to RAM,
+  which takes time, when the next node renders on the CPU or with another GPU
+  API, and when the next node uses a mask, **Mix** or the channel boxes that
+  Natron adds to it. A node that several nodes read, or whose **Force
+  caching** is on, renders on the CPU, unless its plug-in can't. So to keep a
+  long chain fast, don't put a node that renders on the CPU between nodes that
+  render with OpenGL. With Metal, CUDA and OpenCL, the image is copied after each node. Natron keeps up to 512 MiB of memory on each
   GPU that rendered, between renders, so that the next renders don't
   allocate it again (with OpenGL, after **No. of OpenGL Contexts** is raised
   in the Preferences, less than three times that, until Natron restarts).

@@ -9,9 +9,9 @@ on macOS, from one kernel source that SupportExt's GPU layer compiles for every
 API, in the way Blender Cycles builds its kernels. The other heavy gathers
 (filters in which each output pixel reads many input pixels), then ZDefocus,
 are still to be ported, and no plug-in of ours uses CUDA yet, although
-SupportExt can. Natron copies every GPU node's images to RAM and back, which
-caps the gains; Natron is to keep images on the GPU between consecutive GPU
-nodes instead.
+SupportExt can. Natron keeps the image on the GPU between two consecutive
+OpenGL nodes. It still copies the images of every other GPU node to RAM and
+back, which caps the gains; the other GPU APIs are to follow.
 
 Before the ports, the CPU renders of the heavy plug-ins were timed at the
 settings of the two real projects of `Natron-Tests
@@ -527,10 +527,10 @@ These steps are left:
   on the CPU. *Two to three weeks.*
 - **S7, CUDA in the plug-ins.** The backend is in SupportExt (see `How the
   kernels are built`_). *One to two weeks for the rest.*
-- **S8, images on the GPU between GPU nodes, in Natron.** The host change
-  decided in :ref:`maint-gpu-plugins-host`, within a frame first. *It raises
-  the gains of every port and makes the point operations worth porting; three
-  to five weeks for the version within a frame.*
+- **S8, images on the GPU between GPU nodes, in Natron.** Done within a
+  frame for OpenGL (see :ref:`maint-gpu-chains`); left: CUDA, Metal and OpenCL,
+  which the ports use, and a node with several consumers. *It raises the gains
+  of every port and makes the point operations worth porting.*
 - **S9, HIP and oneAPI**, a later option: only if a measurement on an AMD or
   Intel GPU shows OpenCL markedly slower than HIP or SYCL on the same GPU, and
   then once Natron has the extension. SupportExt's backends for them work
@@ -538,8 +538,8 @@ These steps are left:
 - **S10, OpenGL**, low priority: at most the simplest gathers, for Natron
   2.5 and OpenGL-only setups, and only if users ask for it.
 - **S11, the point operations**, last: Merge, Grade, ColorCorrect and the
-  like gain little or nothing while Natron copies images to RAM between nodes,
-  but are cheap to port, and become worth it with S8.
+  like gain little or nothing while Natron copies the images of their GPU API
+  to RAM between nodes, but are cheap to port, and become worth it with S8.
 
 Every GPU path is declared by default. Two switches turn them off for bug
 reports and comparisons: the host's own preference where it has one (Natron
@@ -615,11 +615,12 @@ ported plug-in offers its GPU API for every instance whose settings have a GPU
 path. A plug-in whose CPU render costs less than the copies of a GPU one asks
 instead to render there only between GPU nodes (`Cheap plug-ins: GPU only between
 GPU nodes`_). The timings and the model of `Where the time goes`_ therefore give one
-recommendation per plug-in. Until Natron keeps images on the GPU, small Blurs
+recommendation per plug-in. Until Natron keeps the images of OpenCL, CUDA and
+Metal renders on the GPU, small Blurs
 and plain transforms may render slower on a discrete GPU than on the CPU, since
 GPU renders are on by default; the table below says where, and the GPU API
 order of the node (CPU first) turns the GPU off for such a node. Once Natron
-keeps images on the GPU between nodes (S8, next section), the copies that make
+keeps these images on the GPU between nodes (S8, next section), the copies that make
 the cheap plug-ins lose today mostly go away, and the point operations move from
 "not worth it" to "cheap to add".
 
@@ -719,9 +720,9 @@ and leases a queue only while a GPU render action runs
 Each render with a buffer API is a ``GPURenderSession``. When the plug-in
 fetches an input, the session's ``getImage()`` copies the CPU image to the API,
 and after the action, ``readOutput()`` waits for the queue and copies the
-render window back into the host's output image. Images between nodes, and
-between APIs, are therefore always in RAM: two consecutive GPU nodes each pay
-an upload and a read-back. On Metal, HostSupport's buffers are in shared
+render window back into the host's output image. With these APIs, the images between nodes are therefore always in RAM: two
+consecutive GPU nodes each pay an upload and a read-back. Between two OpenGL
+nodes, the image stays on the GPU (next section). On Metal, HostSupport's buffers are in shared
 storage, so on Apple Silicon the copies stay in the one memory that the CPU
 and the GPU share, but they are copies all the same.
 
@@ -733,35 +734,98 @@ caching is forced, one that the frame visits more than once (several
 consumers), or one fetched at another time than its caller's. Such a node
 renders on the CPU. The visits aren't counted through a Dot or a disabled node:
 a node with several consumers behind one renders on the GPU once for each, unless
-it has ``kNatronOfxImageEffectPropGPUOnlyInChain``. A buffer API also requires a single output plane. Only
+the rule of ``kNatronOfxImageEffectPropGPUOnlyInChain`` applies to it (not when the node
+or its plug-in has its own GPU API order). A buffer API also requires a single output plane. Only
 the frame's thread renders on a GPU, with the whole render window in one
 action, so a GPU render replaces a multithreaded CPU render of the same
 window. Natron provides the OpenCL program suite, and keeps the program
 binaries in a per-user cache.
 
-Decided: images stay on the GPU between GPU nodes
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. _maint-gpu-chains:
+
+Images that stay on the GPU between two nodes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The copies are what makes the point operations, the small blurs and the
 plain transforms worthless on a discrete GPU, and they cap the gains of every
-other port. Natron is therefore to keep images on the GPU between
-consecutive GPU nodes, for every GPU API, OpenGL included: when the consumer
-of a GPU node renders with the same API on the same device, it gets the
-producer's device image instead of a copy from RAM, and the image is read
-back only when a CPU node, the cache or the Viewer needs it. A plug-in
-receives device memory in ``kOfxImagePropData`` whatever its origin, so
-neither OFX nor the plug-ins change.
+other port. Within a frame, Natron therefore leaves the image on the GPU between two
+connected nodes that render with OpenGL: *n* OpenGL nodes in a row make one
+upload and one read-back. A plug-in gets a texture from ``clipLoadTexture``
+whatever its origin, so neither OFX nor the plug-ins change.
 
-In Natron, this needs a render session that accepts device images as inputs,
-a lifetime for those images tied to the frame's render request, ordering
-between the queues of the producer and the consumer (a nested action gets
-another queue of the same device), a budget of device memory with a
-fall-back to RAM, and a rule for a node with several consumers, which today
-renders on the CPU because a GPU render isn't cached. The open design points
-are:
+**How it works** (``Engine/GPUChain.h``). The node that reads an image (the
+consumer) says in ``RenderRoIArgs::gpuTarget`` which GPU API it renders with.
+``renderRoI()`` of the node that makes it (the producer) then decides, when it
+allocates its output, whether to keep it on the GPU: the output is an
+``Image`` without pixels in RAM (``Image::isRAMValid()`` is false), which
+holds HostSupport's image of the texture. The texture belongs to one OpenGL
+context, and no thread holds a context between two renders, so the next OpenGL
+render of the frame asks for that context by name and waits until it is free
+(``GPUContextPool::acquireContext()``). Whatever needs the pixels in RAM
+later, such as a plug-in that calls ``clipGetImage`` in its OpenGL render,
+calls ``OpenGLFrameLease::ensureRAM()``, which copies them then, also in a function
+of the multi-thread suite: those run on the render's thread. The image is
+freed as soon as the consumer has read it, or, if the consumer got a copy of
+its texture (below), when the frame's render ends.
 
-a. **Within a frame only, or also across frames.** Handing images from node
-   to node within a frame is the smaller change. Keeping device images
+**When it goes through RAM.** The producer's image is copied to RAM, as it
+always was, when:
+
+- one of the two nodes renders on the CPU, or with another GPU API. Each node
+  follows its own GPU API order: a chain never changes the API of a node. Dots,
+  disabled nodes and nodes that are identity don't render: the image goes
+  through them on the GPU;
+- the image must be cached: several nodes read it, its caching is forced, or it is
+  read at another time than the frame's. Such a node renders on the CPU,
+  since a GPU render isn't cached, unless its plug-in can't: it then renders with
+  OpenGL once per reader;
+- Natron has work to do on the pixels after a render: the host's mask, mix or
+  channel boxes, or a conversion to other components or to another bit depth;
+- the plug-in renders several planes, or a paint stroke is being drawn;
+- the render may not wait for an OpenGL context: on the main thread (a
+  preview, an analysis);
+- OpenGL can't render one of the two nodes now, so the node renders on the CPU, or
+  with another GPU API, for this frame: no context is free and the render
+  may not wait for one, or the node's OpenGL render needed an input that another thread was
+  using. Waiting for that input with the context held could deadlock. The
+  log says ``OpenGL render not possible (no-context)`` or ``(input-busy)``,
+  not ``failed``;
+- the images already kept on the device take a quarter of its memory (1 GB
+  if the driver doesn't tell how much it has). The textures of an aborted frame count
+  until they are deleted.
+
+NaN values are converted ("Convert NaN values" in the Preferences) when the
+image reaches RAM, at the end of a chain: a node in the chain reads the values
+that the previous one wrote. A plug-in that loads the texture of an input,
+frees it, and loads it again (or fetches it with ``clipGetImage``) in the same
+render gets the right pixels, but the nodes above render twice. Natron then
+remembers it as long as the node exists, and the next renders make a copy of the
+texture on the GPU instead: load each input once.
+
+**How to check it.** With ``NATRON_GPU_RENDER_LOG=1``, Natron prints, next to
+the line of each OpenGL render, the images that were copied:
+
+.. code-block:: text
+
+   GPU transfers: OpenGL Blur1 frame 1 uploads=1 readbacks=0 reused=0 kept=1 copies=0 ...
+   GPU transfers: OpenGL Grade1 frame 1 uploads=0 readbacks=1 reused=1 kept=0 copies=0 ...
+   GPU transfers: total OpenGL frame 1 uploads=1 readbacks=1 reused=1 kept=1 copies=0 ...
+   GPU chain broken: Blur2 -> Grade2 frame 1 reason=host-mask ...
+
+``reused`` counts the inputs that were on the GPU already, ``kept`` the outputs
+that stayed there, and ``copies`` the copies within the GPU. A "late" line is
+an image that was kept, then needed in RAM after all. A "GPU chain broken" line
+says why an image between two nodes that have a GPU render went through RAM,
+with one of the reasons of ``enum class GPUChainBreak``. To compare with the renders
+without the chains, a script can turn the hidden setting ``chainGPURenders``
+off (``natron.getSettings().getParam("chainGPURenders").set(False)``).
+
+**What is left.** CUDA, Metal and OpenCL renders still copy each image
+(the log says ``api-not-chained-yet``): their images aren't tied to a context,
+but the queues of the producer and of the consumer have to be ordered. A node
+with several consumers is to render on the GPU too. The open design points are:
+
+a. **Across frames.** An image only stays on the GPU within a frame. Keeping device images
    across frames, evicted under device memory pressure, would also let the
    nodes that must be cached render on the GPU, and its eviction order meets
    the questions of :ref:`maint-planned-cache-eviction`.
