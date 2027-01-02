@@ -732,8 +732,9 @@ their delivery is dropped: Qt's own record of the pointer, its position and its 
    Return the flags of a plug-in that *Preferences > Plug-ins* edits, for the version that a new node of
    *majorVersion* gets (-1: the highest major version; an offered minor version first), as a dictionary:
    ``version`` (``"major.minor"``), ``activated`` (the *Enabled* column), ``renderScale`` (*R-S*), ``multiThreading``
-   (*M-T*), ``gpu`` (for each GPU API name, e.g. ``"OpenGL"``, whether it is enabled), ``gpuSupported``
-   (for each GPU API name, whether the plug-in supports it) and ``deprecated``.
+   (*M-T*), ``gpuAPIOrder`` (the GPU API order of the plug-in, e.g. ``"OpenCL,CPU,Metal,CUDA,OpenGL"``, ``""`` if it has
+   the one of the *GPU Rendering* page), ``gpuSupported`` (for each GPU API name, e.g. ``"OpenGL"``, whether the plug-in
+   supports it) and ``deprecated``.
 
 .. function:: getUndoStack(target)
 

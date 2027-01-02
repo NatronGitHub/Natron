@@ -23,7 +23,6 @@
 #include <Python.h>
 // ***** END PYTHON BLOCK *****
 
-#include <array>
 #include <vector>
 
 #include "PreferencesPanel.h"
@@ -54,6 +53,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/KnobTypes.h"
 #include "Global/QtCompat.h"
 #include "Engine/GPURender.h"
+#include "Engine/Node.h" // kGPUApiOrderKnobName
 #include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
@@ -65,6 +65,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/Gui.h"
 #include "Gui/LineEdit.h"
 #include "Gui/Label.h"
+#include "Gui/GPUApiOrderEdit.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/Splitter.h"
 #include "Gui/TableModelView.h"
@@ -75,15 +76,12 @@ CLANG_DIAG_ON(uninitialized)
 #define COL_ENABLED COL_VERSION + 1
 #define COL_RS_ENABLED COL_ENABLED + 1
 #define COL_MT_ENABLED COL_RS_ENABLED + 1
-// then one column per GPU API (gpuColumnApis()): OpenGL, and the others that this build has on this OS
-#define COL_GPU_FIRST COL_MT_ENABLED + 1
+#define COL_GPU COL_MT_ENABLED + 1
 
 Q_DECLARE_METATYPE(NATRON_NAMESPACE::Plugin*)
 
-// The data of the plug-in rows of the Plug-ins page: the Plugin* of the row (column COL_PLUGIN_LABEL), and whether
-// a checkbox cell can't be toggled (a GPU API that the plug-in does not support)
+// The data of the plug-in rows of the Plug-ins page: the Plugin* of the row (column COL_PLUGIN_LABEL)
 constexpr int kPluginRole = Qt::UserRole;
-constexpr int kPluginFlagReadOnlyRole = Qt::UserRole + 1;
 
 NATRON_NAMESPACE_ENTER
 
@@ -171,28 +169,12 @@ struct PreferenceTab
     KnobPageGuiWPtr page;
 };
 
-// The GPU APIs that have a column in the Plug-ins page, in their order (GPURender.h): OpenGL always (its column
-// predates the others), the others if this build has them on this OS
-static std::vector<GPUApi>
-gpuColumnApis()
-{
-    std::vector<GPUApi> ret;
-    for (GPUApi api : gpuApis()) {
-        if ( (api == GPUApi::OpenGL) || appPTR->getGPUBackend(api) ) {
-            ret.push_back(api);
-        }
-    }
-
-    return ret;
-}
-
 // The flags of a plug-in that the Plug-ins page edits
 struct PluginFlags
 {
     bool activated = false;
     bool renderScale = false;
     bool multiThreading = false;
-    std::array<bool, kGPUApiCount> gpu = { { false, false, false, false } };
 
     static PluginFlags read(const Plugin& plugin)
     {
@@ -201,9 +183,6 @@ struct PluginFlags
         flags.activated = plugin.isActivated();
         flags.renderScale = plugin.isRenderScaleEnabled();
         flags.multiThreading = plugin.isMultiThreadingEnabled();
-        for (GPUApi api : gpuApis()) {
-            flags.gpu[static_cast<int>(api)] = plugin.isGPUApiEnabled(api);
-        }
 
         return flags;
     }
@@ -213,46 +192,11 @@ struct PluginFlags
         plugin->setActivated(activated);
         plugin->setRenderScaleEnabled(renderScale);
         plugin->setMultiThreadingEnabled(multiThreading);
-        for (GPUApi api : gpuApis()) {
-            plugin->setGPUApiEnabled(api, gpu[static_cast<int>(api)]);
-        }
     }
 };
 
 // The checkbox cells of the Plug-ins page are checkable items, not a widget each: with ~1400 plug-ins, the
-// ~17,000 widgets took ~1.6 s and ~100 MB to create (#2966). This delegate greys out the read-only cells and keeps
-// the mouse and the keyboard (Space) from toggling them.
-class PluginFlagDelegate
-    : public QStyledItemDelegate
-{
-public:
-    explicit PluginFlagDelegate(QObject* parent)
-        : QStyledItemDelegate(parent)
-    {
-    }
-
-protected:
-    virtual void initStyleOption(QStyleOptionViewItem* option,
-                                 const QModelIndex& index) const OVERRIDE FINAL
-    {
-        QStyledItemDelegate::initStyleOption(option, index);
-        if ( index.data(kPluginFlagReadOnlyRole).toBool() ) {
-            option->state &= ~QStyle::State_Enabled;
-        }
-    }
-
-    virtual bool editorEvent(QEvent* event,
-                             QAbstractItemModel* model,
-                             const QStyleOptionViewItem& option,
-                             const QModelIndex& index) OVERRIDE FINAL
-    {
-        if ( index.data(kPluginFlagReadOnlyRole).toBool() ) {
-            return false;
-        }
-
-        return QStyledItemDelegate::editorEvent(event, model, option, index);
-    }
-};
+// ~17,000 widgets took ~1.6 s and ~100 MB to create (#2966).
 
 // A row of the Plug-ins page: a plug-in, with its checkbox cells, or a group (plugin is NULL, no checkboxes)
 struct PluginTreeNode
@@ -495,7 +439,8 @@ public:
     Label* pluginFilterLabel;
     LineEdit* pluginFilterEdit;
     QTreeWidget* pluginsView;
-    std::vector<GPUApi> pluginsViewGPUApis; // the API of each GPU column, from COL_GPU_FIRST
+    Label* pluginGPULabel; // names the plug-in whose GPU API order pluginGPUEdit edits: that of the current row
+    GPUApiOrderEdit* pluginGPUEdit;
     PluginTreeNodeList pluginsList;
     QFrame* shortcutsFrame;
     QVBoxLayout* shortcutsLayout;
@@ -540,7 +485,8 @@ public:
         , pluginFilterLabel(0)
         , pluginFilterEdit(0)
         , pluginsView(0)
-        , pluginsViewGPUApis()
+        , pluginGPULabel(0)
+        , pluginGPUEdit(0)
         , pluginsList()
         , shortcutsFrame(0)
         , shortcutsLayout(0)
@@ -679,10 +625,11 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
     _imp->pluginsView->setAttribute(Qt::WA_MacShowFocusRect, 0);
 
     // Enabled builds the menus at launch; render scale is read when a node is created (EffectInstance); multi-threading
-    // and the GPU switches are read at each render (Node::getCurrentRenderThreadSafety(), Node::getGPUApiLevels())
+    // and the GPU API order are read at each render (Node::getCurrentRenderThreadSafety(), Node::getGPUApiOrder())
     Label* restartWarningLabel = new Label(tr("<i>Enabling or disabling a plug-in requires a restart of %1. Render scale "
                                               "support applies to the nodes created after the change, and the other "
-                                              "switches apply from the next render.</i>").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ), this);
+                                              "settings apply from the next render.</i>").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ), this);
+    restartWarningLabel->setWordWrap(true); // on one line, it makes the page wider than the window
     pluginsFrameLayout->addWidget(restartWarningLabel, pluginsFrameLayout->rowCount(), 0, 1, 2);
 
     _imp->pluginFilterLabel = new Label(tr("Plugin Filter"), this);
@@ -712,13 +659,8 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
     treeHeader->setText( COL_RS_ENABLED, tr("R-S") );
     treeHeader->setToolTip(COL_MT_ENABLED, tr("If unchecked, there can only be a single render issued at a time for a node of this plug-in. This can alter performances a lot."));
     treeHeader->setText( COL_MT_ENABLED, tr("M-T") );
-    _imp->pluginsViewGPUApis = gpuColumnApis();
-    const std::vector<GPUApi>& columnApis = _imp->pluginsViewGPUApis;
-    for (std::size_t i = 0; i < columnApis.size(); ++i) {
-        const QString name = QString::fromUtf8( gpuApiName(columnApis[i]) );
-        treeHeader->setToolTip( (int)(COL_GPU_FIRST + i), tr("If unchecked, %1 rendering is disabled for any node with this plug-in. If the checkbox is disabled, the plug-in does not support %1 rendering").arg(name) );
-        treeHeader->setText( (int)(COL_GPU_FIRST + i), name );
-    }
+    treeHeader->setToolTip(COL_GPU, tr("The GPU APIs that the nodes with this plug-in may render with, in the order in which they are tried: edit it below the list. Empty if the plug-in supports no GPU API."));
+    treeHeader->setText( COL_GPU, tr("GPU APIs") );
     _imp->pluginsView->setHeaderItem(treeHeader);
     // the arrow keys move between the cells, and Space toggles the checkbox of the current one. SingleSelection,
     // although no cell is selectable (their flags have no Qt::ItemIsSelectable, so none is drawn selected):
@@ -727,7 +669,6 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
     // macOS style's is not
     _imp->pluginsView->setSelectionMode(QAbstractItemView::SingleSelection);
     _imp->pluginsView->setSelectionBehavior(QAbstractItemView::SelectItems);
-    _imp->pluginsView->setItemDelegate( new PluginFlagDelegate(_imp->pluginsView) );
     _imp->pluginsView->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     _imp->pluginsView->setSortingEnabled(true);
     const PluginsMap& plugins = appPTR->getPluginsList();
@@ -762,11 +703,6 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
 
             node.item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
             node.item->setData( COL_PLUGIN_LABEL, kPluginRole, QVariant::fromValue(plugin) );
-            for (std::size_t i = 0; i < columnApis.size(); ++i) {
-                if (plugin->getGPUSupport(columnApis[i]) == GPUSupport::None) {
-                    node.item->setData( (int)(COL_GPU_FIRST + i), kPluginFlagReadOnlyRole, true );
-                }
-            }
             _imp->showPluginFlags(node);
 
             _imp->pluginsList.push_back(node);
@@ -774,7 +710,54 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
     }
     // after the rows are made: their checkboxes, set above, are the plug-ins' flags
     QObject::connect( _imp->pluginsView, SIGNAL(itemChanged(QTreeWidgetItem*,int)), this, SLOT(onPluginItemChanged(QTreeWidgetItem*,int)) );
+
+    row = pluginsFrameLayout->rowCount();
+    _imp->pluginGPULabel = new Label(this);
+    _imp->pluginGPULabel->setWordWrap(true);
+    _imp->pluginGPUEdit = new GPUApiOrderEdit(tr("Same as the GPU Rendering page"), this);
+    _imp->pluginGPUEdit->setObjectName( QString::fromUtf8("PreferencesPluginGPUApiOrder") );
+    _imp->pluginGPUEdit->setToolTip( tr("The GPU APIs that the nodes with this plug-in may render with, in the order in which they are tried. "
+                                        "Those below CPU are not used: to avoid a GPU API that has a problem with this plug-in, move it below CPU. "
+                                        "A plug-in that can't render on the CPU also uses those below CPU, after the others.\n"
+                                        "In grey: what the plug-in can't render with on this computer.") );
+    pluginsFrameLayout->addWidget(_imp->pluginGPULabel, row, 0, 1, 1, Qt::AlignTop);
+    pluginsFrameLayout->addWidget(_imp->pluginGPUEdit, row, 1, 1, 1, Qt::AlignLeft);
+    QObject::connect( _imp->pluginsView, SIGNAL(currentItemChanged(QTreeWidgetItem*,QTreeWidgetItem*)), this, SLOT(refreshPluginGPUApiOrder()) );
+    QObject::connect( _imp->pluginGPUEdit, SIGNAL(orderEdited()), this, SLOT(onPluginGPUApiOrderEdited()) );
+    refreshPluginGPUApiOrder();
 } // PreferencesPanel::createPluginsView
+
+// Shows the GPU API order of the plug-in of the current row in the editor below the list
+void
+PreferencesPanel::refreshPluginGPUApiOrder()
+{
+    const QTreeWidgetItem* item = _imp->pluginsView->currentItem();
+    const Plugin* plugin = item ? item->data(COL_PLUGIN_LABEL, kPluginRole).value<Plugin*>() : nullptr;
+    const bool hasOrder = plugin && plugin->declaresAnyGPUApi();
+    _imp->pluginGPUEdit->setEnabled(hasOrder);
+    _imp->pluginGPUEdit->setPlugin( plugin, !plugin || plugin->canRenderOnCPU() );
+    if (!hasOrder) {
+        _imp->pluginGPULabel->setText( plugin ? tr("%1 supports no GPU API").arg( plugin->getLabelWithoutSuffix() ) :
+                                       tr("Select a plug-in to edit its GPU API order") );
+        _imp->pluginGPUEdit->setOrder( std::string(), std::string() );
+
+        return;
+    }
+    const SettingsPtr settings = appPTR->getCurrentSettings();
+    _imp->pluginGPULabel->setText( tr("GPU API order of %1").arg( plugin->getLabelWithoutSuffix() ) );
+    _imp->pluginGPUEdit->setOrder( settings->getPluginGPUApiOrder( plugin->getPluginID().toStdString() ), settings->getGPUApiOrder() );
+}
+
+void
+PreferencesPanel::onPluginGPUApiOrderEdited()
+{
+    const QTreeWidgetItem* item = _imp->pluginsView->currentItem();
+    const Plugin* plugin = item ? item->data(COL_PLUGIN_LABEL, kPluginRole).value<Plugin*>() : nullptr;
+    if (plugin) {
+        // (onSettingChanged() shows it in the list)
+        appPTR->getCurrentSettings()->setPluginGPUApiOrder( plugin->getPluginID().toStdString(), _imp->pluginGPUEdit->getOrder() );
+    }
+}
 
 // Check the checkbox cells of a plug-in row as the plug-in's flags (onPluginItemChanged() then changes nothing)
 void
@@ -786,11 +769,10 @@ PreferencesPanelPrivate::showPluginFlags(const PluginTreeNode& node) const
     item->setCheckState(COL_ENABLED, plugin->isActivated() ? Qt::Checked : Qt::Unchecked);
     item->setCheckState(COL_RS_ENABLED, plugin->isRenderScaleEnabled() ? Qt::Checked : Qt::Unchecked);
     item->setCheckState(COL_MT_ENABLED, plugin->isMultiThreadingEnabled() ? Qt::Checked : Qt::Unchecked);
-    // unchecked if the plug-in can't render with the API
-    for (std::size_t i = 0; i < pluginsViewGPUApis.size(); ++i) {
-        const GPUApi api = pluginsViewGPUApis[i];
-        const bool checked = plugin->isGPUApiEnabled(api) && (plugin->getGPUSupport(api) != GPUSupport::None);
-        item->setCheckState( (int)(COL_GPU_FIRST + i), checked ? Qt::Checked : Qt::Unchecked );
+    if ( plugin->declaresAnyGPUApi() ) {
+        const std::string order = appPTR->getCurrentSettings()->getPluginGPUApiOrder( plugin->getPluginID().toStdString() );
+        item->setText( COL_GPU, order.empty() ? QCoreApplication::translate("PreferencesPanel", "Same as GPU Rendering") :
+                       GPUApiOrderEdit::toText(order, plugin) );
     }
 }
 
@@ -1041,8 +1023,8 @@ PreferencesPanel::onPluginItemChanged(QTreeWidgetItem* item,
     Plugin* plugin = item->data(COL_PLUGIN_LABEL, kPluginRole).value<Plugin*>();
     const QVariant state = item->data(column, Qt::CheckStateRole);
 
-    if ( !plugin || !state.isValid() || item->data(column, kPluginFlagReadOnlyRole).toBool() ) {
-        return; // a group row, a text cell, or a GPU API that the plug-in does not support
+    if ( !plugin || !state.isValid() ) {
+        return; // a group row, or a text cell
     }
     const bool checked = (state.toInt() == Qt::Checked);
     if (column == COL_ENABLED) {
@@ -1061,15 +1043,7 @@ PreferencesPanel::onPluginItemChanged(QTreeWidgetItem* item,
         }
         plugin->setMultiThreadingEnabled(checked);
     } else {
-        const int gpuColumn = column - (COL_GPU_FIRST);
-        if ( (gpuColumn < 0) || ( gpuColumn >= (int)_imp->pluginsViewGPUApis.size() ) ) {
-            return;
-        }
-        const GPUApi api = _imp->pluginsViewGPUApis[gpuColumn];
-        if (plugin->isGPUApiEnabled(api) == checked) {
-            return;
-        }
-        plugin->setGPUApiEnabled(api, checked);
+        return;
     }
     _imp->pluginSettingsChanged = true;
 }
@@ -1281,6 +1255,15 @@ PreferencesPanel::onPageLabelChanged(const KnobPageGuiPtr& page)
 void
 PreferencesPanel::onSettingChanged(KnobI* knob)
 {
+    const std::string& name = knob->getName();
+    if ( (name == kGPUApiOrderKnobName) || (name == kPluginGPUApiOrderKnobName) ) {
+        for (const PluginTreeNode& node : _imp->pluginsList) {
+            if (node.plugin) {
+                _imp->showPluginFlags(node);
+            }
+        }
+        refreshPluginGPUApiOrder();
+    }
     for (U32 i = 0; i < _imp->changedKnobs.size(); ++i) {
         if (_imp->changedKnobs[i] == knob) {
             return;

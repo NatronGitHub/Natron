@@ -41,6 +41,7 @@
 #include "Gui/KnobGuiButton.h"
 #include "Gui/KnobGuiChoice.h"
 #include "Gui/KnobGuiSeparator.h"
+#include "Gui/KnobGuiGPUApiOrder.h"
 #include "Gui/KnobGuiGroup.h"
 #include "Gui/KnobGuiColor.h"
 #include "Gui/KnobGuiString.h"
@@ -113,6 +114,10 @@ KnobGuiFactory::createGuiForKnob(KnobIPtr knob,
                                  KnobGuiContainerI *container) const
 {
     assert(knob);
+    const KnobString* isString = dynamic_cast<const KnobString*>( knob.get() );
+    if ( isString && isString->isGPUApiOrder() ) {
+        return new KnobGuiGPUApiOrder(knob, container);
+    }
     std::map<std::string, LibraryBinary *>::const_iterator it = _loadedKnobs.find( knob->typeName() );
     if ( it == _loadedKnobs.end() ) {
         return NULL;
