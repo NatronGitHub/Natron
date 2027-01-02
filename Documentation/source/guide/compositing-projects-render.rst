@@ -119,7 +119,11 @@ file is missing: its **On Missing Frame** parameter is **Error** by default.
 The task is then marked *Failed* in the Progress panel. Look for the node that
 shows an error in the Node Graph, or in **Display > Show Project Errors
 Log...**, and fix it, or set **On Missing Frame** to **Black** if black frames
-are what you want.
+are what you want. The node shows the error until you change one of its
+parameters or connections, start another render to disk, or press the refresh
+button of a Viewer connected to it, directly or through other nodes. Until
+then, while the settings panel of the node is open, the Viewer shows the error
+over the good frames too.
 
 
 The Render menu

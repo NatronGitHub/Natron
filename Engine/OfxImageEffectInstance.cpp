@@ -350,7 +350,10 @@ OfxImageEffectInstance::clearPersistentMessage()
     if (!effect) {
         return kOfxStatFailed;
     }
-    effect->clearPersistentMessage(false);
+    const NodePtr node = effect->getNode();
+    if (node) {
+        node->clearMessageOfPlugin();
+    }
 
     return kOfxStatOK;
 }

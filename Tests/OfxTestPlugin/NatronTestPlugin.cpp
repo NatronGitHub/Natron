@@ -70,6 +70,10 @@
 //   InvalidFrameRateIgnored, #1913), which the parameter can't give. If its "fail"
 //   parameter is true, kOfxImageEffectActionGetRegionOfDefinition and kOfxImageEffectActionRender return
 //   kOfxStatFailed, as a Read node whose file is missing does with "On missing frame: Error" (#1602).
+//   If its "failRender" parameter is true, only kOfxImageEffectActionRender does.
+//   If its "warn" parameter is true, its render sets a persistent warning. Its "message" parameter, which
+//   doesn't evaluate (kOfxParamPropEvaluateOnChange 0), sets a persistent error in kOfxActionInstanceChanged when it
+//   becomes true, and clears the message when it becomes false (Tests/gui/test_render_error_kept.py).
 //   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels"),
 //   and the renders whose kOfxImageEffectPropInteractiveRenderStatus is 1 ("Generator.interactiveRender") or absent
 //   ("Generator.interactiveRenderMissing").
@@ -196,7 +200,7 @@ const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
 const OfxInteractSuiteV1* gInteractSuite = 0;
-const OfxMessageSuiteV1* gMessageSuite = 0;
+const OfxMessageSuiteV2* gMessageSuite = 0;
 
 // everything below is protected by gMutex: the host may call the actions from several threads
 std::mutex gMutex;
@@ -245,7 +249,7 @@ onLoad()
     gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
     gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
     gInteractSuite = (const OfxInteractSuiteV1*)gHost->fetchSuite(gHost->host, kOfxInteractSuite, 1);
-    gMessageSuite = (const OfxMessageSuiteV1*)gHost->fetchSuite(gHost->host, kOfxMessageSuite, 1);
+    gMessageSuite = (const OfxMessageSuiteV2*)gHost->fetchSuite(gHost->host, kOfxMessageSuite, 2);
     if (!gPropSuite || !gEffectSuite || !gParamSuite || !gInteractSuite || !gMessageSuite) {
         return kOfxStatErrMissingHostFeature;
     }
@@ -1212,6 +1216,16 @@ generatorPluginMain(const char* action,
         if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "fieldBoth", &props) != kOfxStatOK) {
             return kOfxStatFailed;
         }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "failRender", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "warn", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "message", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropEvaluateOnChange, 0, 0);
 
         return kOfxStatOK;
     }
@@ -1327,8 +1341,38 @@ generatorPluginMain(const char* action,
         if (param) {
             gParamSuite->paramGetValue(param, &opaque);
         }
+        int failRender = 0;
+        param = getParam(effect, "failRender");
+        if (param) {
+            gParamSuite->paramGetValue(param, &failRender);
+        }
+        if (failRender) {
+            return kOfxStatFailed;
+        }
+        int warn = 0;
+        param = getParam(effect, "warn");
+        if (param) {
+            gParamSuite->paramGetValue(param, &warn);
+        }
+        if (warn) {
+            gMessageSuite->setPersistentMessage(effect, kOfxMessageWarning, "", "%s", "the warning of a render");
+        }
 
         return fillOutput(effect, inArgs, 0.5f, opaque ? 1.f : 0.5f);
+    }
+    if ( (std::strcmp(action, kOfxActionInstanceChanged) == 0) && (changedParamName(inArgs) == "message") ) {
+        int message = 0;
+        OfxParamHandle param = getParam(effect, "message");
+        if (param) {
+            gParamSuite->paramGetValue(param, &message);
+        }
+        if (message) {
+            gMessageSuite->setPersistentMessage(effect, kOfxMessageError, "", "%s", "the message of an action");
+        } else {
+            gMessageSuite->clearPersistentMessage(effect);
+        }
+
+        return kOfxStatOK;
     }
 
     return commonAction(action, effect, inArgs, "Generator");

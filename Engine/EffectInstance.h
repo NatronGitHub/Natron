@@ -2683,7 +2683,7 @@ private:
                             ImagePtr* downscaleImage);
 
 
-    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* knob, bool marksProjectModified) OVERRIDE FINAL;
+    virtual void onSignificantEvaluateAboutToBeCalled(KnobI* knob, bool marksProjectModified, bool hasNewValues) OVERRIDE FINAL;
     virtual void onAllKnobsSlaved(bool isSlave, KnobHolder* master) OVERRIDE FINAL;
     enum RenderingFunctorRetEnum
     {

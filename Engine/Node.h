@@ -1267,11 +1267,39 @@ public:
      **/
     void clearPersistentMessage(bool recurse);
 
+    /**
+     * @brief The error of a render to disk tells why it failed: it stays until a parameter or a connection of the node
+     * changes, or the next render to disk starts. clearErrorOfRenderToDisk() clears only such an error, and
+     * clearMessageBeforePreview() any other message. clearMessageOfPlugin(), for a plug-in that clears its message, does the
+     * same in a render (each render of a reader does, and another frame may be fine), but clears any message when the
+     * plug-in is told of a change of its parameters.
+     **/
+    void clearErrorOfRenderToDisk(bool recurse);
+    void clearMessageOfPlugin();
+    void clearMessageBeforePreview();
+
 private:
 
-    void clearPersistentMessageUpstream();
+    enum MessageOriginEnum
+    {
+        eMessageOriginShown, // a viewer, a preview, or what the application asks, e.g. the region of definition
+        eMessageOriginParamChange, // the action that tells the plug-in of a change of its parameters
+        eMessageOriginRenderToDisk,
+    };
 
-    void clearPersistentMessageInternal();
+    MessageOriginEnum getMessageOrigin() const; // of a message that this thread sets
+    void setPersistentMessageFrom(MessageOriginEnum origin, MessageTypeEnum type, const std::string & content);
+
+    enum ClearedMessageEnum
+    {
+        eClearedMessageAny,
+        eClearedMessageErrorOfRenderToDisk, // only such an error
+        eClearedMessageOther, // any message but such an error
+    };
+
+    void clearPersistentMessageUpstream(ClearedMessageEnum which);
+
+    void clearPersistentMessageInternal(ClearedMessageEnum which);
 
 public:
 
@@ -1632,6 +1660,8 @@ public:
      **/
     bool isNodeRendering() const;
 
+    // (in a render to disk, only true for an error of a render to disk: Natron sets the error of a render only if the node
+    // has no message, and the other messages don't say why this render failed. hasAnyPersistentMessage() is for any message)
     bool hasPersistentMessage() const;
 
     // Persistent messages are stamped in the order they are set: nextPersistentMessageStamp() gives a stamp later than
