@@ -623,7 +623,8 @@ with one mechanism for all of them:
   renders again with that API excluded (``RenderRoIArgs::excludedGPUApis``):
   the next API, or the CPU, or the render fails if the plug-in can't render on
   the CPU. The projects of Natron 2.5 have ``enableGPURendering`` only, which
-  is unchanged.
+  is unchanged. A node whose plug-in asks for it uses only the APIs of its
+  neighbours: :ref:`maint-gpu-only-in-chain`.
 - **The devices.** Each API has a backend (``GPUApiBackend``), probed once at
   startup, before the OFX plug-in scan: its devices, each with a stable key
   stored in the Preferences (``<api>Devices``, one checkbox per device, the
@@ -729,7 +730,10 @@ with one mechanism for all of them:
   fails, with what ``chooseGPUApi()`` gives without that API ("<API> render
   failed: <node> frame <t>, next: <API>", "next: CPU", or "next: none" for a
   plug-in that can't render on the CPU, or whose error, such as
-  ``kOfxStatFailed``, doesn't ask for another render). A render that didn't try
+  ``kOfxStatFailed``, doesn't ask for another render), and one per render on the
+  CPU that :ref:`maint-gpu-only-in-chain` explains
+  ("CPU render: <node> frame <t> (not between GPU nodes, else <API>)").
+  A render that didn't try
   OpenGL because every context was in use, or that gave up because an input was
   busy, prints no such line.
 
@@ -810,6 +814,93 @@ CUDA driver (``Tests/FakeCUDA``), a library that both the ``Tests`` binary
 ``AppManager::reprobeGPUApi()``) and the test plug-in load, so they run on any
 Linux or Windows machine. ``NATRON_TESTS_CUDA_REAL=1`` runs them on the
 machine's CUDA driver.
+
+.. _maint-gpu-only-in-chain:
+
+GPU only between GPU nodes
+--------------------------
+
+The images between two nodes are in RAM, so a GPU render costs the copies of its
+inputs to the GPU and of its output back. For a merge, a crop or a grade, that is
+more than the whole render on the CPU. Even when images stay on the GPU between two
+GPU nodes, such an effect is only worth rendering there if its neighbours do:
+elsewhere it adds copies. Only the plug-in knows that it is such an effect, and only
+the host knows the neighbours. So the plug-in sets
+``kNatronOfxImageEffectPropGPUOnlyInChain`` to 1 (``ofxNatron.h``), on its descriptor
+or on an instance, and Natron applies the rule (``Engine/GPUOnlyInChain.h``).
+
+**The rule.** The node renders with a GPU API if one of its image inputs and one of
+its readers render with this API, directly or through other nodes that the rule
+applies to. A mask isn't an image input, but a node that only reads a mask from it is
+a reader. The node takes the first API of its GPU API order that satisfies this, else
+the CPU.
+
+``Node::isGPUOnlyInChain()`` says whether the rule applies to a node. It doesn't:
+
+- when the plug-in can't render on the CPU: the node renders on the GPU, as ever;
+- when the node or its plug-in has its own GPU API order: the user's list is followed
+  as it is. The list of the Preferences is the same for all the nodes, so it doesn't
+  say anything about this one, and the rule applies.
+
+**When.** ``ParallelRenderArgsSetter::updateNodesRequest()`` applies it after the
+request pass, before any render, with ``applyGPUOnlyInChain()``. The request pass
+records what each (node, time, view) reads (``FrameViewRequest::inputs``). It already
+knows the nodes that are identities there, the disabled ones included: they have no
+API, and the node that reads one reads what it gives. The groups aren't in the request,
+only the nodes inside. The nodes that the rule doesn't apply to are placed first, each
+with the API that it will render with (``usableGPUApis()``: its order, the support of
+the instance at that time, the switches, and no GPU for a render that must be cached).
+``gpuOnlyInChainApis()`` then makes two passes over the graph, for all the APIs
+together:
+
+.. mermaid::
+   :alt: From the sources to the root, a node that the rule applies to keeps the
+         APIs of its image inputs. Then from the root to the sources, it keeps, among
+         these, the APIs of its readers.
+   :caption: The two passes, with G a GPU node, C a CPU node, and a, b, c nodes that
+             the rule applies to: a and b render on the GPU, c on the CPU.
+
+   flowchart LR
+       G1[G] -->|"1: GPU"| a
+       a -->|"1: GPU"| b
+       b -->|"1: GPU"| G2[G]
+       G2 -->|"1: GPU"| c
+       c --> C[C: viewer, writer]
+       G2 -.->|"2: GPU"| b
+       b -.->|"2: GPU"| a
+       C -.->|"2: CPU"| c
+
+The graph has no cycle, so each pass visits each connection once, and the order of the
+nodes doesn't change the answer. It is in ``FrameViewRequest::gpuOnlyInChain``, which
+``renderRoI()`` reads when it chooses the API. A request without a node that the rule
+applies to returns before the first pass, and nothing changes in its render.
+
+**What it doesn't know.** The answer comes before the renders, from the graph, the
+settings and the devices, never from the cache or from timings:
+
+- a render without a request pass (an analysis, an image that an overlay asks for), or
+  of a frame that isn't in the request, uses the CPU, and the log doesn't say why. So
+  does a view other than the first of a plug-in whose views differ only by the planes
+  that it passes through (``kFnOfxImageEffectPropViewInvariance`` 1), which renders the
+  first view instead;
+- a node asked at another time than its reader's renders on the CPU, to be cached, and
+  counts as a CPU node, unless it can't render there;
+- a node with the property that several nodes read renders on the CPU too, to be cached,
+  also when they read it through a Dot or a disabled node;
+- when a GPU render fails, this node renders again with the next API that satisfies the
+  rule, or on the CPU, and the answers of the others don't change;
+- an image larger than the OpenGL textures, several output planes, a lost device, or a
+  plug-in that refuses a frame in its render action are found in the render: a
+  neighbour that the passes took for a GPU node then renders on the CPU. The image is
+  right, with more copies;
+- a GPU node *without* the property that several nodes read through a Dot or a disabled
+  node still renders on the GPU, once per reader: the number of visits that
+  ``renderRoI()`` checks stops at the Dot.
+
+The engine depends on the root of the render: a node may render on the CPU when the
+viewer shows it, and its cached image then serve a render where it would have been on
+the GPU. The keys of the cache don't hold the engine, for this rule as for the GPU API
+order.
 
 .. _maint-renderroi-example:
 

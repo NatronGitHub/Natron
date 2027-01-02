@@ -612,7 +612,9 @@ Recommendations per plug-in
 Whether a GPU path pays off depends on the plug-in and on its settings, and
 the plug-ins don't switch their GPU path on or off per instance for speed: each
 ported plug-in offers its GPU API for every instance whose settings have a GPU
-path. The timings and the model of `Where the time goes`_ therefore give one
+path. A plug-in whose CPU render costs less than the copies of a GPU one asks
+instead to render there only between GPU nodes (`Cheap plug-ins: GPU only between
+GPU nodes`_). The timings and the model of `Where the time goes`_ therefore give one
 recommendation per plug-in. Until Natron keeps images on the GPU, small Blurs
 and plain transforms may render slower on a discrete GPU than on the CPU, since
 GPU renders are on by default; the table below says where, and the GPU API
@@ -661,6 +663,34 @@ the cheap plug-ins lose today mostly go away, and the point operations move from
      - little or none
      - last (S11), once images stay on the GPU (S8)
 
+Cheap plug-ins: GPU only between GPU nodes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A plug-in whose CPU render costs less than copying its images to the GPU and back
+sets ``kNatronOfxImageEffectPropGPUOnlyInChain`` to 1, with ``setGPUOnlyInChain(true)``
+of the Support library. Natron then renders its nodes with a GPU API only if at least
+one image input and one reader of the node render with this API, directly or through
+other nodes with the property (:ref:`maint-gpu-only-in-chain` gives the exact rule).
+
+- **On the descriptor** when every setting is cheap. An instance starts with the value
+  of its descriptor.
+- **On the instance** when it depends on the settings: in the constructor of the
+  effect and in ``changedParam()``, like the GPU support of the instance. Natron reads
+  the value at each render. It is one value for all the APIs and for all the frames. A
+  plug-in that is cheap on one platform only sets it there.
+- **Without the host's support**, the property can't be set, and ``setGPUOnlyInChain()``
+  returns false: the host would render the effect on the GPU everywhere. The plug-in
+  then declares no GPU render, if a GPU render alone is slower than the CPU's. Natron's
+  host descriptor has the property since Natron applies the rule.
+- **Settings without a GPU path** still take the GPU support away from the instance:
+  the property doesn't replace it, and the nodes around must know that this one renders
+  on the CPU.
+
+To check a plug-in, render with ``NATRON_GPU_RENDER_LOG=1``: a node that could have
+rendered on the GPU, but isn't between GPU nodes, prints "CPU render: <node> frame <t>
+(not between GPU nodes, else <API>)". To test its GPU render alone, give the node its
+own GPU API order, which turns the rule off for it.
+
 .. _maint-gpu-plugins-host:
 
 In the host
@@ -701,7 +731,9 @@ renders with a GPU API, and for a plug-in that can also render on the CPU, it
 doesn't choose a buffer API for a render that must be cached: a node whose
 caching is forced, one that the frame visits more than once (several
 consumers), or one fetched at another time than its caller's. Such a node
-renders on the CPU. A buffer API also requires a single output plane. Only
+renders on the CPU. The visits aren't counted through a Dot or a disabled node:
+a node with several consumers behind one renders on the GPU once for each, unless
+it has ``kNatronOfxImageEffectPropGPUOnlyInChain``. A buffer API also requires a single output plane. Only
 the frame's thread renders on a GPU, with the whole render window in one
 action, so a GPU render replaces a multithreaded CPU render of the same
 window. Natron provides the OpenCL program suite, and keeps the program

@@ -144,6 +144,38 @@ done again with the next one in the list, or on the CPU. A plug-in that can't
 render on the CPU fails, with an error message, when no GPU API of its list can
 render, or when **GPU Rendering** is disabled.
 
+.. _gpu-only-between-gpu-nodes:
+
+**Nodes that use the GPU only between GPU nodes.** An image that goes to the GPU
+or comes back from it is copied, and for a light effect, these copies take longer
+than its render on the CPU. The plug-in of such an effect may ask Natron to
+render it on the GPU only between other nodes that render there. Its nodes then
+render with a GPU API only if, with this same API:
+
+- at least one of the images that the node reads comes from a node that renders
+  on the GPU (a mask doesn't count);
+- and at least one of the nodes that read its image renders on the GPU, be it
+  only as a mask.
+
+Several such nodes in a row count as one: they all render on the GPU between two
+GPU nodes, and all on the CPU if there is a GPU node on one side only. The Viewer
+and the Write nodes are on the CPU. The same node may thus render on the CPU while
+the Viewer shows it, and on the GPU when the Viewer shows a node further down: the
+two images differ at most by the rounding of the computations. Disabled nodes are
+skipped.
+
+With several GPU APIs in the list, the node takes the first one that follows this
+rule. To let such a node render on the GPU whatever its neighbours, give it, or its
+plug-in, its own list, with the GPU API above **CPU**: Natron then follows that list as
+it is, without this rule. The list for all the nodes doesn't do it. A plug-in that can't
+render on the CPU always renders on the GPU.
+
+A node that several nodes read, or whose **Force caching** is checked, renders on the
+CPU if it can, so that its image is kept instead of being computed again. It then counts
+as a CPU node for its neighbours. There is one exception: a node that renders on the GPU
+whatever its neighbours, and that several nodes read through a Dot or a disabled node,
+still renders on the GPU, once for each of them.
+
 A change in the Preferences applies to the next renders: the images that are
 already in the cache or in a viewer stay as they are. To render them again, use
 **Cache > Clear All Caches**.
