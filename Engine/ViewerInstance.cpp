@@ -1532,7 +1532,6 @@ ViewerInstance::renderViewer_internal(ViewIdx view,
                                                                     imageDepth,
                                                                     false /*calledFromGetImage*/,
                                                                     this,
-                                                                    eStorageModeRAM /*returnStorage*/,
                                                                     inArgs.params->time) );
                 retCode = inArgs.activeInputToRender->renderRoI(*renderArgs, &planes);
             }
@@ -3574,7 +3573,6 @@ ViewerInstance::renderInputOfViewedNode(int textureIndex,
                                                   input->getBitDepth(-1),
                                                   false, // calledFromGetImage
                                                   this,
-                                                  eStorageModeRAM,
                                                   time );
         if (input->renderRoI(renderArgs, &planes) != EffectInstance::eRenderRoIRetCodeOk) {
             return ImagePtr();

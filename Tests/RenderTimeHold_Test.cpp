@@ -81,7 +81,7 @@ renderedWidth(const EffectInstancePtr& effect,
         planes.push_back(plane);
     }
     EffectInstance::RenderRoIArgs args( time, RenderScale::identity, 0, ViewIdx(0), false, rod.toPixelEnclosing( 0, effect->getAspectRatio(-1) ),
-                                        rod, planes, effect->getBitDepth(-1), false, effect.get(), eStorageModeRAM, time );
+                                        rod, planes, effect->getBitDepth(-1), false, effect.get(), time );
     std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
     if ( (effect->renderRoI(args, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
         return -1;

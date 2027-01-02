@@ -29,12 +29,14 @@
 
 #include "Global/Macros.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <ofxhOpenGLContext.h>
@@ -42,6 +44,7 @@
 
 #include "Engine/EngineFwd.h"
 #include "Engine/GPURender.h"
+#include "Engine/ImageKey.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -57,7 +60,10 @@ NATRON_NAMESPACE_ENTER
  *   threads are on the CPU (OpenGLParallelWork, #1927);
  * - one OpenGL render of an instance at a time per context, in a RenderSession (OpenGLRenderScope),
  *   which attaches the instance, uploads the inputs, sets the output texture and reads it back into
- *   the output image: the images between nodes are always in RAM (an OpenGL render isn't cached);
+ *   the output image (an OpenGL render isn't cached);
+ * - between two connected nodes that render with OpenGL, the image stays in its texture instead (GPUChain.h): the
+ *   second node renders on the same context (OpenGLFrameLease), and the image is only copied to RAM if something
+ *   needs its pixels there (OpenGLFrameLease::ensureRAM()). No context is held between the two renders;
  * - each context keeps the textures of its finished renders for the next ones (HostSupport's
  *   Hooks::bufferPoolBytes), within kTexturePoolBytesPerDevice shared by the contexts of a device
  *   (texturePoolBytesPerContext()), trimmed with the other GPU APIs' pools (trimUnclaimedTexturePools()).
@@ -177,6 +183,25 @@ public:
     /// release(key, *device).
     OFX::Host::OpenGL::Context* acquire(const void* key, int* device, bool wait,
                                         const std::function<bool()>& abort = {});
+    /// A given context of device, for a render that reads an image which is on it only (GPUChain.h): waits until it is
+    /// released, or until abort() returns true. nullptr if aborted, or if the context is no longer one of the pool's
+    OFX::Host::OpenGL::Context* acquireContext(const void* key, int device, const OFX::Host::OpenGL::Context* context,
+                                               const std::function<bool()>& abort);
+
+    /// image stays on device for the next node of its frame (GPUChain.h), until it is destroyed or read
+    void addKeptImage(int device, const std::shared_ptr<OFX::Host::ImageEffect::GPUImage>& image);
+    /// Whether an image of that size may stay on device (-1: any of devices()) with those that the frames in flight keep
+    /// there already: a quarter of the device's memory for all of them, 1 GB if it is unknown. The rest is for the plug-ins,
+    /// the idle textures and the other programs. Frames that ask at the same time may exceed it by an image each. The
+    /// textures of images that are gone count until they are deleted: if it doesn't fit because of them
+    /// only, trimUnclaimedTexturePools() first.
+    bool keptImageFits(int device, std::size_t bytes);
+    /// the size of the textures that the images that are gone left on device (-1: on all of devices()), deleted when their
+    /// context is next current
+    std::size_t pendingDeletionBytes(int device) const;
+    /// for the tests: the budget of each device, or the one above if it is negative
+    void setKeptImagesBudgetForTests(std::int64_t bytes);
+
     /// the maximum texture size of device (an index in renderers()), or the smallest of devices() if it is -1
     int maxTextureSize(int device) const;
     void release(const void* key, int device);
@@ -283,7 +308,8 @@ public:
     /// needed: a node of the frame's tree may render with OpenGL. Only the render of a frame by a render thread
     /// (isFrameRender, not on the main thread, not nested in another frame render of the thread) may wait for a
     /// context, with abortInfo checked; the others take a free one or none (the CPU).
-    OpenGLFrameLease(bool needed, bool isFrameRender, const AbortableRenderInfoPtr& abortInfo);
+    /// time: the frame, for the log
+    OpenGLFrameLease(bool needed, bool isFrameRender, const AbortableRenderInfoPtr& abortInfo, double time = 0.);
     ~OpenGLFrameLease();
 
     OpenGLFrameLease(const OpenGLFrameLease&) = delete;
@@ -346,6 +372,35 @@ public:
     /// thread outside a parallel work only, as mayUseOpenGLOnThisThread(); nullptr on another thread (the CPU)
     GPUFrameResources* gpuResourcesForThisThread() const;
 
+    /// the innermost frame render of the calling thread, nullptr if none
+    static const OpenGLFrameLease* current() { return tCurrent; }
+    /// one number per frame render (of one root), for the log
+    int renderID() const { return _renderID; }
+
+    // The chains of GPU renders (GPUChain.h)
+
+    /// The images may stay on the GPU between two nodes (the setting "chainGPURenders")
+    bool chainsImages() const { return _chains; }
+    /// This render may keep its images on the GPU: only a render that may wait for a context, since the next node must
+    /// get the context that the image is on, which another frame may hold
+    bool mayKeepImages() const { return _chains && _mayWait; }
+    /// an image of that size may stay on the frame's device (GPUContextPool::keptImageFits())
+    bool keptImageFits(std::size_t bytes) const;
+    /// The image that an OpenGL action of this thread just kept: the later OpenGL actions of the frame ask for its context,
+    /// so that they can all read the images of the frame, e.g. two branches that meet in a node
+    void imageKept(const std::shared_ptr<OFX::Host::ImageEffect::GPUImage>& image) const;
+    /// adds the copies of an action to the total of the frame, logged when the frame ends
+    void addTransfers(const OFX::Host::ImageEffect::GPUTransferCounts& counts) const;
+
+    /**
+     * @brief Makes sure that the pixels of image are in RAM, in the render of a frame on the calling thread: copies them
+     * from the GPU if they are only there (Image::isRAMValid()), then converts its NaNs if they have to be. In an OpenGL
+     * render action, its context must be suspended (OpenGLRenderScope::Fetch) or current. Throws
+     * OpenGLTextureAllocationError if they can't be copied: the image must then be rendered again. Nothing for an image
+     * already in RAM.
+     **/
+    static void ensureRAM(const ImagePtr& image);
+
 private:
     friend class OpenGLActionContext;
     bool _wanted = false;
@@ -359,13 +414,21 @@ private:
     /// slot for every API: the render args hold it const, and its mutable members are the frame's GPU state (not
     /// caches), changed only on the frame's thread, or under GPUFrameResources' mutex
     mutable GPUFrameResources _gpuResources;
+    bool _chains = false;
+    int _renderID = 0;
+    double _time = 0.;
+    /// the context of the images kept by this frame, nullptr if it kept none. Only compared: it may be destroyed once the
+    /// frame has no images left on it
+    mutable const OFX::Host::OpenGL::Context* _chainContext = nullptr;
+    mutable OFX::Host::ImageEffect::GPUTransferCounts _transfers;
+    mutable bool _hasTransfers = false;
     static thread_local OpenGLFrameLease* tCurrent;
 };
 
 /**
  * @brief The OpenGL context of an OpenGL render action, on the frame's thread, taken after the action's render locks:
- * the one this thread holds already (an action nested in another one, or in a frame nested in one), else a free one
- * of the frame's device, else, if the frame may wait (OpenGLFrameLease), the first one released, without the GIL,
+ * the one this thread holds already (an action nested in another one, or in a frame nested in one), else the one that
+ * the images of the frame are on (OpenGLFrameLease::imageKept()), else a free one of the frame's device, else, if the frame may wait (OpenGLFrameLease), the first one released, without the GIL,
  * until the frame is aborted. The outermost one gives it back. The thread then holds the context until the action
  * ends, and waits for nothing that may wait for a context: the renders upstream of the action only try their locks
  * and don't wait for pixels that another thread renders (GPURenderAction), and the tiles and the multi-thread suite
@@ -455,6 +518,7 @@ public:
     /// the kOfxActionOpenGLContextAttached status (kOfxStatFailed if the context couldn't be made current)
     OfxStatus status() const;
     OFX::Host::OpenGL::RenderSession& session() { return *_session; }
+    const OFX::Host::OpenGL::RenderSession& session() const { return *_session; }
     void* contextData() const { return _session ? _session->contextData() : nullptr; }
 
     /**
@@ -470,6 +534,13 @@ public:
     /// std::bad_alloc (kOfxStatErrMemory, Texture::TooLarge included) makes the render outOfMemory()
     OFX::Host::ImageEffect::Texture* loadTexture(OFX::Host::ImageEffect::ClipInstance& clip, OfxTime time, const char* format,
                                                  const OfxRectD* region);
+
+    /// loadTexture() is fetching the image of clip: the only caller that takes an image whose pixels are only on the GPU
+    bool isLoadingTexture(const OFX::Host::ImageEffect::ClipInstance& clip) const { return _loadingClip == &clip; }
+
+    /// the plug-in got the texture itself of the image of that key for clip (GPUImageUse::Last), in this render
+    void setGaveTexture(const OFX::Host::ImageEffect::ClipInstance& clip, const ImageKey& key) { _gaveTexture.emplace_back(&clip, key); }
+    bool gaveTexture(const OFX::Host::ImageEffect::ClipInstance& clip, const ImageKey& key) const;
 
     /// the context couldn't be made current again after a fetch (Fetch): render again on the CPU
     bool contextLost() const { return _lost; }
@@ -510,6 +581,8 @@ private:
     std::optional<OFX::Host::OpenGL::RenderSession> _session;
     OpenGLRenderScope* _previous;
     bool _fetching = false; ///< in loadTexture() or a Fetch
+    const OFX::Host::ImageEffect::ClipInstance* _loadingClip = nullptr; ///< the clip of loadTexture(), while it runs
+    std::vector<std::pair<const OFX::Host::ImageEffect::ClipInstance*, ImageKey>> _gaveTexture;
     bool _lost = false;
     bool _outOfMemory = false;
     static thread_local OpenGLRenderScope* tCurrent;

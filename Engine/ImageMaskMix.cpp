@@ -196,6 +196,12 @@ Image::applyMaskMix(const RectI& roi,
         return;
     }
 
+    requireRAM();
+    for (const Image * img : { maskImg, originalImg }) {
+        if (img) {
+            img->requireRAM();
+        }
+    }
     QWriteLocker k(&_entryLock);
     // a null lock locks nothing
     QReadLocker originalLock(originalImg ? &originalImg->_entryLock : nullptr);

@@ -1252,7 +1252,6 @@ TrackMarker::getMarkerImage(int time,
                                         eImageBitDepthFloat,
                                         false,
                                         node->getEffectInstance().get(),
-                                        eStorageModeRAM /*returnOpenGlTex*/,
                                         time);
     std::map<ImagePlaneDesc, ImagePtr> planes;
     EffectInstance::RenderRoIRetCode stat = input->getEffectInstance()->renderRoI(args, &planes);

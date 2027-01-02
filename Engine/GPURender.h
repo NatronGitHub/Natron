@@ -39,11 +39,13 @@
 #include <vector>
 
 #include <ofxCore.h>
+#include <ofxhGPUImage.h>
 #include <ofxhImageEffect.h>
 #include <ofxhUtilities.h>
 
 #include "Engine/EngineFwd.h"
 #include "Engine/GPUApiOrder.h"
+#include "Engine/GPUChain.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -741,12 +743,25 @@ bool probeGPUApi(GPUApiBackend& backend, std::string* why);
 
 /// NATRON_GPU_RENDER_LOG=1 (or NATRON_OPENGL_RENDER_LOG=1 for OpenGL): a line per GPU render action, and one per GPU
 /// render that failed, with what renders next: the choice of chooseGPUApi() without the API that failed, or nothing (null)
-/// when the plug-in's error doesn't ask for another render
+/// when the plug-in's error doesn't ask for another render. why: Failed, or NoContext or InputBusy, for a render that OpenGL
+/// could not do now, without a failure
 bool gpuRenderLogEnabled(GPUApi api);
 void logGPURender(GPUApi api, const std::string& node, double time, const std::string& device);
-void logGPURenderFailed(GPUApi api, const std::string& node, double time, const GPUApiChoice* next);
+void logGPURenderFailed(GPUApi api, const std::string& node, double time, const GPUApiChoice* next,
+                        GPUChainBreak why = GPUChainBreak::Failed);
 /// a node that could render with api, and renders on the CPU because it isn't between GPU nodes (GPUOnlyInChain.h)
 void logCPURenderOutOfChain(GPUApi api, const std::string& node, double time);
+/// The copies between RAM and the GPU, counted by HostSupport (a line per GPU render action, failed ones included). render:
+/// one number per render of a frame by one root (OpenGLFrameLease::renderID()). attempt: 1, or more after renders of the
+/// node that failed with other GPU APIs
+void logGPUTransfers(GPUApi api, const std::string& node, double time, const OFX::Host::ImageEffect::GPUTransferCounts& counts,
+                     int render, int attempt, bool ok, const OfxRectI& window, double scale, int view);
+/// a read-back outside the render of the node that made the image (OpenGLFrameLease::ensureRAM())
+void logLateGPUReadback(GPUApi api, const std::string& producer, double time, int render);
+/// the sum of the lines above, for one render
+void logGPUTransfersTotal(GPUApi api, double time, const OFX::Host::ImageEffect::GPUTransferCounts& counts, int render);
+/// two connected nodes whose plug-ins have a GPU render, and between which the image isn't kept on the GPU
+void logGPUChainBroken(const std::string& producer, const std::string& consumer, double time, GPUChainBreak reason, int render);
 /// for the tests: as if NATRON_GPU_RENDER_LOG=1 was set when Natron started
 void setGPURenderLogForTests(bool enabled);
 

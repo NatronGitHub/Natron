@@ -5409,7 +5409,6 @@ Node::makePreviewImage(SequenceTime time,
                                                                                                          depth,
                                                                                                          false,
                                                                                                          effect.get(),
-                                                                                                         eStorageModeRAM /*returnStorage*/,
                                                                                                          time /*callerRenderTime*/) );
             EffectInstance::RenderRoIRetCode retCode;
             retCode = effect->renderRoI(*renderArgs, &planes);

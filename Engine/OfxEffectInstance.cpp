@@ -30,6 +30,7 @@
 #include <limits>
 #include <cassert>
 #include <map>
+#include <optional>
 #include <set>
 #include <atomic>
 #include <iostream>
@@ -2794,6 +2795,61 @@ OfxEffectInstance::unconnectedRequiredClip() const
     return nullptr;
 }
 
+namespace {
+/// The copies of one OpenGL render action, counted by HostSupport's session: added to the total of the frame and logged
+/// (NATRON_GPU_RENDER_LOG=1) when the action ends, however it does
+class OpenGLTransfersLog
+{
+public:
+    OpenGLTransfersLog(const OpenGLRenderScope& scope,
+                       const std::string& node,
+                       const EffectInstance::RenderActionArgs& args,
+                       const OfxRectI& window)
+        : _session( scope.session() )
+        , _before( _session.transferCounts() )
+        , _node(node)
+        , _args(args)
+        , _window(window)
+    {
+    }
+
+    ~OpenGLTransfersLog()
+    {
+        const OpenGLFrameLease* const lease = OpenGLFrameLease::current();
+        if (!lease) {
+            return;
+        }
+        // (a session has several actions when several rectangles are rendered)
+        OFX::Host::ImageEffect::GPUTransferCounts counts = _session.transferCounts();
+        counts.uploads -= _before.uploads;
+        counts.readbacks -= _before.readbacks;
+        counts.reused -= _before.reused;
+        counts.kept -= _before.kept;
+        counts.copies -= _before.copies;
+        lease->addTransfers(counts);
+        try {
+            logGPUTransfers( GPUApi::OpenGL, _node, _args.time, counts, lease->renderID(), _args.gpuAttempt, _ok, _window,
+                             _args.mappedScale.toOfxPointD().x, _args.view );
+        } catch (const std::exception&) {
+            // no memory for the line
+        }
+    }
+
+    void setOK() { _ok = true; }
+
+    OpenGLTransfersLog(const OpenGLTransfersLog&) = delete;
+    OpenGLTransfersLog& operator=(const OpenGLTransfersLog&) = delete;
+
+private:
+    const OFX::Host::OpenGL::RenderSession& _session;
+    const OFX::Host::ImageEffect::GPUTransferCounts _before;
+    const std::string _node;
+    const EffectInstance::RenderActionArgs& _args;
+    const OfxRectI _window;
+    bool _ok = false;
+};
+} // anonymous namespace
+
 StatusEnum
 OfxEffectInstance::render(const RenderActionArgs& args)
 {
@@ -2913,14 +2969,29 @@ OfxEffectInstance::render(const RenderActionArgs& args)
         OpenGLRenderScope* glScope = args.useOpenGL ? OpenGLRenderScope::current() : nullptr;
         // the output image of an OpenGL render, released when the action ends, also on an exception
         ImageReference glOutput;
+        bool keepGLOutput = false; // it stays on the GPU (GPUChain.h)
+        std::optional<OpenGLTransfersLog> glTransfers;
         if (args.useOpenGL) {
             assert( glScope && glScope->ok() );
             glOutput.reset( ( glScope && glScope->ok() ) ? _imp->outputClip->getImage( (OfxTime)args.time, nullptr ) : nullptr );
             if (!glOutput) {
                 return eStatusFailed;
             }
+            glTransfers.emplace( *glScope, getNode()->getFullyQualifiedName(), args, ofxRoI );
             try {
                 glScope->setOutput( *glOutput, ofxRoI, getNode()->isGLFinishRequiredBeforeRender() );
+                if ( !firstPlane.second->isRAMValid() && !glScope->session().canKeepOutput() ) {
+                    // renderRoI() wants the output to stay on the GPU (GPUChain.h), but the plug-in renders in a texture of
+                    // another depth (kOfxOpenGLPropPixelDepth): read back to RAM
+                    firstPlane.second->allocateRAM();
+                    ImageReference inRAM( _imp->outputClip->getImage( (OfxTime)args.time, nullptr ) );
+                    if (!inRAM) {
+                        return eStatusFailed;
+                    }
+                    glScope->setOutput(*inRAM, ofxRoI, false);
+                    glOutput = std::move(inRAM);
+                }
+                keepGLOutput = !firstPlane.second->isRAMValid();
             } catch (const std::exception& e) {
                 // the output texture can't be created (out of OpenGL memory, even without the context's idle
                 // textures, or no texture format for the output image, e.g. two components): render again without
@@ -2980,6 +3051,10 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                                            viewsCount,
                                            ofxPlanes );
         stat = acceptUnlicensedRender(stat, *getNode(), continued);
+        if ( keepGLOutput && firstPlane.second->isRAMValid() ) {
+            // the plug-in asked for it with clipGetImage (OfxClipInstance::getOutputImageInternal())
+            firstPlane.second->releaseRAM();
+        }
         if (glOutput) {
             if ( glScope->session().inputFailed() || glScope->contextLost() ) {
                 // An input couldn't be given as a texture (#1945), or the context was lost after a fetch: render again
@@ -2987,7 +3062,18 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                 setThreadLocalGPUInputFailed();
             } else if (stat == kOfxStatOK) {
                 try {
-                    glScope->session().readOutput();
+                    if (!keepGLOutput) {
+                        glScope->session().readOutput();
+                    } else {
+                        // the next node reads it on the GPU
+                        const Image::GPUImagePtr kept = glScope->session().keepOutput();
+                        if (!kept) {
+                            throw std::runtime_error( glScope->session().failure() );
+                        }
+                        firstPlane.second->setGPUImage( kept, getNode()->getEffectInstance(), args.fixNaNs );
+                        OpenGLFrameLease::current()->imageKept(kept);
+                    }
+                    glTransfers->setOK();
                     // NATRON_GPU_RENDER_LOG=1 or NATRON_OPENGL_RENDER_LOG=1: a line per OpenGL render action, to check
                     // that a render used OpenGL (e.g. NatronRenderer on Natron-Tests' GPU projects)
                     logGPURender( GPUApi::OpenGL, getScriptName_mt_safe(), args.time, glScope->session().context().info().renderer );

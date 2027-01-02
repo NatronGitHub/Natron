@@ -415,10 +415,15 @@ public:
                        int transformEdges,
                        const std::string& components,
                        int nComps,
-                       double par)
+                       double par,
+                       OFX::Host::ImageEffect::GPUImageUse gpuUse = OFX::Host::ImageEffect::GPUImageUse::Last)
         : OFX::Host::ImageEffect::Image()
         , OfxImageCommon(this, internalImage, accessMode, renderWindow, mat, transformEdges, components, nComps, par)
     {
+        if (accessMode == OfxImageCommon::eAccessRead) {
+            // the pixels on the GPU, if they are there (GPUChain.h)
+            setGPUImage(internalImage->getGPUImage(), gpuUse);
+        }
     }
 };
 

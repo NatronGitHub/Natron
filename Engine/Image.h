@@ -53,6 +53,8 @@ CLANG_DIAG_ON(deprecated)
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
 
+namespace OFX { namespace Host { namespace ImageEffect { class GPUImage; } } } // ofxhGPUImage.h
+
 
 NATRON_NAMESPACE_ENTER
 
@@ -209,10 +211,41 @@ public:
     Image(const ImageKey & key,
           const ImageParamsPtr& params);
 
+    struct OnGPU {};
+    /// The output of a GPU render that stays on the GPU for the next node (GPUChain.h): no pixels in RAM (isRAMValid()
+    /// is false) until allocateRAM(), and no bitmap. The render then gives it its GPU image: setGPUImage().
+    Image(const ImageKey & key,
+          const ImageParamsPtr& params,
+          OnGPU);
 
     virtual ~Image();
 
     bool usesBitMap() const { return _useBitmap; }
+
+    typedef std::shared_ptr<OFX::Host::ImageEffect::GPUImage> GPUImagePtr;
+
+    /**
+     * @brief The pixels are in RAM, as for every image but those of a chain of GPU renders, whose pixels are only in
+     * getGPUImage(). The accesses to the pixels (ReadAccess, WriteAccess, BufferPin) and the methods that read or write
+     * them throw std::runtime_error then: call OpenGLFrameLease::ensureRAM() first. Such an image belongs to one render of a frame: only the thread of the frame
+     * uses it, and it is never in the cache.
+     **/
+    bool isRAMValid() const { return _ramValid; }
+
+    /// the pixels are in RAM, or still on the GPU (the OpenGL render that read the image last took its texture)
+    bool hasPixels() const;
+
+    /// the copy of the pixels on a GPU, or null: ordered in its context (or queue), maybe not finished yet, which whoever
+    /// reads it back waits for. producer rendered it; fixNaNs: its NaNs are to be converted when the
+    /// pixels are copied to RAM (EffectInstance::convertNaNs()), as they would have been after the render
+    void setGPUImage(const GPUImagePtr& image, const EffectInstancePtr& producer, bool fixNaNs);
+    const GPUImagePtr& getGPUImage() const { return _gpuImage; }
+    EffectInstancePtr getGPUProducer() const { return _gpuProducer.lock(); }
+    bool mustFixGPUNaNs() const { return _gpuFixNaNs; }
+
+    /// allocates the RAM of an OnGPU image, which must then be written (may throw std::bad_alloc), or gives it back
+    void allocateRAM();
+    void releaseRAM();
 
     /**
      * @brief Whether every pixel of the image is rendered (always if it uses no bitmap)
@@ -452,6 +485,7 @@ public:
             , img(img)
         {
             if (img) {
+                img->requireRAM();
                 img->lockForRead();
             }
         }
@@ -519,6 +553,7 @@ public:
             : GenericAccess()
             , img(img)
         {
+            img->requireRAM();
             img->lockForWrite();
         }
 
@@ -617,6 +652,9 @@ private:
     friend class ReadAccess;
     friend class WriteAccess;
     friend class BufferPin;
+
+    /// throws std::runtime_error if the pixels are only on the GPU (an error of the caller: see isRAMValid())
+    void requireRAM() const;
 
     /**
      * These are private accessors to the buffer. They may only exclusively called while under the lock
@@ -993,6 +1031,8 @@ public:
      **/
     void unpremultImage(const RectI& roi);
 
+    /// copyUnProcessedChannels() copies some channels to an image of nComps components
+    static bool hasUnProcessedChannels(int nComps, std::bitset<4> processChannels);
     bool canCallCopyUnProcessedChannels(std::bitset<4> processChannels) const;
 
     /**
@@ -1193,6 +1233,11 @@ private:
     std::atomic<std::size_t> _bitmapSize{0};
     // the BufferPin objects that hold this image: changed under the lock for reading, read under the lock for writing
     std::atomic<int> _bufferPins{0};
+    /// see isRAMValid(), setGPUImage()
+    bool _ramValid = true;
+    bool _gpuFixNaNs = false;
+    GPUImagePtr _gpuImage;
+    EffectInstanceWPtr _gpuProducer;
 #if NATRON_ENABLE_TRIMAP
     // the copies that replaced this image in the cache while it was pinned, directly or through other copies, in order
     // (copyAndResizeForReplacementIfNeeded(), setReplacedImage(), forwardRenderedPixels()), and the images that this one

@@ -2261,7 +2261,7 @@ RotoPaint::render(const RenderActionArgs& args)
 
     if ( items.empty() ) {
         RectI bgImgRoI;
-        ImagePtr bgImg = getImage(0, args.time, args.mappedScale, args.view, 0, 0, false /*mapToClipPrefs*/, false /*dontUpscale*/, eStorageModeRAM /*returnOpenGLtexture*/, 0 /*textureDepth*/, &bgImgRoI);
+        ImagePtr bgImg = getImage(0, args.time, args.mappedScale, args.view, 0, 0, false /*mapToClipPrefs*/, false /*dontUpscale*/, 0 /*textureDepth*/, &bgImgRoI);
 
         for (std::list<std::pair<ImagePlaneDesc, ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
              plane != args.outputPlanes.end(); ++plane) {
@@ -2327,7 +2327,6 @@ RotoPaint::render(const RenderActionArgs& args)
                                         bgDepth,
                                         false,
                                         this,
-                                        eStorageModeRAM /*returnOpenGLtex*/,
                                         treeTime);
             std::map<ImagePlaneDesc, ImagePtr> rotoPaintImages;
             RenderRoIRetCode code = bottomMergeEffect->renderRoI(rotoPaintArgs, &rotoPaintImages);
@@ -2355,7 +2354,7 @@ RotoPaint::render(const RenderActionArgs& args)
                 }
                 if (!bgImg) {
                     if (!triedGetImage) {
-                        bgImg = getImage(0, args.time, args.mappedScale, args.view, 0, 0, false /*mapToClipPrefs*/, false /*dontUpscale*/, eStorageModeRAM /*returnOpenGLtexture*/, 0 /*textureDepth*/, &bgImgRoI);
+                        bgImg = getImage(0, args.time, args.mappedScale, args.view, 0, 0, false /*mapToClipPrefs*/, false /*dontUpscale*/, 0 /*textureDepth*/, &bgImgRoI);
                         triedGetImage = true;
                     }
                 }

@@ -832,7 +832,6 @@ EffectInstance::getImage(int inputNb,
                          const ImagePlaneDesc* layer,
                          const bool mapToClipPrefs,
                          const bool dontUpscale,
-                         const StorageModeEnum returnStorage,
                          const ImageBitDepthEnum* /*textureDepth*/, // < ignore requested texture depth because internally we use 32bit fp textures, so we offer the highest possible quality anyway.
                          RectI* roiPixel,
                          Transform::Matrix3x3Ptr* transform,
@@ -1184,7 +1183,6 @@ EffectInstance::getImage(int inputNb,
                                                                     depth,
                                                                     true,
                                                                     this,
-                                                                    returnStorage,
                                                                     thisEffectRenderTime,
                                                                     inputImagesThreadLocal), &inputImages);
 
@@ -1706,7 +1704,8 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
     ///Find first something in the input images list
     for (InputImagesMap::const_iterator it = inputImages.begin(); it != inputImages.end(); ++it) {
         for (ImageList::const_iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
-            if ( !it2->get() ) {
+            if ( !it2->get() || !(*it2)->hasPixels() ) {
+                // (an OpenGL render took the texture of an image that was only there: it is rendered again)
                 continue;
             }
             const ImageKey & imgKey = (*it2)->getKey();
@@ -1893,6 +1892,7 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
             missing = missing.intersect( imageToConvert->getBounds().downscalePowerOfTwoSmallestEnclosing(
                                              mipmapLevel - imageToConvert->getMipmapLevel() ) );
             if ( !missing.isNull() ) {
+                OpenGLFrameLease::ensureRAM(imageToConvert);
                 imageToConvert->allocateMemory();
                 (*image)->allocateMemory();
                 const RectD rod = rodParam ? *rodParam : imageToConvert->getRoD();
@@ -1907,6 +1907,7 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
 
         if (imageToConvert && !*image) {
             ///Ensure the image is allocated
+            OpenGLFrameLease::ensureRAM(imageToConvert);
             (imageToConvert)->allocateMemory();
 
 
@@ -1957,8 +1958,10 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                 stats->addCacheInfosForNode(getNode(), false, true);
             }
         } else if (*image) { //  else if (imageToConvert && !*image)
-            ///Ensure the image is allocated
-            (*image)->allocateMemory();
+            ///Ensure the image is allocated (unless it is on the GPU, for an OpenGL render that loads its texture)
+            if ( (*image)->isRAMValid() ) {
+                (*image)->allocateMemory();
+            }
 
             if ( stats && stats->isInDepthProfilingEnabled() ) {
                 stats->addCacheInfosForNode(getNode(), false, false);
@@ -2363,7 +2366,7 @@ EffectInstance::transformInputRois(const EffectInstance* self,
 EffectInstance::RenderRoIRetCode
 EffectInstance::renderInputImagesForRoI(const FrameViewRequest* request,
                                         bool useTransforms,
-                                        StorageModeEnum renderStorageMode,
+                                        const std::optional<GPUTarget>& gpuTarget,
                                         double time,
                                         ViewIdx view,
                                         const RectD & rod,
@@ -2408,7 +2411,7 @@ EffectInstance::renderInputImagesForRoI(const FrameViewRequest* request,
                               *inputsRoi,
                               inputTransforms,
                               useTransforms,
-                              renderStorageMode,
+                              gpuTarget,
                               mipmapLevel,
                               time,
                               view,
@@ -2562,9 +2565,28 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
 
     if ( ( foundMaskInput != rectToRender.imgs.end() ) && !foundMaskInput->second.empty() ) {
         maskImage = foundMaskInput->second.front();
+    }
+    if (planes->useOpenGL) {
+        // What Natron does in RAM after the action reads these images, which the render of this node asked in RAM then
+        // (GPUTarget::hostStep). Otherwise, they may be on the GPU only, and the action takes their textures.
+        try {
+            if ( _publicInterface->stepInRAMAfterRender( time, view, processChannels, outputClipPrefsComps.getNumComponents() ) ) {
+                OpenGLFrameLease::ensureRAM(originalInputImage);
+                OpenGLFrameLease::ensureRAM(maskImage);
+            } else {
+                if ( originalInputImage && !originalInputImage->isRAMValid() ) {
+                    originalInputImage.reset();
+                }
+                maskImage.reset();
+            }
+        } catch (const OpenGLTextureAllocationError&) {
+            return eRenderingFunctorRetOutOfGPUMemory;
+        }
+    }
+    if (maskImage) {
         // The mask input is rendered in the layer of the selected mask channel (see getComponentsNeededDefault()),
         // e.g. RGBA for Color.A, but applyMaskMix() reads a one-channel mask: extract that channel (#367).
-        if ( maskImage && (maskImage->getComponentsCount() != 1) ) {
+        if (maskImage->getComponentsCount() != 1) {
             const int maskInputNb = foundMaskInput->first;
             std::list<ImagePlaneDesc> availableLayers;
             _publicInterface->getAvailableLayers(time, view, maskInputNb, &availableLayers);
@@ -2688,6 +2710,50 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
     }
 } // EffectInstance::tiledRenderingFunctor
 
+std::optional<GPUChainBreak>
+EffectInstance::stepInRAMAfterRender(double time,
+                                     ViewIdx view,
+                                     const std::bitset<4>& processChannels,
+                                     int nComps) const
+{
+    // the conditions of renderHandler(), after the render (useMaskMix, doMask, mix), to be changed with them
+    if ( isHostMaskingEnabled() || isHostMixingEnabled() ) {
+        if ( getNode()->isMaskEnabled(getNInputs() - 1) ) {
+            return GPUChainBreak::HostMask;
+        }
+        if (getNode()->getHostMixingValue(time, view) != 1.) {
+            return GPUChainBreak::HostMix;
+        }
+    }
+    if ( Image::hasUnProcessedChannels(nComps, processChannels) ) {
+        return GPUChainBreak::HostChannels;
+    }
+
+    return std::nullopt;
+}
+
+void
+EffectInstance::convertNaNs(const ImagePtr& image,
+                            const RectI& roi)
+{
+    if ( !image->checkForNaNsAndFix(roi) ) {
+        return;
+    }
+    QString warning = QString::fromUtf8( getNode()->getScriptName_mt_safe().c_str() );
+    warning.append( QString::fromUtf8(": ") );
+    warning.append( tr("rendered rectangle (") );
+    warning.append( QString::number(roi.x1) );
+    warning.append( QChar::fromLatin1(',') );
+    warning.append( QString::number(roi.y1) );
+    warning.append( QString::fromUtf8(")-(") );
+    warning.append( QString::number(roi.x2) );
+    warning.append( QChar::fromLatin1(',') );
+    warning.append( QString::number(roi.y2) );
+    warning.append( QString::fromUtf8(") ") );
+    warning.append( tr("contains NaN values. They have been converted to 1.") );
+    setPersistentMessage( eMessageTypeWarning, warning.toStdString() );
+}
+
 EffectInstance::RenderingFunctorRetEnum
 EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                                               const unsigned int mipmapLevel,
@@ -2732,6 +2798,8 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
     actionArgs.originalScale = RenderScale::fromMipmapLevel(mipmapLevel);
     actionArgs.draftMode = frameArgs->draftMode;
     actionArgs.useOpenGL = planes.useOpenGL;
+    actionArgs.gpuAttempt = planes.gpuAttempt;
+    actionArgs.fixNaNs = frameArgs->doNansHandling;
 
     std::list<std::pair<ImagePlaneDesc, ImagePtr> > tmpPlanes;
     bool multiPlanar = _publicInterface->isMultiPlanar();
@@ -2766,7 +2834,6 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                                                                                                        outputClipPrefDepth,
                                                                                                        false,
                                                                                                        _publicInterface,
-                                                                                                       eStorageModeRAM,
                                                                                                        time) );
         if (!tls->currentRenderArgs.identityInput) {
             for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it) {
@@ -3014,6 +3081,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
 
     assert(!renderAborted);
 
+    // (what needs the inputs in RAM here: stepInRAMAfterRender(), to be changed with it)
     bool unPremultIfNeeded = planes.outputPremult == eImagePremultiplicationPremultiplied;
     bool useMaskMix = _publicInterface->isHostMaskingEnabled() || _publicInterface->isHostMixingEnabled();
     double mix = useMaskMix ? _publicInterface->getNode()->getHostMixingValue(time, view) : 1.;
@@ -3021,22 +3089,18 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
 
     //Check for NaNs, copy to output image and mark for rendered
     for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::const_iterator it = outputPlanes.begin(); it != outputPlanes.end(); ++it) {
+        if ( !it->second.tmpImage->isRAMValid() ) {
+            // the next node reads it on the GPU (GPUChain.h): renderRoI() checked that nothing below is needed, but the NaNs,
+            // which are converted if the image is copied to RAM (OpenGLFrameLease::ensureRAM())
+            if ( frameArgs->stats && frameArgs->stats->isInDepthProfilingEnabled() ) {
+                frameArgs->stats->addRenderInfosForNode( _publicInterface->getNode(),  NodePtr(), it->first.getChannelsLabel(), renderMappedRectToRender, timeRecorder->getTimeSinceCreation() );
+            }
+            continue;
+        }
         bool unPremultRequired = unPremultIfNeeded && it->second.tmpImage->getComponentsCount() == 4 && it->second.renderMappedImage->getComponentsCount() == 3;
 
-        if ( frameArgs->doNansHandling && it->second.tmpImage->checkForNaNsAndFix(actionArgs.roi) ) {
-            QString warning = QString::fromUtf8( _publicInterface->getNode()->getScriptName_mt_safe().c_str() );
-            warning.append( QString::fromUtf8(": ") );
-            warning.append( tr("rendered rectangle (") );
-            warning.append( QString::number(actionArgs.roi.x1) );
-            warning.append( QChar::fromLatin1(',') );
-            warning.append( QString::number(actionArgs.roi.y1) );
-            warning.append( QString::fromUtf8(")-(") );
-            warning.append( QString::number(actionArgs.roi.x2) );
-            warning.append( QChar::fromLatin1(',') );
-            warning.append( QString::number(actionArgs.roi.y2) );
-            warning.append( QString::fromUtf8(") ") );
-            warning.append( tr("contains NaN values. They have been converted to 1.") );
-            _publicInterface->setPersistentMessage( eMessageTypeWarning, warning.toStdString() );
+        if (frameArgs->doNansHandling) {
+            _publicInterface->convertNaNs(it->second.tmpImage, actionArgs.roi);
         }
         if (it->second.isAllocatedOnTheFly) {
             ///Plane allocated on the fly only have a temp image if using the cache and it is defined over the render window only

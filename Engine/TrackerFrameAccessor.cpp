@@ -386,7 +386,6 @@ TrackerFrameAccessor::GetImage(int /*clip*/,
                                         eImageBitDepthFloat,
                                         true,
                                         _imp->context->getNode()->getEffectInstance().get(),
-                                        eStorageModeRAM /*returnOpenGLTex*/,
                                         frame);
     std::map<ImagePlaneDesc, ImagePtr> planes;
     EffectInstance::RenderRoIRetCode stat = effect->renderRoI(args, &planes);

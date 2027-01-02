@@ -2385,7 +2385,6 @@ private:
                                                                                                                imageDepth,
                                                                                                                false,
                                                                                                                activeInputToRender.get(),
-                                                                                                               eStorageModeRAM,
                                                                                                                time) );
                 EffectInstance::RenderRoIRetCode retCode;
                 retCode = activeInputToRender->renderRoI(*renderArgs, &planes);
@@ -2497,7 +2496,6 @@ DefaultScheduler::processFrame(const BufferedFrames& frames)
                                                                                                        imageDepth,
                                                                                                        false,
                                                                                                        effect.get(),
-                                                                                                       eStorageModeRAM,
                                                                                                        frame.time,
                                                                                                        inputImages) );
         try {

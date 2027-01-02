@@ -30,6 +30,7 @@
 #include <optional>
 #include <sstream>
 #include <algorithm> // min, max
+#include <bitset>
 #include <limits>
 #include <fstream>
 #include <cassert>
@@ -177,6 +178,9 @@ EffectInstance::convertPlanesFormatsIfNeeded(const AppInstancePtr& app,
     if (!imageConversionNeeded) {
         return inputImage;
     } else {
+        // (if it stayed on the GPU)
+        OpenGLFrameLease::ensureRAM(inputImage);
+
         /**
          * Lock the downscaled image so it cannot be resized while creating the temp image and calling convertToFormat.
          **/
@@ -1237,6 +1241,12 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                     /// This corresponds to choice A)
                     inputArgs->components = requestedComponents;
                 }
+                if ( inputArgs->gpuTarget && !inputArgs->gpuTarget->broken && fetchUserSelectedComponentsUpstream &&
+                     ( (inputArgs->components.size() != 1) || (askedOfThisNode.size() != 1) ||
+                       ( inputArgs->components.front().getNumComponents() != askedOfThisNode.front().getNumComponents() ) ) ) {
+                    // converted below, in RAM
+                    inputArgs->gpuTarget->broken = GPUChainBreak::Components;
+                }
 
 
                 std::map<ImagePlaneDesc, ImagePtr> identityPlanes;
@@ -1392,11 +1402,11 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     bool otherAPIAfterOpenGL = false;
     // what allows each GPU API for this render, filled with the choice of the API below
     std::array<GPUApiLevels, kGPUApiCount> levels;
-    // NATRON_GPU_RENDER_LOG=1: a GPU render failed, and what renders next
-    const auto logFailedGPURender = [&](GPUApi failed) {
+    // NATRON_GPU_RENDER_LOG=1: a GPU render failed, or could not be done now, and what renders next
+    const auto logFailedGPURender = [&](GPUApi failed, GPUChainBreak why = GPUChainBreak::Failed) {
         if ( gpuRenderLogEnabled(failed) ) {
             const GPUApiChoice next = chooseGPUApi( frameArgs->gpuApiOrder, levels, args.excludedGPUApis | gpuApiBit(failed), canRenderOnCPU() );
-            logGPURenderFailed(failed, getScriptName_mt_safe(), args.time, &next);
+            logGPURenderFailed(failed, getScriptName_mt_safe(), args.time, &next, why);
         }
     };
     const auto renderAgainWithoutGPU = [&](GPUApi failed) -> RenderRoIRetCode {
@@ -1423,10 +1433,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
             return eRenderRoIRetCodeFailed;
         }
-        if (!glNoContext && !ownGPUWaitRefused) {
-            // (else OpenGL was only busy: every context was in use, or an input was)
-            logFailedGPURender(failed);
-        }
+        // (not a failure if OpenGL was only busy: every context was in use, or an input was)
+        const GPUChainBreak why = glNoContext ? GPUChainBreak::NoContext : ownGPUWaitRefused ? GPUChainBreak::InputBusy : GPUChainBreak::Failed;
+        logFailedGPURender(failed, why);
         if ( (failed == GPUApi::OpenGL) && (openGLSupport != ePluginOpenGLRenderSupportYes) && !otherAPIAfterOpenGL ) {
             // The plug-in can only use GPU or doesn't support GPU
             if ( !getNode()->hasPersistentMessage() ) {
@@ -1437,6 +1446,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         glContext = nullptr;
         std::unique_ptr<RenderRoIArgs> newArgs( new RenderRoIArgs(args) );
         newArgs->excludedGPUApis |= gpuApiBit(failed);
+        newArgs->excludedGPUApiReason = why;
 
         return renderRoI(*newArgs, outputPlanes);
     };
@@ -1561,7 +1571,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         useOpenGL = true;
 
         // If the plug-in knows how to render on CPU, check if we actually should not render on CPU instead.
-        // (An OpenGL render is read back into a RAM image, which is not cached, as before #1984.)
+        // (The image of an OpenGL render is not cached, in RAM or on the GPU, GPUChain.h.)
         if (openGLSupport == ePluginOpenGLRenderSupportYes) {
             // User want to force caching of this node but we cannot cache OpenGL renders, so fallback on CPU.
             // If a node has multiple outputs, do not render it on OpenGL since we do not use the cache. We could end-up
@@ -1781,6 +1791,43 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     ImagePlanesToRenderPtr planesToRender = std::make_shared<ImagePlanesToRender>();
     planesToRender->useOpenGL = useOpenGL;
     planesToRender->useGPU = useGPU;
+    planesToRender->gpuAttempt = static_cast<int>( std::bitset<32>(args.excludedGPUApis).count() ) + 1;
+
+    // The chains of GPU renders (GPUChain.h). The GPU API of this render, none for a render on the CPU:
+    const std::optional<GPUApi> gpuApi = useOpenGL ? std::optional<GPUApi>(GPUApi::OpenGL) : bufferApi;
+    const bool hasGPURender = !dynamic_cast<DiskCacheNode*>(this) && getNode()->getPlugin() && getNode()->getPlugin()->supportsAnyGPUApi();
+    // Why it is on the CPU (if gpuApi isn't set), for the log: the conditions of usableGPUApis() and mustBeCached(), to be
+    // changed with them
+    const auto whyOnCPU = [&]() {
+        if (args.excludedGPUApis) {
+            return args.excludedGPUApiReason;
+        }
+        // the plug-in's support on this instance, which may depend on its parameters
+        bool declined = supportsOpenGLRender() == ePluginOpenGLRenderSupportNone;
+        for (const GPUApiLevels& l : levels) {
+            declined = declined && (l.plugin == GPUSupport::None);
+        }
+
+        return declined ? GPUChainBreak::Declined :
+               getNode()->isForceCachingEnabled() ? GPUChainBreak::ForceCaching :
+               (frameArgs->visitsCount > 1) ? GPUChainBreak::SeveralReaders :
+               (args.time != args.callerRenderTime) ? GPUChainBreak::OtherTime :
+               onlyInChain.refused ? GPUChainBreak::NotBetweenGPUNodes : GPUChainBreak::PlannedCPU;
+    };
+    // how it takes its inputs
+    std::optional<GPUTarget> inputTarget;
+    if ( hasGPURender && glLease && glLease->chainsImages() ) {
+        inputTarget.emplace();
+        inputTarget->consumer = getNode()->getFullyQualifiedName();
+        inputTarget->api = gpuApi;
+        if (!gpuApi) {
+            inputTarget->broken = whyOnCPU();
+        } else {
+            inputTarget->hostStep = stepInRAMAfterRender( args.time, args.view, processChannels, outputClipPrefComps.getNumComponents() );
+        }
+    }
+    // why its output isn't left on the GPU for the render that asked for it: decided when the output is allocated
+    std::optional<GPUChainBreak> outputInRAM = GPUChainBreak::Cached;
     FramesNeededMapPtr framesNeeded = std::make_shared<FramesNeededMap>();
     if (isFrameOrderAffected && createInCache) {
         // A cache entry with this key, rendered out of order (e.g. in the Viewer), would be returned by
@@ -2275,7 +2322,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             try {
                 inputCode = renderInputImagesForRoI(requestPassData,
                                                     useTransforms,
-                                                    storage,
+                                                    inputTarget,
                                                     args.time,
                                                     args.view,
                                                     rod,
@@ -2336,6 +2383,53 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
     ///For all planes, if needed allocate the associated image
     if (hasSomethingToRender) {
+        if (args.gpuTarget) {
+            outputInRAM = [&]() -> std::optional<GPUChainBreak> {
+                const GPUTarget& target = *args.gpuTarget;
+                if (!gpuApi) {
+                    return hasGPURender ? whyOnCPU() : GPUChainBreak::PlannedCPU;
+                }
+                if (target.broken) {
+                    return target.broken;
+                }
+                if (target.api != gpuApi) {
+                    return GPUChainBreak::OtherAPI;
+                }
+                if (gpuApi != GPUApi::OpenGL) {
+                    return GPUChainBreak::APINotChainedYet;
+                }
+                if (frameArgs->visitsCount > 1) {
+                    // (a plug-in that needs OpenGL: rendered once per reader, as is a node that several nodes read through a Dot, which
+                    // counts as one reader. Each reader gets an image of its own, whose texture it may take)
+                    return GPUChainBreak::SeveralReaders;
+                }
+                if ( (planesToRender->planes.size() != 1) || (args.components.size() != 1) ) {
+                    return GPUChainBreak::Planes;
+                }
+                if ( isDuringPaintStroke || (planesToRender->rectsToRender.size() != 1) || planesToRender->rectsToRender.front().isIdentity ||
+                     (planesToRender->rectsToRender.front().rect != downscaledImageBounds) ) {
+                    return GPUChainBreak::PaintStroke;
+                }
+                // (the same conversions as in renderHandler(), and at the end of this function)
+                const ImagePlaneDesc& plane = planesToRender->planes.begin()->first;
+                if ( ( (plane.isColorPlane() ? outputClipPrefComps : plane) != outputClipPrefComps ) ||
+                     ( outputClipPrefComps.getNumComponents() != args.components.front().getNumComponents() ) ) {
+                    return GPUChainBreak::Components;
+                }
+                if (outputDepth != args.bitdepth) {
+                    return GPUChainBreak::Depth;
+                }
+                if (inputTarget && inputTarget->hostStep) {
+                    return inputTarget->hostStep;
+                }
+                if ( !glLease->mayKeepImages() ) {
+                    return GPUChainBreak::NoWait;
+                }
+                const std::size_t bytes = static_cast<std::size_t>( downscaledImageBounds.area() ) * 4 * getSizeOfForBitDepth(args.bitdepth);
+
+                return glLease->keptImageFits(bytes) ? std::nullopt : std::optional<GPUChainBreak>(GPUChainBreak::Budget);
+            }();
+        }
         for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planesToRender->planes.begin();
              it != planesToRender->planes.end(); ++it) {
             const ImagePlaneDesc *components = 0;
@@ -2357,7 +2451,15 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 continue;
             }
 
-            if (!it->second.fullscaleImage) {
+            if (args.gpuTarget && !outputInRAM) {
+                assert(useOpenGL && !renderFullScaleThenDownscale && !it->second.fullscaleImage);
+                it->second.fullscaleImage = std::make_shared<Image>(*key,
+                                                                    Image::makeParams(rod, downscaledImageBounds, par, args.mipmapLevel,
+                                                                                      isProjectFormat, *components, args.bitdepth,
+                                                                                      planesToRender->outputPremult, fieldingOrder),
+                                                                    Image::OnGPU());
+                it->second.downscaleImage = it->second.fullscaleImage;
+            } else if (!it->second.fullscaleImage) {
                 ///The image is not cached
                 allocateImagePlane(*key,
                                    rod,
@@ -3060,6 +3162,18 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         }
     }
 #endif
+
+    const auto logged = [](const std::optional<GPUApi>& api) { return api && gpuRenderLogEnabled(*api); };
+    if ( args.gpuTarget && hasGPURender && ( logged(gpuApi) || logged(args.gpuTarget->api) ) ) {
+        if ( !outputInRAM && planesToRender->planes.begin()->second.downscaleImage->isRAMValid() ) {
+            // the plug-in rendered in a texture of another depth (OfxEffectInstance::render())
+            outputInRAM = GPUChainBreak::Depth;
+        }
+        // one of the two renders on the GPU
+        if ( outputInRAM && ( args.gpuTarget->api || (gpuApi && hasSomethingToRender) ) ) {
+            logGPUChainBroken( getNode()->getFullyQualifiedName(), args.gpuTarget->consumer, args.time, *outputInRAM, glLease ? glLease->renderID() : 0 );
+        }
+    }
 
     assert( !outputPlanes->empty() );
     // a frame rendered: the error log may say again that a frame was not rendered (renderAgainWithoutGPU)

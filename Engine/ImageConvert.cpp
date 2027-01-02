@@ -715,6 +715,8 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                              bool requiresUnpremult,
                              Image* dstImg) const
 {
+    requireRAM();
+    dstImg->requireRAM();
     QWriteLocker k(&dstImg->_entryLock);
     QReadLocker k2(&_entryLock);
 

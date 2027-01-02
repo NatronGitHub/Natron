@@ -40,6 +40,7 @@
 #include <vector>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QDebug>
 #include <QtCore/QThread>
 #include <QtCore/QMetaObject>
 #include <QtCore/QString>
@@ -51,7 +52,10 @@
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/Image.h"
 #include "Engine/MemoryInfo.h"
+#include "Engine/Node.h"
+#include "Engine/OfxClipInstance.h"
 #include "Engine/Settings.h"
 
 #ifdef _WIN32
@@ -271,6 +275,9 @@ struct GPUContextPoolPrivate
     // pools' factories without the mutex
     std::atomic<unsigned long long> texturePoolBytes{GPUContextPool::texturePoolBytesPerContext(1)};
     std::atomic<unsigned> next{0};
+    // the images that the frames in flight keep on each device (addKeptImage()), and their budget for the tests
+    std::multimap<int, std::weak_ptr<OFX::Host::ImageEffect::GPUImage> > keptImages;
+    std::int64_t keptImagesBudgetForTests = -1;
     // render clones to detach from their context (deferDetach()), kept alive until then
     DeferredMap deferredDetach;
     // render clones detached by a render thread, to destroy on the main thread (destroyDetached())
@@ -283,6 +290,9 @@ struct GPUContextPoolPrivate
     // held while deferred clones are detached, so that their main instance outlives the detach. Never held while a
     // clone is destroyed: its destructor locks it (detachDeferredClonesOf())
     std::mutex detachMutex;
+
+    /// GPUContextPool::keptImageFits(), without the trim. withPendingDeletion: with the textures that wait for their deletion
+    bool keptImageFits(int device, std::size_t bytes, bool withPendingDeletion) const;
 
     GL::ContextPool* pool(int device)
     {
@@ -522,6 +532,97 @@ GPUContextPool::acquire(const void* key,
     }
 
     return context;
+}
+
+GL::Context*
+GPUContextPool::acquireContext(const void* key,
+                               int device,
+                               const GL::Context* context,
+                               const std::function<bool()>& abort)
+{
+    GL::ContextPool* pool = _imp->pool(device);
+
+    return pool ? pool->acquireContext(key, *context, abort) : nullptr;
+}
+
+void
+GPUContextPool::addKeptImage(int device,
+                             const OFX::Host::ImageEffect::GPUImagePtr& image)
+{
+    std::lock_guard<std::mutex> k(_imp->mutex);
+    for (auto it = _imp->keptImages.begin(); it != _imp->keptImages.end(); ) {
+        it = it->second.expired() ? _imp->keptImages.erase(it) : std::next(it);
+    }
+    _imp->keptImages.emplace(device, image);
+}
+
+bool
+GPUContextPool::keptImageFits(int device,
+                              std::size_t bytes)
+{
+    if ( _imp->keptImageFits(device, bytes, true) ) {
+        return true;
+    }
+    // The textures of the images that an aborted frame dropped stay until their context is next current: now, on the
+    // contexts that no render uses, rather than wait for a render that may take another one
+    if ( !_imp->keptImageFits(device, bytes, false) ) {
+        return false; // the images in use take the room: the trim would only free textures that the next renders need
+    }
+    trimUnclaimedTexturePools();
+
+    return _imp->keptImageFits(device, bytes, true);
+}
+
+std::size_t
+GPUContextPool::pendingDeletionBytes(int device) const
+{
+    std::size_t ret = 0;
+    for (int d : devices()) {
+        GL::ContextPool* const pool = ( (device >= 0) && (d != device) ) ? nullptr : _imp->pool(d);
+        ret += pool ? pool->pendingDeletionBytes() : 0;
+    }
+
+    return ret;
+}
+
+bool
+GPUContextPoolPrivate::keptImageFits(int device,
+                                     std::size_t bytes,
+                                     bool withPendingDeletion) const
+{
+    // declared first: the last references to images, if their frames dropped theirs meanwhile, go without the mutex
+    std::vector<OFX::Host::ImageEffect::GPUImagePtr> images;
+    std::lock_guard<std::mutex> k(mutex);
+    for (int d : devices) {
+        if ( (device >= 0) && (d != device) ) {
+            continue;
+        }
+        const std::int64_t memory = renderers[d].maxMemBytes;
+        const std::int64_t budget = (keptImagesBudgetForTests >= 0) ? keptImagesBudgetForTests :
+                                    (memory > 0) ? memory / 4 : std::int64_t(1) << 30;
+        // with the textures of the images that are gone, until they are deleted
+        const auto pool = pools.find(d);
+        std::size_t used = bytes + ( withPendingDeletion && (pool != pools.end()) ? pool->second->pendingDeletionBytes() : 0 );
+        const auto range = keptImages.equal_range(d);
+        for (auto it = range.first; it != range.second; ++it) {
+            images.push_back( it->second.lock() );
+            if ( images.back() && images.back()->available() ) {
+                used += images.back()->bytes();
+            }
+        }
+        if (used > (std::size_t)budget) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void
+GPUContextPool::setKeptImagesBudgetForTests(std::int64_t bytes)
+{
+    std::lock_guard<std::mutex> k(_imp->mutex);
+    _imp->keptImagesBudgetForTests = bytes;
 }
 
 int
@@ -847,12 +948,17 @@ thread_local OpenGLActionContext::Held OpenGLActionContext::tHeld;
 
 OpenGLFrameLease::OpenGLFrameLease(bool needed,
                                    bool isFrameRender,
-                                   const AbortableRenderInfoPtr& abortInfo)
+                                   const AbortableRenderInfoPtr& abortInfo,
+                                   double time)
     : _abortInfo(abortInfo)
     , _owner( std::this_thread::get_id() )
     , _previous(tCurrent)
+    , _time(time)
 {
+    static std::atomic<int> renders{0};
+    _renderID = ++renders;
     _wanted = needed && appPTR && appPTR->getGPUContextPool() && appPTR->getCurrentSettings()->isOpenGLRenderingEnabled();
+    _chains = _wanted && appPTR->getCurrentSettings()->isGPURenderChainingEnabled();
     // Only the render of a frame by a render thread may wait for a context in its OpenGL actions: never the main
     // thread (the render args of actions, of a preview, of a project load), and never a frame render nested in another
     // one of this thread (in an action of an outer render)
@@ -869,6 +975,9 @@ OpenGLFrameLease::~OpenGLFrameLease()
 {
     assert(tCurrent == this);
     tCurrent = _previous;
+    if (_hasTransfers) {
+        logGPUTransfersTotal(GPUApi::OpenGL, _time, _transfers, _renderID);
+    }
     if (_previous) {
         // the outer frame keeps the device that this one chose
         _previous->_device = _device;
@@ -933,11 +1042,26 @@ OpenGLActionContext::OpenGLActionContext(const OpenGLFrameLease& lease)
         // Python expression).
         PythonGILUnlocker gilUnlocker;
         AbortableRenderInfoWPtr weakAbort = lease._abortInfo;
-        context = pool->acquire( &lease, &device, true, [weakAbort]() {
+        const auto aborted = [weakAbort]() {
             AbortableRenderInfoPtr a = weakAbort.lock();
 
-            return a && a->isAborted();
-        } );
+            // As EffectInstance::aborted(): a render that can't be aborted goes on when its viewer aborts its renders (the other
+            // viewers' renders during a playback, Gui::renderViewersAndRefreshKnobsAfterTimelineTimeChange()), so it waits
+            return a && a->canAbort() && a->isAborted();
+        };
+        if (lease._chainContext) {
+            // The images that this frame keeps are on that context. The thread holds no context here, and the thread that
+            // holds this one waits for nothing, as above: this wait is no longer than the OpenGL actions of the other
+            // frames that use it
+            context = pool->acquireContext(&lease, device, lease._chainContext, aborted);
+            if ( !context && !aborted() ) {
+                // destroyed since: no image is left on it
+                lease._chainContext = nullptr;
+            }
+        }
+        if (!context && !lease._chainContext) {
+            context = pool->acquire(&lease, &device, true, aborted);
+        }
     } else {
         context = pool->acquire(&lease, &device, false);
     }
@@ -964,6 +1088,87 @@ OpenGLActionContext::~OpenGLActionContext()
         const void* key = tHeld.key;
         tHeld = Held();
         appPTR->getGPUContextPool()->release(key, device);
+    }
+}
+
+bool
+OpenGLFrameLease::keptImageFits(std::size_t bytes) const
+{
+    GPUContextPool* pool = appPTR ? appPTR->getGPUContextPool() : nullptr;
+
+    return pool && pool->keptImageFits(_device, bytes);
+}
+
+void
+OpenGLFrameLease::imageKept(const OFX::Host::ImageEffect::GPUImagePtr& image) const
+{
+    assert( image && GL::contextOf(*image) && (GL::contextOf(*image) == contextOfThisThread()) );
+    _chainContext = GL::contextOf(*image);
+    appPTR->getGPUContextPool()->addKeptImage(_device, image);
+}
+
+void
+OpenGLFrameLease::addTransfers(const OFX::Host::ImageEffect::GPUTransferCounts& counts) const
+{
+    _hasTransfers = true;
+    _transfers.uploads += counts.uploads;
+    _transfers.readbacks += counts.readbacks;
+    _transfers.reused += counts.reused;
+    _transfers.kept += counts.kept;
+    _transfers.copies += counts.copies;
+}
+
+void
+OpenGLFrameLease::ensureRAM(const ImagePtr& image)
+{
+    if ( !image || image->isRAMValid() ) {
+        return;
+    }
+    const EffectInstancePtr producer = image->getGPUProducer();
+    const RectI bounds = image->getBounds();
+    const Image::GPUImagePtr gpuImage = image->getGPUImage();
+    std::string why = "no context";
+    bool ok = false;
+    if (tCurrent) {
+        // The context that this thread holds in an OpenGL action, also in a parallel work that runs on it (a function of
+        // multiThread(), OfxHost.cpp), which may not take a context; else the one of the images of the frame
+        std::optional<OpenGLActionContext> action;
+        GL::Context* context = contextOfThisThread();
+        if (!context) {
+            action.emplace(*tCurrent);
+            context = action->context();
+        }
+        if ( context && gpuImage && (GL::contextOf(*gpuImage) == context) ) {
+            try {
+                image->allocateRAM();
+            } catch (const std::bad_alloc&) {
+                // as a failed read-back: the callers render again without the GPU
+                qDebug() << "OpenGL read-back: no memory for the image";
+                throw OpenGLTextureAllocationError();
+            }
+            GL::CurrentContext current(*context);
+            if ( current.ok() ) {
+                const OfxRectI r = { bounds.x1, bounds.y1, bounds.x2, bounds.y2 };
+                OfxImage ram( image, OfxImageCommon::eAccessWrite, bounds, Transform::Matrix3x3Ptr(), 0,
+                              gpuImage->components(), image->getComponentsCount(), image->getPixelAspectRatio() );
+                ok = GL::readBack(current, *gpuImage, ram, r, &why);
+            }
+            if (!ok) {
+                image->releaseRAM();
+            }
+        }
+    }
+    const std::string name = producer ? producer->getNode()->getFullyQualifiedName() : std::string();
+    if (!ok) {
+        qDebug() << name.c_str() << "OpenGL read-back:" << why.c_str() << "- rendering again";
+        throw OpenGLTextureAllocationError();
+    }
+    OFX::Host::ImageEffect::GPUTransferCounts counts;
+    counts.readbacks = 1;
+    tCurrent->addTransfers(counts);
+    logLateGPUReadback(GPUApi::OpenGL, name, image->getKey().getTime(), tCurrent->_renderID);
+    if ( producer && image->mustFixGPUNaNs() ) {
+        producer->convertNaNs(image, bounds);
     }
 }
 
@@ -1161,10 +1366,11 @@ OpenGLRenderScope::loadTexture(OFX::Host::ImageEffect::ClipInstance& clip,
     assert( ok() && !_fetching );
     struct Fetching
     {
-        bool& f;
-        explicit Fetching(bool& b) : f(b) { f = true; }
-        ~Fetching() { f = false; }
-    } fetching(_fetching);
+        OpenGLRenderScope& scope;
+        Fetching(OpenGLRenderScope& s, const OFX::Host::ImageEffect::ClipInstance& clip)
+            : scope(s) { scope._fetching = true; scope._loadingClip = &clip; }
+        ~Fetching() { scope._fetching = false; scope._loadingClip = nullptr; }
+    } fetching(*this, clip);
 
     try {
         return _session->loadTexture(clip, time, format, region);
@@ -1173,6 +1379,15 @@ OpenGLRenderScope::loadTexture(OFX::Host::ImageEffect::ClipInstance& clip,
         _outOfMemory = true;
         throw;
     }
+}
+
+bool
+OpenGLRenderScope::gaveTexture(const OFX::Host::ImageEffect::ClipInstance& clip,
+                               const ImageKey& key) const
+{
+    return std::any_of(_gaveTexture.begin(), _gaveTexture.end(), [&](const auto& gave) {
+        return gave.first == &clip && gave.second == key;
+    });
 }
 
 OpenGLRenderScope::Fetch::Fetch(OpenGLRenderScope* scope)

@@ -1051,6 +1051,7 @@ TEST_F(OpenCLRender, NextApiWhenAnInputOfTheOpenGLActionIsBusy)
     }
     const std::string err = testing::internal::GetCapturedStderr();
     EXPECT_EQ( std::string::npos, err.find(" render failed: ") ) << "busy, not failed: " << err;
+    EXPECT_NE( std::string::npos, err.find("OpenGL render not possible (input-busy): " + down->getScriptName_mt_safe() + " frame 1, next: OpenCL\n") ) << err;
     EXPECT_TRUE(renderedX);
     EXPECT_TRUE(renderedDown);
     EXPECT_EQ( 0, counter("RenderLock.InstanceSafe.waitTimeout") );

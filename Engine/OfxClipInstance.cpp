@@ -86,6 +86,9 @@ public:
     bool optional;
     bool mask;
     std::shared_ptr<TLSHolder<OfxClipInstance::ClipTLSData> > tlsData;
+    /// an OpenGL render of the plug-in fetched an image again after it got its texture, so the texture is copied for it.
+    /// For all the renders of the node: its render clones share its clips (HostSupport's copy of an Instance)
+    std::atomic<bool> fetchesAgain{false};
 
 public:
     OfxClipInstancePrivate(OfxClipInstance* publicInterface,
@@ -1087,7 +1090,6 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
                                       &comp,
                                       mapImageToClipPref,
                                       false /*dontUpscale*/,
-                                      eStorageModeRAM,
                                       nullptr,
                                       &renderWindow,
                                       &transform,
@@ -1096,6 +1098,24 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
 
     if ( !image || renderWindow.isNull() ) {
         return 0;
+    }
+    OpenGLRenderScope* const glScope = OpenGLRenderScope::current();
+    const bool loadingTexture = glScope && glScope->isLoadingTexture(*this);
+    // The texture itself, as renderRoI() made the image for this render only. If the plug-in then fetches the image again,
+    // the nodes above render again, 2^n times above n such nodes: so from then on, the clip gets a copy of the texture
+    OFX::Host::ImageEffect::GPUImageUse gpuUse = OFX::Host::ImageEffect::GPUImageUse::Last;
+    if ( glScope && glScope->gaveTexture( *this, image->getKey() ) ) {
+        _imp->fetchesAgain = true;
+    }
+    if (_imp->fetchesAgain) {
+        gpuUse = OFX::Host::ImageEffect::GPUImageUse::Shared;
+    } else if ( loadingTexture && image->getGPUImage() ) {
+        glScope->setGaveTexture( *this, image->getKey() );
+    }
+    if (!image->isRAMValid() && !loadingTexture) {
+        // the image stayed on the GPU for this OpenGL render (GPUChain.h), but the plug-in wants it in RAM
+        // (clipGetImage): copied now. (A std::bad_alloc if it can't be: rendered again without OpenGL.)
+        OpenGLFrameLease::ensureRAM(image);
     }
 
     std::string components;
@@ -1126,7 +1146,7 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
     // the earlier frames, with its source images. An earlier frame may have to render other pixels of one of them (a
     // cached image of a node upstream that both frames use, e.g. one that a Transform passes through, #248), or to grow
     // it: the image is only pinned (Image::BufferPin), which no render waits for (#2556), so no copy is needed.
-    *retImage = new OfxImage(image, OfxImageCommon::eAccessRead, renderWindow, transform, transformEdges, components, nComps, par);
+    *retImage = new OfxImage(image, OfxImageCommon::eAccessRead, renderWindow, transform, transformEdges, components, nComps, par, gpuUse);
 
     return true;
 } // OfxClipInstance::getInputImageInternal
@@ -1235,6 +1255,16 @@ OfxClipInstance::getOutputImageInternal(const std::string* ofxPlane,
         assert( nComps == (int)outputImage->getComponentsCount() );
         if ( nComps != (int)outputImage->getComponentsCount() ) {
             return false;
+        }
+    }
+
+    if ( !outputImage->isRAMValid() ) {
+        // the output of an OpenGL render, which stays on the GPU (GPUChain.h). The render takes it without pixels, for
+        // OpenGLRenderScope::setOutput(); a plug-in that then asks for it with clipGetImage gets memory that it may read and
+        // write, as without the chains. What it writes there is dropped: the output is the texture
+        const OpenGLRenderScope* const glScope = OpenGLRenderScope::current();
+        if ( !glScope || !glScope->ok() || glScope->session().output() ) {
+            outputImage->allocateRAM();
         }
     }
 
@@ -1449,16 +1479,22 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
     // plug-in holds its images across clipGetImage, which may wait for other threads, and those may render other
     // pixels of the same cached image meanwhile (mark them, write them, mark them as rendered), as this render does
     // with the pixels it owns.
-    const NATRON_NAMESPACE::Image::BufferPinPtr pin = std::make_shared<NATRON_NAMESPACE::Image::BufferPin>(internalImage);
+    // (An image of a chain of GPU renders has no pixels in RAM: no pin and a null data pointer. HostSupport's RenderSession
+    // takes its GPU image, or for an output keeps its texture: see GPUChain.h.)
+    const bool inRAM = internalImage->isRAMValid();
+    const NATRON_NAMESPACE::Image::BufferPinPtr pin = inRAM ? std::make_shared<NATRON_NAMESPACE::Image::BufferPin>(internalImage) : nullptr;
 
     // The bounds of the image at the moment we peak the rowBytes and the internal buffer pointer.
     // Note that once the pin is released, the image may be resized afterwards (only bigger)
-    const RectI bounds = pin->getBounds();
+    const RectI bounds = pin ? pin->getBounds() : internalImage->getBounds();
     const RectI pluginsSeenBounds = renderWindow.intersect(bounds);
 
     int dataSizeOf = getSizeOfForBitDepth( internalImage->getBitDepth() );
 
-    if (isSrcImage) {
+    if (!inRAM) {
+        ofxImageBase->setIntProperty(kOfxImagePropRowBytes, bounds.width() * nComps * dataSizeOf);
+        ofxImageBase->setPointerProperty(kOfxImagePropData, nullptr);
+    } else if (isSrcImage) {
         // Some plug-ins need a local version of the input image because they modify it (e.g: ReMap). This is out of spec
         // and if it does so, it may modify the cached output of the node from which this input image comes from.
         // To circumvent this, we copy the source image into a local temporary buffer only used by the plug-in which is released

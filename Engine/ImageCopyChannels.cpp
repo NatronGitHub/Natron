@@ -565,8 +565,13 @@ Image::copyUnProcessedChannelsForDepth(const bool premult,
 bool
 Image::canCallCopyUnProcessedChannels(const std::bitset<4> processChannels) const
 {
-    int numComp = getComponents().getNumComponents();
+    return hasUnProcessedChannels(getComponents().getNumComponents(), processChannels);
+}
 
+bool
+Image::hasUnProcessedChannels(int numComp,
+                              const std::bitset<4> processChannels)
+{
     if (numComp == 0) {
         return false;
     }
@@ -633,6 +638,10 @@ Image::copyUnProcessedChannels(const RectI& roi,
         return;
     }
 
+    requireRAM();
+    if (originalImage) {
+        originalImage->requireRAM();
+    }
     QWriteLocker k(&_entryLock);
     assert( !originalImage || getBitDepth() == originalImage->getBitDepth() );
 

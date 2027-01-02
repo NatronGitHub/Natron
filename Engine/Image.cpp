@@ -34,6 +34,8 @@
 
 #include <QDebug>
 
+#include <ofxhGPUImage.h>
+
 #include "Global/MathUtils.h"
 #include "Engine/AppManager.h"
 #include "Engine/ViewIdx.h"
@@ -714,6 +716,63 @@ Image::Image(const ImageKey & key,
     allocateMemory();
 }
 
+Image::Image(const ImageKey & key,
+             const ImageParamsPtr& params,
+             OnGPU)
+    : CacheEntryHelper<unsigned char, ImageKey, ImageParams>( key, params, NULL )
+    , _ramValid(false)
+    , _useBitmap(false)
+{
+    _bitDepth = params->getBitDepth();
+    _depthBytesSize = getSizeOfForBitDepth(_bitDepth);
+    _nbComponents = params->getComponents().getNumComponents();
+    _rod = params->getRoD();
+    _bounds = params->getBounds();
+    _par = params->getPixelAspectRatio();
+    _premult = params->getPremultiplication();
+    _fielding = params->getFieldingOrder();
+}
+
+bool
+Image::hasPixels() const
+{
+    return _ramValid || ( _gpuImage && _gpuImage->available() );
+}
+
+void
+Image::setGPUImage(const GPUImagePtr& image,
+                   const EffectInstancePtr& producer,
+                   bool fixNaNs)
+{
+    _gpuImage = image;
+    _gpuProducer = producer;
+    _gpuFixNaNs = fixNaNs;
+}
+
+void
+Image::allocateRAM()
+{
+    allocateMemory();
+    _ramValid = true;
+}
+
+void
+Image::releaseRAM()
+{
+    assert(!_cache);
+    _ramValid = false;
+    deallocate();
+}
+
+void
+Image::requireRAM() const
+{
+    assert(_ramValid);
+    if (!_ramValid) {
+        throw std::runtime_error("the pixels of this image are only on the GPU");
+    }
+}
+
 /*This constructor can be used to allocate a local Image. The deallocation should
    then be handled by the user. Note that no view number is passed in parameter
    as it is not needed.*/
@@ -877,6 +936,8 @@ Image::pasteFromForDepth(const Image & srcImg,
     assert( (getBitDepth() == eImageBitDepthByte && sizeof(PIX) == 1) || (getBitDepth() == eImageBitDepthShort && sizeof(PIX) == 2) || (getBitDepth() == eImageBitDepthFloat && sizeof(PIX) == 4) );
     // NOTE: before removing the following asserts, please explain why an empty image may happen
 
+    requireRAM();
+    srcImg.requireRAM();
     QWriteLocker k(&_entryLock);
     // a null lock locks nothing
     QReadLocker k2( (takeSrcLock && &srcImg != this) ? &srcImg._entryLock : nullptr );
@@ -1328,6 +1389,7 @@ Image::BufferPin::BufferPin(const ImagePtr& img)
     , img(img)
 {
     assert(img);
+    img->requireRAM();
     // the lock for reading, so that no ensureBounds() resizes the image meanwhile (it checks _bufferPins with the lock
     // for writing)
     QReadLocker k(&img->_entryLock);
@@ -1437,6 +1499,8 @@ Image::fillUnrenderedFromForDepth(const Image & src,
     assert( getBitDepth() == src.getBitDepth() );
     assert( getComponents() == src.getComponents() );
 
+    requireRAM();
+    src.requireRAM();
     QWriteLocker k(&_entryLock);
     QReadLocker k2(&src._entryLock);
     const RectI roi = roi_.intersect(_bounds).intersect(src._bounds);
@@ -1562,6 +1626,7 @@ Image::fill(const RectI & roi,
             float b,
             float a)
 {
+    requireRAM();
     QWriteLocker k(&_entryLock);
 
     switch ( getBitDepth() ) {
@@ -1585,6 +1650,7 @@ Image::fill(const RectI & roi,
 void
 Image::fillZero(const RectI& roi)
 {
+    requireRAM();
     QWriteLocker k(&_entryLock);
     const RectI intersection = roi.intersect(_bounds);
 
@@ -1902,6 +1968,9 @@ Image::halveRoIForDepth(const RectI & roi,
             (getBitDepth() == eImageBitDepthShort && sizeof(PIX) == 2) ||
             (getBitDepth() == eImageBitDepthFloat && sizeof(PIX) == 4) );
 
+    requireRAM();
+    output->requireRAM();
+
     ///handle case where there is only 1 pixel: nothing to average, copy it.
     ///This happens in buildMipmapLevel() when an intermediate level is 1x1.
     if ( (roi.width() == 1) && (roi.height() == 1) ) {
@@ -2129,6 +2198,9 @@ Image::halve1DImageForDepth(const RectI & roi,
     assert( _bounds.contains(roi) );
     assert( !copyBitMap || usesBitMap() );
 
+    requireRAM();
+    output->requireRAM();
+
     /// Take the lock for both bitmaps since we're about to read/write from them!
     QWriteLocker k1(&output->_entryLock);
     QReadLocker k2(&_entryLock);
@@ -2243,6 +2315,7 @@ Image::checkForNaNsAndFix(const RectI& roi)
         return false;
     }
 
+    requireRAM();
     QWriteLocker k(&_entryLock);
     unsigned int compsCount = getComponentsCount();
     bool hasnan = false;
@@ -2273,6 +2346,7 @@ Image::checkForNaNsNoLock(const RectI& roi) const
         return false;
     }
 
+    requireRAM();
     //QWriteLocker k(&_entryLock);
     unsigned int compsCount = getComponentsCount();
     bool hasnan = false;
@@ -2325,6 +2399,8 @@ Image::upscaleMipmapForDepth(const RectI & roi,
         return;
     }
 
+    requireRAM();
+    output->requireRAM();
     QWriteLocker k1(&output->_entryLock);
     QReadLocker k2(&_entryLock);
     int srcRowSize = _bounds.width() * _nbComponents;

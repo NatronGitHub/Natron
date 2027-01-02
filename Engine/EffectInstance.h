@@ -32,6 +32,7 @@
 #include <memory>
 #include <bitset>
 #include <new> // std::bad_alloc
+#include <optional>
 #include <vector>
 
 #include <QReadWriteLock>
@@ -42,6 +43,7 @@
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/ImageLocker.h"
 #include "Engine/Knob.h" // for KnobHolder
+#include "Engine/GPUChain.h"
 #include "Engine/RectD.h"
 #include "Engine/RectI.h"
 #include "Engine/RenderScale.h"
@@ -178,14 +180,18 @@ public:
         bool byPassCache;
         bool calledFromGetImage;
 
-        // Request what kind of storage we need images to be in return of renderRoI
-        StorageModeEnum returnStorage;
+        // the caller renders with a GPU API, or could have: it takes the image on the GPU if it can (GPUChain.h). Not
+        // set: the caller reads the image in RAM
+        std::optional<GPUTarget> gpuTarget;
 
         // Set to false if you don't want the node to render using the GPU at all
         bool allowGPURendering;
 
         // the GPU APIs whose render of this node failed (GPURender.h): the next one, or the CPU (the CPU retry)
         unsigned int excludedGPUApis;
+
+        // why the last of them was excluded, for the log: Failed, NoContext or InputBusy
+        GPUChainBreak excludedGPUApiReason;
 
         // the time that was passed to the original renderRoI call of the caller node
         double callerRenderTime;
@@ -207,9 +213,10 @@ public:
             , bitdepth(eImageBitDepthFloat)
             , byPassCache(false)
             , calledFromGetImage(false)
-            , returnStorage(eStorageModeRAM)
+            , gpuTarget()
             , allowGPURendering(true)
             , excludedGPUApis(0)
+            , excludedGPUApiReason(GPUChainBreak::Failed)
             , callerRenderTime(0.)
             , renderAgainCount(0)
         {
@@ -226,7 +233,6 @@ public:
                        ImageBitDepthEnum bitdepth_,
                        bool calledFromGetImage,
                        const EffectInstance* caller,
-                       StorageModeEnum returnStorage,
                        double callerRenderTime,
                        const EffectInstance::InputImagesMap & inputImages = EffectInstance::InputImagesMap() )
             : time(time_)
@@ -241,9 +247,10 @@ public:
             , bitdepth(bitdepth_)
             , byPassCache(byPassCache_)
             , calledFromGetImage(calledFromGetImage)
-            , returnStorage(returnStorage)
+            , gpuTarget()
             , allowGPURendering(true)
             , excludedGPUApis(0)
+            , excludedGPUApiReason(GPUChainBreak::Failed)
             , callerRenderTime(callerRenderTime)
             , renderAgainCount(0)
         {
@@ -835,13 +842,18 @@ public:
                                          FrameRequestMap & request);
 
     // Implem is in ParallelRenderArgs.cpp
+    /// Why this effect, which renders with a GPU API, takes the image of its input inputNb in RAM (GPUTarget::broken): the
+    /// planes at this depth, asked at another time than the render's or not, and hostStep: GPUTarget::hostStep
+    std::optional<GPUChainBreak> whyInputInRAM(int inputNb, const std::list<ImagePlaneDesc>& planes, ImageBitDepthEnum depth,
+                                               bool atOtherTime, const std::optional<GPUChainBreak>& hostStep) const;
+
     static EffectInstance::RenderRoIRetCode treeRecurseFunctor(bool isRenderFunctor,
                                                                const NodePtr & node,
                                                                const FramesNeededMap & framesNeeded,
                                                                const RoIMap & inputRois,
                                                                const InputMatrixMapPtr & reroutesMap,
                                                                bool useTransforms,         // roi functor specific
-                                                               StorageModeEnum renderStorageMode, // The storage of the image returned by the current Render
+                                                               const std::optional<GPUTarget>& gpuTarget, // render functor specific: how this render takes its inputs
                                                                unsigned int originalMipmapLevel,         // roi functor specific
                                                                double time,
                                                                ViewIdx view,
@@ -1165,6 +1177,8 @@ public:
         bool useOpenGL;
         void* glContextData; ///< the plug-in's kNatronOfxImageEffectPropOpenGLContextData on this context, if any
         std::bitset<4> processChannels;
+        int gpuAttempt = 1; ///< see ImagePlanesToRender
+        bool fixNaNs = false; ///< the NaNs of the output are to be converted (convertNaNs()), when its pixels are in RAM
     };
 
 protected:
@@ -1278,7 +1292,6 @@ public:
                                       const ImagePlaneDesc* layer, //< if set, fetch this specific layer, otherwise use what's in the clip pref
                                       const bool mapToClipPrefs,
                                       const bool dontUpscale,
-                                      const StorageModeEnum returnStorage,
                                       const ImageBitDepthEnum* textureDepth,
                                       RectI* roiPixel,
                                       Transform::Matrix3x3Ptr* transform = 0,
@@ -1741,6 +1754,8 @@ public:
         /// thread, not cached
         bool useGPU;
         void* glContextData; ///< see RenderActionArgs::glContextData
+        /// 1, or more if the render failed with this number of GPU APIs less one: for the log
+        int gpuAttempt = 1;
 
         ImagePlanesToRender()
             : rectsToRender()
@@ -2631,7 +2646,7 @@ private:
     /// \returns false if rendering was aborted
     RenderRoIRetCode renderInputImagesForRoI(const FrameViewRequest* request,
                                              bool useTransforms,
-                                             StorageModeEnum renderStorageMode,
+                                             const std::optional<GPUTarget>& gpuTarget,
                                              double time,
                                              ViewIdx view,
                                              const RectD & rod,
@@ -2645,6 +2660,20 @@ private:
                                              const EffectInstance::ComponentsNeededMap & compsNeeded,
                                              EffectInstance::InputImagesMap *inputImages,
                                              RoIMap* inputsRoI);
+
+    /**
+     * @brief The first step that Natron does in RAM after the render of this effect for its output of nComps components,
+     * if any: its host mask (HostMask), its host mix (HostMix), or the channels that it doesn't process (HostChannels).
+     * It reads the output, the preferred input, and the host's mask input.
+     **/
+    std::optional<GPUChainBreak> stepInRAMAfterRender(double time, ViewIdx view, const std::bitset<4>& processChannels, int nComps) const;
+
+public:
+
+    /// Converts the NaNs of roi in image, an output of this effect, to 1, with a warning on the node if there are any
+    void convertNaNs(const ImagePtr& image, const RectI& roi);
+
+private:
 
     static ImagePtr convertPlanesFormatsIfNeeded(const AppInstancePtr& app,
                                                                  const ImagePtr& inputImage,

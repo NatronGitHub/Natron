@@ -102,7 +102,6 @@ renderWithoutRequestPass(const NodePtr& node,
                                                                                                   effect->getBitDepth(-1),
                                                                                                   false, // calledFromGetImage
                                                                                                   effect.get(),
-                                                                                                  eStorageModeRAM, // returnStorage
                                                                                                   time ) ); // callerRenderTime
     std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
 

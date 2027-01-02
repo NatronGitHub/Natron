@@ -503,7 +503,6 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
                                                                                                   effect->getBitDepth(-1),
                                                                                                   false, // calledFromGetImage
                                                                                                   effect.get(),
-                                                                                                  eStorageModeRAM, // returnStorage
                                                                                                   time ) ); // callerRenderTime
     renderArgs->allowGPURendering = allowGPURendering;
     std::map<ImagePlaneDesc, ImagePtr> outputPlanes;

@@ -496,7 +496,8 @@ Settings::initializeKnobsRendering()
     _convertNaNValues->setName("convertNaNs");
     _convertNaNValues->setHintToolTip( tr("When activated, any pixel that is a Not-a-Number will be converted to 1 to avoid potential crashes from "
                                           "downstream nodes. These values can be produced by faulty plug-ins when they use wrong arithmetic such as "
-                                          "division by zero. Disabling this option will keep the NaN(s) in the buffers: this may lead to an "
+                                          "division by zero. Between nodes that render with OpenGL, the conversion is done when the "
+                                          "image is copied to RAM, after the last of them. Disabling this option will keep the NaN(s) in the buffers: this may lead to an "
                                           "undefined behavior.") );
     _renderingPage->addKnob(_convertNaNValues);
 
@@ -820,6 +821,12 @@ Settings::isMetalTexturesPreferred() const
     return _preferMetalTextures && _preferMetalTextures->getValue();
 }
 
+bool
+Settings::isGPURenderChainingEnabled() const
+{
+    return _chainGPURenders->getValue();
+}
+
 int
 Settings::getMaxOpenGLContexts() const
 {
@@ -865,6 +872,15 @@ Settings::initializeKnobsGPUApi(GPUApi api)
         _nOpenGLContexts->setMaximum(8);
         _nOpenGLContexts->setHintToolTip( tr("The number of OpenGL contexts created to perform OpenGL rendering. Each OpenGL context can be attached to a CPU thread, allowing for more frames to be rendered simultaneously. Increasing this value may increase performances for graphs with mixed CPU/GPU nodes but can drastically reduce performances if too many OpenGL contexts are active at once.") );
         _gpuPage->addKnob(_nOpenGLContexts);
+
+        // Hidden: to find out whether a problem comes from the chains, and to compare with them
+        _chainGPURenders = AppManager::createKnob<KnobBool>( this, tr("Keep images on the GPU between nodes") );
+        _chainGPURenders->setName("chainGPURenders");
+        _chainGPURenders->setHintToolTip( tr("When two connected nodes render with OpenGL, the image stays on the GPU between them, rather than "
+                                             "being copied to RAM and back.") );
+        _chainGPURenders->setAnimationEnabled(false);
+        _chainGPURenders->setSecretByDefault(true);
+        _gpuPage->addKnob(_chainGPURenders);
     }
 
     if (api == GPUApi::Metal) {
@@ -2081,6 +2097,7 @@ Settings::setDefaultValues()
 
     // General/GPU rendering
     _nOpenGLContexts->setDefaultValue(2);
+    _chainGPURenders->setDefaultValue(true);
     _preferMetalTextures->setDefaultValue(false);
     // enabled in GUI sessions, disabled in background renders (NatronRenderer)
     _gpuRendering->setDefaultValue( (int)eEnableOpenGLDisabledIfBackground );

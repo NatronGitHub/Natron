@@ -613,6 +613,8 @@ public:
     bool isMetalTexturesPreferred() const;
 
     int getMaxOpenGLContexts() const;
+    /// the images stay on the GPU between two nodes that render there (GPUChain.h): a hidden setting, on by default
+    bool isGPURenderChainingEnabled() const;
 
     bool isDriveLetterToUNCPathConversionEnabled() const;
 
@@ -714,6 +716,7 @@ private:
     // OpenGL's own: Natron 2.5's choice of renderer (read once), and the number of contexts per device
     KnobChoicePtr _availableOpenGLRenderers;
     KnobIntPtr _nOpenGLContexts;
+    KnobBoolPtr _chainGPURenders;  ///< hidden
     // Metal's own: textures rather than buffers for the plug-ins that have both
     KnobBoolPtr _preferMetalTextures;
 

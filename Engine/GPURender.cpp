@@ -749,6 +749,140 @@ setGPURenderLogForTests(bool enabled)
     gRenderLogForTests = enabled;
 }
 
+const char*
+gpuChainBreakName(GPUChainBreak reason)
+{
+    switch (reason) {
+    case GPUChainBreak::OtherAPI:
+        return "other-api";
+    case GPUChainBreak::APINotChainedYet:
+        return "api-not-chained-yet";
+    case GPUChainBreak::PlannedCPU:
+        return "planned-cpu";
+    case GPUChainBreak::Declined:
+        return "declined";
+    case GPUChainBreak::Failed:
+        return "failed";
+    case GPUChainBreak::NoContext:
+        return "no-context";
+    case GPUChainBreak::InputBusy:
+        return "input-busy";
+    case GPUChainBreak::ForceCaching:
+        return "force-caching";
+    case GPUChainBreak::SeveralReaders:
+        return "several-readers";
+    case GPUChainBreak::NotBetweenGPUNodes:
+        return "not-between-gpu-nodes";
+    case GPUChainBreak::OtherTime:
+        return "other-time";
+    case GPUChainBreak::HostMask:
+        return "host-mask";
+    case GPUChainBreak::HostMix:
+        return "host-mix";
+    case GPUChainBreak::HostChannels:
+        return "host-channels";
+    case GPUChainBreak::Planes:
+        return "planes";
+    case GPUChainBreak::Components:
+        return "components";
+    case GPUChainBreak::Depth:
+        return "depth";
+    case GPUChainBreak::PaintStroke:
+        return "paint-stroke";
+    case GPUChainBreak::NoWait:
+        return "no-wait";
+    case GPUChainBreak::Budget:
+        return "budget";
+    case GPUChainBreak::Cached:
+        return "cached";
+    }
+
+    return "";
+}
+
+namespace {
+// one write per line: the renders of several frames write at the same time
+void
+writeGPULogLine(const std::ostringstream& line)
+{
+    std::cerr << line.str() + '\n' << std::flush;
+}
+
+void
+addCounts(std::ostringstream& line,
+          const OFX::Host::ImageEffect::GPUTransferCounts& counts)
+{
+    line << " uploads=" << counts.uploads << " readbacks=" << counts.readbacks << " reused=" << counts.reused << " kept=" << counts.kept
+         << " copies=" << counts.copies;
+}
+} // anon namespace
+
+void
+logGPUTransfers(GPUApi api,
+                const std::string& node,
+                double time,
+                const OFX::Host::ImageEffect::GPUTransferCounts& counts,
+                int render,
+                int attempt,
+                bool ok,
+                const OfxRectI& window,
+                double scale,
+                int view)
+{
+    if ( !gpuRenderLogEnabled(api) ) {
+        return;
+    }
+    std::ostringstream line;
+    line << "GPU transfers: " << gpuApiName(api) << ' ' << node << " frame " << time;
+    addCounts(line, counts);
+    line << " render=" << render << " attempt=" << attempt << " status=" << (ok ? "ok" : "failed") << " window=" << window.x1 << ','
+         << window.y1 << ',' << window.x2 << ',' << window.y2 << " scale=" << scale << " view=" << view;
+    writeGPULogLine(line);
+}
+
+void
+logLateGPUReadback(GPUApi api,
+                   const std::string& producer,
+                   double time,
+                   int render)
+{
+    if ( !gpuRenderLogEnabled(api) ) {
+        return;
+    }
+    std::ostringstream line;
+    line << "GPU transfers: late " << gpuApiName(api) << ' ' << producer << " frame " << time << " readbacks=1 render=" << render;
+    writeGPULogLine(line);
+}
+
+void
+logGPUTransfersTotal(GPUApi api,
+                     double time,
+                     const OFX::Host::ImageEffect::GPUTransferCounts& counts,
+                     int render)
+{
+    if ( !gpuRenderLogEnabled(api) ) {
+        return;
+    }
+    std::ostringstream line;
+    line << "GPU transfers: total " << gpuApiName(api) << " frame " << time;
+    addCounts(line, counts);
+    line << " render=" << render;
+    writeGPULogLine(line);
+}
+
+void
+logGPUChainBroken(const std::string& producer,
+                  const std::string& consumer,
+                  double time,
+                  GPUChainBreak reason,
+                  int render)
+{
+    std::ostringstream line;
+    line << "GPU chain broken: " << producer << " -> " << consumer << " frame " << time << " reason=" << gpuChainBreakName(reason)
+         << " render=" << render;
+    writeGPULogLine(line);
+}
+
 void
 logGPURender(GPUApi api,
              const std::string& node,
@@ -758,22 +892,29 @@ logGPURender(GPUApi api,
     if ( !gpuRenderLogEnabled(api) ) {
         return;
     }
-    std::cerr << gpuApiName(api) << " render: " << node << " frame " << time << " (" << device << ")" << std::endl;
+    std::ostringstream line;
+    line << gpuApiName(api) << " render: " << node << " frame " << time << " (" << device << ")";
+    writeGPULogLine(line);
 }
 
 void
 logGPURenderFailed(GPUApi api,
                    const std::string& node,
                    double time,
-                   const GPUApiChoice* next)
+                   const GPUApiChoice* next,
+                   GPUChainBreak why)
 {
     if ( !gpuRenderLogEnabled(api) ) {
         return;
     }
-    std::cerr << gpuApiName(api) << " render failed: " << node << " frame " << time << ", next: "
-              << (!next ? "none (the plug-in failed)" :
-                  next->api ? gpuApiName(*next->api) :
-                  next->cpu ? "CPU" : "none (this plug-in cannot render on the CPU)") << std::endl;
+    std::ostringstream line;
+    line << gpuApiName(api) << " render " << (why == GPUChainBreak::Failed ? "failed" : "not possible")
+         << ( why == GPUChainBreak::Failed ? std::string() : std::string(" (") + gpuChainBreakName(why) + ")" )
+         << ": " << node << " frame " << time << ", next: "
+         << (!next ? "none (the plug-in failed)" :
+             next->api ? gpuApiName(*next->api) :
+             next->cpu ? "CPU" : "none (this plug-in cannot render on the CPU)");
+    writeGPULogLine(line);
 }
 
 void

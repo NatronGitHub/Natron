@@ -40,7 +40,8 @@ NATRON_NAMESPACE_ENTER
  * @file
  * @brief Renders on the GPU only between nodes that render there (kNatronOfxImageEffectPropGPUOnlyInChain, ofxNatron.h).
  *
- * The images go through RAM between two nodes, or from a node on the CPU to one on the GPU. A plug-in whose CPU render
+ * The images go through RAM between a node on the CPU and one on the GPU, and, except with OpenGL (GPUChain.h), between two
+ * nodes on the GPU. A plug-in whose CPU render
  * costs less than these copies (a merge, a crop) sets the property: its node then renders with a GPU API only if one of
  * its image inputs and one of its readers render with this API, directly or through other such nodes.
  * ParallelRenderArgsSetter::updateNodesRequest() applies the rule to a frame after its request pass, and renderRoI()

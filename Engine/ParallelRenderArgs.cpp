@@ -54,6 +54,40 @@
 
 NATRON_NAMESPACE_ENTER
 
+std::optional<GPUChainBreak>
+EffectInstance::whyInputInRAM(int inputNb,
+                              const std::list<ImagePlaneDesc>& planes,
+                              ImageBitDepthEnum depth,
+                              bool atOtherTime,
+                              const std::optional<GPUChainBreak>& hostStep) const
+{
+    if (hostStep) {
+        // the original image, and the mask
+        const int preferredInput = getNode()->getPreferredInput();
+        if ( ( (inputNb == preferredInput) && !isInputMask(inputNb) ) ||
+             ( (*hostStep == GPUChainBreak::HostMask) && (inputNb == getNInputs() - 1) ) ) {
+            return hostStep;
+        }
+    }
+    if (atOtherTime) {
+        return GPUChainBreak::OtherTime;
+    }
+    if (planes.size() != 1) {
+        return GPUChainBreak::Planes;
+    }
+    // getImage() converts the image to the components and the depth of the clip
+    ImagePlaneDesc clipComponents, clipPairedComponents;
+    getMetadataComponents(inputNb, &clipComponents, &clipPairedComponents);
+    if ( planes.front().getNumComponents() != clipComponents.getNumComponents() ) {
+        return GPUChainBreak::Components;
+    }
+    if ( depth != getBitDepth(inputNb) ) {
+        return GPUChainBreak::Depth;
+    }
+
+    return std::nullopt;
+}
+
 EffectInstance::RenderRoIRetCode
 EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
                                    const NodePtr& node,
@@ -61,7 +95,7 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
                                    const RoIMap& inputRois,
                                    const InputMatrixMapPtr& reroutesMap,
                                    bool useTransforms, // roi functor specific
-                                   StorageModeEnum renderStorageMode, // if the render of this node is in OpenGL
+                                   const std::optional<GPUTarget>& gpuTarget, // render functor specific
                                    unsigned int originalMipmapLevel, // roi functor specific
                                    double time,
                                    ViewIdx view,
@@ -294,6 +328,12 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
                                 const RenderScale upstreamScale = useScaleOneInputs ? RenderScale::identity : RenderScale::fromMipmapLevel(originalMipmapLevel);
                                 const RectI inputRoIPixelCoords = roi.toPixelEnclosing(upstreamMipmapLevel, inputPar);
 
+                                // how this render takes the image (GPUChain.h)
+                                std::optional<GPUTarget> inputTarget = gpuTarget;
+                                if (inputTarget && !inputTarget->broken) {
+                                    inputTarget->broken = effect->whyInputInRAM(inputNb, *compsNeeded, inputPrefDepth, f != time, inputTarget->hostStep);
+                                }
+
                                 std::map<ImagePlaneDesc, ImagePtr> inputImgs;
                                 {
                                     std::unique_ptr<EffectInstance::RenderRoIArgs> renderArgs;
@@ -308,8 +348,8 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
                                                                                          inputPrefDepth,
                                                                                          false,
                                                                                          effect.get(),
-                                                                                         renderStorageMode /*returnStorage*/,
                                                                                          time /*callerRenderTime*/) );
+                                    renderArgs->gpuTarget = inputTarget;
 
                                     EffectInstance::RenderRoIRetCode ret;
                                     ret = inputEffect->renderRoI(*renderArgs, &inputImgs); //< requested bitdepth
@@ -574,7 +614,7 @@ EffectInstance::getInputsRoIsFunctor(bool useTransforms,
                                                               fvPerRequestData.inputsRoi,
                                                               fvRequest->globalData.transforms,
                                                               useTransforms,
-                                                              eStorageModeRAM /*returnStorage*/,
+                                                              std::nullopt /*gpuTarget*/,
                                                               originalMipmapLevel,
                                                               time,
                                                               view,
@@ -1051,7 +1091,7 @@ ParallelRenderArgsSetter::setUpTree()
                        ( (glSupport == ePluginOpenGLRenderSupportYes) && (it->second.visitCounter <= 1) &&
                          !it->first->isForceCachingEnabled() );
     }
-    _openGLLease = std::make_unique<OpenGLFrameLease>(openGLNeeded, _isFrameRender, _abortInfo);
+    _openGLLease = std::make_unique<OpenGLFrameLease>(openGLNeeded, _isFrameRender, _abortInfo, _time);
     const OpenGLFrameLease* glLease = _openGLLease.get();
 
     // The nodes with a plug-in that can't render on the CPU upstream of them (isGPUNeededUpstreamOf()), whether or not
