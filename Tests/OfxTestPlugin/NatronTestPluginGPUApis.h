@@ -38,6 +38,9 @@
 #define kNatronTestGPUApisMetalTextures 0.625f
 #define kNatronTestGPUApisCUDA 0.75f
 
+// The width of the image with the parameter "wide": more than the largest texture of any OpenGL renderer
+#define kNatronTestGPUApisWide 70000.
+
 // The images of a GPU render action, RGBA float: data is the API's (a cl_mem, an id<MTLBuffer> or id<MTLTexture>, a
 // CUDA device pointer), rowBytes as the image's kOfxImagePropRowBytes. in.data is null when Source isn't connected.
 struct NatronTestGPUApisImage

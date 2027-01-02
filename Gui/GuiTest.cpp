@@ -1226,33 +1226,27 @@ py_getPluginFlags(PyObject* /*self*/,
 
         return 0;
     }
-    PyObject* gpu = PyDict_New();
     PyObject* gpuSupported = PyDict_New();
-    if (!gpu || !gpuSupported) {
-        Py_XDECREF(gpu);
-        Py_XDECREF(gpuSupported);
-
+    if (!gpuSupported) {
         return 0;
     }
     for (GPUApi api : gpuApis()) {
-        if ( (PyDict_SetItemString(gpu, gpuApiName(api), plugin->isGPUApiEnabled(api) ? Py_True : Py_False) < 0) ||
-             (PyDict_SetItemString(gpuSupported, gpuApiName(api), (plugin->getGPUSupport(api) != GPUSupport::None) ? Py_True : Py_False) < 0) ) {
-            Py_DECREF(gpu);
+        if (PyDict_SetItemString(gpuSupported, gpuApiName(api), (plugin->getGPUSupport(api) != GPUSupport::None) ? Py_True : Py_False) < 0) {
             Py_DECREF(gpuSupported);
 
             return 0;
         }
     }
+    const std::string order = appPTR->getCurrentSettings()->getPluginGPUApiOrder( plugin->getPluginID().toStdString() );
     const std::string version = std::to_string( plugin->getMajorVersion() ) + "." + std::to_string( plugin->getMinorVersion() );
-    PyObject* ret = Py_BuildValue( "{s:s,s:O,s:O,s:O,s:O,s:O,s:O}",
+    PyObject* ret = Py_BuildValue( "{s:s,s:O,s:O,s:O,s:O,s:s,s:O}",
                                    "version", version.c_str(),
                                    "activated", plugin->isActivated() ? Py_True : Py_False,
                                    "renderScale", plugin->isRenderScaleEnabled() ? Py_True : Py_False,
                                    "multiThreading", plugin->isMultiThreadingEnabled() ? Py_True : Py_False,
                                    "deprecated", plugin->getIsDeprecated() ? Py_True : Py_False,
-                                   "gpu", gpu,
+                                   "gpuAPIOrder", order.c_str(),
                                    "gpuSupported", gpuSupported );
-    Py_DECREF(gpu);
     Py_DECREF(gpuSupported);
 
     return ret;
@@ -2922,8 +2916,8 @@ PyMethodDef guiTestMethods[] = {
       "getPluginFlags(pluginID, majorVersion=-1) -> dict\n"
       "The flags of a plug-in version that Preferences > Plug-ins edits (the one that a new node of majorVersion gets, "
       "-1: the highest; AppManager::getPluginBinary()): version ('major.minor'), activated "
-      "(Enabled), renderScale (R-S), multiThreading (M-T), gpu (a dict: for each GPU API name, e.g. 'OpenGL', "
-      "whether it is enabled), gpuSupported (for each GPU API name, whether the plug-in supports it) and "
+      "(Enabled), renderScale (R-S), multiThreading (M-T), gpuAPIOrder (its GPU API order, '' if it has none), "
+      "gpuSupported (a dict: for each GPU API name, e.g. 'OpenGL', whether the plug-in supports it) and "
       "deprecated." },
     { "getUndoStack", py_getUndoStack, METH_VARARGS,
       "getUndoStack(target) -> dict\n"

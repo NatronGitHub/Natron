@@ -81,3 +81,5 @@ DialogButtonBox::setStandardButtons(StandardButtons buttons)
 
 NATRON_NAMESPACE_EXIT
 
+NATRON_NAMESPACE_USING
+#include "moc_DialogButtonBox.cpp"

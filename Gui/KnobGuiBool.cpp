@@ -354,7 +354,11 @@ void
 KnobGuiBool::setReadOnly(bool readOnly,
                          int /*dimension*/)
 {
-    _checkBox->setReadOnly(readOnly);
+    if (readOnly) {
+        _checkBox->setReadOnly(true);
+    } else {
+        setEnabled(); // not under an expression
+    }
 }
 
 void

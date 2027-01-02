@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <atomic>
+#include <functional>
 #include <vector>
 #include <string>
 #include <map>
@@ -1459,6 +1460,30 @@ public:
         return !_multiLine;
     }
 
+    /// What is wrong in a value that a script sets, "" if nothing: then the Python API raises ValueError
+    typedef std::function<std::string(const std::string& value)> ValueError;
+    void setValueError(const ValueError& valueError)
+    {
+        _valueError = valueError;
+    }
+
+    std::string getValueError(const std::string& value) const
+    {
+        return _valueError ? _valueError(value) : std::string();
+    }
+
+    /// The value is a GPU API order (GPUApiList), which the GUI edits as a list
+    void setAsGPUApiOrder(const ValueError& valueError)
+    {
+        _isGPUApiOrder = true;
+        _valueError = valueError;
+    }
+
+    bool isGPUApiOrder() const
+    {
+        return _isGPUApiOrder;
+    }
+
     /**
      * @brief Whether the text, as a Python callback (onParamChanged...), must be a function name: it was read from a
      * file that Natron 2.6 or later saved (a project, a node copy, a preset, a PyPlug), and it is then never run
@@ -1497,6 +1522,8 @@ private:
     bool _customHtmlText;
     bool _isLabel;
     bool _isCustom;
+    bool _isGPUApiOrder = false;
+    ValueError _valueError;
     std::atomic<bool> _callbackNameOnly{false}; // read on render threads (the render callbacks)
 };
 

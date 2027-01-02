@@ -99,6 +99,16 @@ What Natron asks an OpenFX plug-in that is not licensed (a demo, or a commercial
 GPU Rendering
 -------------
 
+**GPU Rendering**
+
+Select whether to render with the GPU or not. If disabled, no GPU API is used, even if a project or a node enables GPU rendering.
+
+**GPU API Order**
+
+The GPU APIs, in the order in which they are tried: a node renders with the first one that its plug-in supports and that this computer has. Those below CPU are not used: to avoid a GPU API, for example one that has a problem with this graphics card, move it below CPU. The plug-ins that can’t render on the CPU also use those below CPU, after the others. A plug-in (in the Plug-ins page) or a node (in its Node tab) can have its own order, which is then used instead of this one.
+
+In a script, a list such as “OpenCL,OpenGL,CPU,CUDA,Metal”.
+
 **Active OpenGL renderer**
 
 The OpenGL devices that render.
@@ -107,17 +117,9 @@ The OpenGL devices that render.
 
 The number of OpenGL contexts created to perform OpenGL rendering. Each OpenGL context can be attached to a CPU thread, allowing for more frames to be rendered simultaneously. Increasing this value may increase performances for graphs with mixed CPU/GPU nodes but can drastically reduce performances if too many OpenGL contexts are active at once.
 
-**OpenGL Rendering**
-
-Select whether to activate OpenGL rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
-
 **Active Metal devices**
 
 The Metal devices that render.
-
-**Metal Rendering**
-
-Select whether to activate Metal rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
 
 **Prefer Metal textures**
 
@@ -127,17 +129,9 @@ When a plug-in can take its images both as Metal buffers and as Metal textures, 
 
 The CUDA devices that render.
 
-**CUDA Rendering**
-
-Select whether to activate CUDA rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
-
 **Active OpenCL devices**
 
 The OpenCL devices that render.
-
-**OpenCL Rendering**
-
-Select whether to activate OpenCL rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.
 
 Project Setup
 -------------

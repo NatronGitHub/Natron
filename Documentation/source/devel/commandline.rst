@@ -83,7 +83,7 @@ General options
 .. option:: --setting <name>=<value>
 
    Set the Natron setting (preference) *name* to *value*. The value is a Python expression, so
-   a string must be quoted, as in ``--setting enableOpenGLRendering='"enabled"'``; for a choice
+   a string must be quoted, as in ``--setting enableGPURendering='"enabled"'``; for a choice
    setting, the value may also be the index of the option. The names are the script names of the
    settings, as used by ``natron.getSettings().getParam(name)``. The option can be given several
    times. The settings are applied after the preferences are read and before the plug-ins are
@@ -147,9 +147,13 @@ General options
 
 .. option:: --opengl <enabled|disabled|foreground>
 
-   Select whether OpenGL rendering is used: ``enabled`` (if available), ``disabled`` (even if a
-   project enables GPU rendering), or ``foreground`` (only when not using NatronRenderer and when
-   rendering runs in the foreground). This is a shortcut for the ``enableOpenGLRendering`` setting.
+   Select whether the GPU renders, with any GPU API: ``enabled`` (if available), ``disabled`` (even
+   if a project enables GPU rendering), or ``foreground`` (only when not using NatronRenderer and
+   when rendering runs in the foreground). It is the same as ``--setting enableGPURendering``. To
+   choose the GPU APIs, set ``gpuAPIOrder`` too, as in
+   ``--opengl enabled --setting gpuAPIOrder='"OpenGL,CPU"'``, which renders with OpenGL only: the GPU
+   APIs are tried in this order, and those after ``CPU``, or not in the list, are not used
+   (see :ref:`gpu-api-order`).
 
 .. option:: --missing-plugins <fail|delete|placeholder>
 

@@ -119,6 +119,7 @@ class BackdropGui;
 class BezierCPCurveGui;
 class BoundAction;
 class Button;
+class GPUApiOrderEdit;
 class ChannelsComboBox;
 class ClickableLabel;
 class ColoredFrame;

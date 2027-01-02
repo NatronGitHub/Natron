@@ -30,6 +30,7 @@
 #include <cassert>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <stdexcept>
 
 #include <QDateTime>
@@ -551,31 +552,11 @@ Settings::initializeKnobsRendering()
 }
 
 namespace {
-/// the suffix of the QSettings key of a plug-in's switch for a GPU API
-const char*
-pluginGPUApiKeySuffix(GPUApi api)
-{
-    switch (api) {
-    case GPUApi::Metal:
-        return "_metal";
-    case GPUApi::CUDA:
-        return "_cuda";
-    case GPUApi::OpenCL:
-        return "_cl";
-    case GPUApi::OpenGL:
-        break;
-    }
-
-    return "_gl";
-}
-
 /// the names of the Preferences of each GPU API (OpenGL's are those of Natron 2.5 and RB-2.6, kept)
 struct GPUApiKnobNames
 {
     const char* active;
     const char* activeLabel;
-    const char* enable;
-    const char* enableLabel;
     const char* devices;
     const char* device;
 };
@@ -584,10 +565,10 @@ const GPUApiKnobNames&
 gpuApiKnobNames(GPUApi api)
 {
     static const GPUApiKnobNames names[kGPUApiCount] = {
-        { "activeMetalDevice", QT_TRANSLATE_NOOP("Settings", "Active Metal devices"), "enableMetalRendering", QT_TRANSLATE_NOOP("Settings", "Metal Rendering"), "metalDevices", "metalDevice" },
-        { "activeCUDADevice", QT_TRANSLATE_NOOP("Settings", "Active CUDA devices"), "enableCUDARendering", QT_TRANSLATE_NOOP("Settings", "CUDA Rendering"), "cudaDevices", "cudaDevice" },
-        { "activeOpenCLDevice", QT_TRANSLATE_NOOP("Settings", "Active OpenCL devices"), "enableOpenCLRendering", QT_TRANSLATE_NOOP("Settings", "OpenCL Rendering"), "openCLDevices", "openCLDevice" },
-        { "activeOpenGLRenderer", QT_TRANSLATE_NOOP("Settings", "Active OpenGL renderer"), "enableOpenGLRendering", QT_TRANSLATE_NOOP("Settings", "OpenGL Rendering"), "openGLDevices", "openGLDevice" },
+        { "activeMetalDevice", QT_TRANSLATE_NOOP("Settings", "Active Metal devices"), "metalDevices", "metalDevice" },
+        { "activeCUDADevice", QT_TRANSLATE_NOOP("Settings", "Active CUDA devices"), "cudaDevices", "cudaDevice" },
+        { "activeOpenCLDevice", QT_TRANSLATE_NOOP("Settings", "Active OpenCL devices"), "openCLDevices", "openCLDevice" },
+        { "activeOpenGLRenderer", QT_TRANSLATE_NOOP("Settings", "Active OpenGL renderer"), "openGLDevices", "openGLDevice" },
     };
 
     return names[static_cast<int>(api)];
@@ -600,7 +581,8 @@ Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& rendere
     if ( renderers.empty() ) {
         // no OpenGL rendering: the GPU settings are hidden, and the pool is never asked for a context
         _nOpenGLContexts->setSecret(true);
-        gpuKnobs(GPUApi::OpenGL).enable->setSecret(true);
+        gpuKnobs(GPUApi::OpenGL).available = false;
+        updateGPUSettingsVisibility();
 
         return;
     }
@@ -620,6 +602,14 @@ Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& rendere
 }
 
 void
+Settings::updateGPUSettingsVisibility()
+{
+    const bool available = std::any_of(_gpuApiKnobs.begin(), _gpuApiKnobs.end(), [](const GPUApiKnobs& knobs) { return knobs.available.load(); });
+    // (the GPU API order is the same on every computer: shown)
+    _gpuRendering->setSecret(!available);
+}
+
+void
 Settings::populateGPUDevices(GPUApi api)
 {
     GPUApiKnobs& knobs = gpuKnobs(api);
@@ -628,7 +618,8 @@ Settings::populateGPUDevices(GPUApi api)
     const bool available = backend && backend->hasUsableDevice();
 
     // no device that can render: the API's settings are hidden, and it never renders
-    knobs.enable->setSecret(!available);
+    knobs.available = available;
+    updateGPUSettingsVisibility();
     knobs.active->setSecret(!backend);
     if ( (api == GPUApi::Metal) && _preferMetalTextures ) {
         _preferMetalTextures->setSecret(!available);
@@ -770,13 +761,18 @@ Settings::restoreOpenGLDevices()
 }
 
 bool
+Settings::isGPUApiAvailable(GPUApi api) const
+{
+    return gpuKnobs(api).available;
+}
+
+bool
 Settings::isGPURenderingEnabled(GPUApi api) const
 {
-    const KnobChoicePtr& enable = gpuKnobs(api).enable;
-    if ( !enable || enable->getIsSecret() ) {
+    if ( !isGPUApiAvailable(api) ) {
         return false;
     }
-    const EnableOpenGLEnum value = (EnableOpenGLEnum)enable->getValue();
+    const EnableOpenGLEnum value = (EnableOpenGLEnum)_gpuRendering->getValue();
 
     return value == eEnableOpenGLEnabled || (value == eEnableOpenGLDisabledIfBackground && !appPTR->isBackground());
 }
@@ -791,6 +787,25 @@ Settings::isAnyGPURenderingEnabled() const
     }
 
     return false;
+}
+
+std::string
+Settings::getGPUApiOrder() const
+{
+    return _gpuApiOrder->getValue();
+}
+
+std::string
+Settings::getPluginGPUApiOrder(const std::string& pluginID) const
+{
+    return GPUApiList::ofPlugin(_pluginGPUApiOrder->getValue(), pluginID);
+}
+
+void
+Settings::setPluginGPUApiOrder(const std::string& pluginID,
+                               const std::string& list)
+{
+    _pluginGPUApiOrder->setValue( GPUApiList::withPlugin(_pluginGPUApiOrder->getValue(), pluginID, list) );
 }
 
 bool
@@ -852,28 +867,6 @@ Settings::initializeKnobsGPUApi(GPUApi api)
         _gpuPage->addKnob(_nOpenGLContexts);
     }
 
-    knobs.enable = AppManager::createKnob<KnobChoice>( this, tr(names.enableLabel) );
-    knobs.enable->setName(names.enable);
-    {
-        std::vector<ChoiceOption> entries;
-        assert(entries.size() == (int)Settings::eEnableOpenGLEnabled);
-        entries.push_back(ChoiceOption("enabled",
-                                       tr("Enabled").toStdString(),
-                                       tr("If a plug-in supports %1 rendering, prefer rendering with %1 if possible.").arg(apiName).toStdString()));
-        assert(entries.size() == (int)Settings::eEnableOpenGLDisabled);
-        entries.push_back(ChoiceOption("disabled",
-                                       tr("Disabled").toStdString(),
-                                       tr("Disable %1 rendering for all plug-ins.").arg(apiName).toStdString()));
-        assert(entries.size() == (int)Settings::eEnableOpenGLDisabledIfBackground);
-        entries.push_back(ChoiceOption("foreground",
-                                       tr("Disabled If Background").toStdString(),
-                                       tr("Disable %1 rendering when rendering with NatronRenderer but not in GUI mode.").arg(apiName).toStdString()));
-        knobs.enable->populateChoices(entries);
-    }
-    knobs.enable->setHintToolTip( tr("Select whether to activate %1 rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.").arg(apiName) );
-    knobs.enable->setSecret(true); // until populateGPUDevices()
-    _gpuPage->addKnob(knobs.enable);
-
     if (api == GPUApi::Metal) {
         _preferMetalTextures = AppManager::createKnob<KnobBool>( this, tr("Prefer Metal textures") );
         _preferMetalTextures->setName("preferMetalTextures");
@@ -897,10 +890,50 @@ Settings::initializeKnobsGPUApi(GPUApi api)
 }
 
 void
+Settings::initializeKnobsGPUApiOrder()
+{
+    _gpuRendering = AppManager::createKnob<KnobChoice>( this, tr("GPU Rendering") );
+    _gpuRendering->setName("enableGPURendering");
+    {
+        // in the order of EnableOpenGLEnum
+        std::vector<ChoiceOption> entries;
+        entries.push_back( ChoiceOption( "enabled", tr("Enabled").toStdString(),
+                                         tr("If a plug-in supports a GPU API that the GPU API Order allows, prefer rendering with it if possible.").toStdString() ) );
+        entries.push_back( ChoiceOption( "disabled", tr("Disabled").toStdString(),
+                                         tr("Disable GPU rendering for all plug-ins.").toStdString() ) );
+        entries.push_back( ChoiceOption( "foreground", tr("Disabled If Background").toStdString(),
+                                         tr("Disable GPU rendering when rendering with NatronRenderer but not in GUI mode.").toStdString() ) );
+        _gpuRendering->populateChoices(entries);
+    }
+    _gpuRendering->setHintToolTip( tr("Select whether to render with the GPU or not. If disabled, no GPU API is used, even if a project or a node enables GPU rendering.") );
+    _gpuPage->addKnob(_gpuRendering);
+
+    _gpuApiOrder = AppManager::createKnob<KnobString>( this, tr("GPU API Order") );
+    _gpuApiOrder->setName(kGPUApiOrderKnobName);
+    _gpuApiOrder->setAsGPUApiOrder(GPUApiList::error);
+    _gpuApiOrder->setHintToolTip( tr("The GPU APIs, in the order in which they are tried: a node renders with the first one that its plug-in "
+                                     "supports and that this computer has. Those below CPU are not used: to avoid a GPU API, for example one that "
+                                     "has a problem with this graphics card, move it below CPU. The plug-ins that can't render on the CPU also use those "
+                                     "below CPU, after the others. A plug-in (in the Plug-ins page) or a "
+                                     "node (in its Node tab) can have its own order, which is then used instead of this one.\n"
+                                     "In a script, a list such as \"OpenCL,OpenGL,CPU,CUDA,Metal\".") );
+    _gpuPage->addKnob(_gpuApiOrder);
+
+    // never shown, by default, so that the pages of the documentation leave them out
+    _pluginGPUApiOrder = AppManager::createKnob<KnobString>( this, tr("GPU API order of the plug-ins") );
+    _pluginGPUApiOrder->setName(kPluginGPUApiOrderKnobName);
+    _pluginGPUApiOrder->setValueError(GPUApiList::pluginsError);
+    _pluginGPUApiOrder->setHintToolTip( tr("The GPU API order of the plug-ins that have their own, one per line: <plug-in ID>=<list>. Set in the Plug-ins page.") );
+    _pluginGPUApiOrder->setSecretByDefault(true);
+    _gpuPage->addKnob(_pluginGPUApiOrder);
+}
+
+void
 Settings::initializeKnobsGPU()
 {
     _gpuPage = AppManager::createKnob<KnobPage>( this, tr("GPU Rendering") );
-    // OpenGL first, as in Natron 2.5, then the others in the order a node tries them
+    initializeKnobsGPUApiOrder();
+    // OpenGL first, as in Natron 2.5, then the others in their default order
     initializeKnobsGPUApi(GPUApi::OpenGL);
     for (GPUApi api : gpuApis()) {
         if (api != GPUApi::OpenGL) {
@@ -2049,10 +2082,9 @@ Settings::setDefaultValues()
     // General/GPU rendering
     _nOpenGLContexts->setDefaultValue(2);
     _preferMetalTextures->setDefaultValue(false);
-    // every GPU API: enabled in GUI sessions, disabled in background renders (NatronRenderer)
-    for (const GPUApiKnobs& knobs : _gpuApiKnobs) {
-        knobs.enable->setDefaultValue( (int)eEnableOpenGLDisabledIfBackground );
-    }
+    // enabled in GUI sessions, disabled in background renders (NatronRenderer)
+    _gpuRendering->setDefaultValue( (int)eEnableOpenGLDisabledIfBackground );
+    _gpuApiOrder->setDefaultValue( GPUApiList::defaultList() );
 
     // General/Projects setup
     _firstReadSetProjectFormat->setDefaultValue(true);
@@ -2443,17 +2475,6 @@ Settings::restorePluginSettings()
                 } else {
                     settings.setValue( mtKey, plugin->isMultiThreadingEnabled() );
                 }
-
-                // the switch of each GPU API ("_gl": OpenGL's, as in Natron 2.5)
-                for (GPUApi api : gpuApis()) {
-                    const QString gpuKey = pluginIDKey + QString::fromUtf8( pluginGPUApiKeySuffix(api) );
-                    if ( settings.contains(gpuKey) ) {
-                        plugin->setGPUApiEnabled( api, settings.value(gpuKey).toBool() );
-                    } else {
-                        settings.setValue( gpuKey, plugin->isGPUApiEnabled(api) );
-                    }
-                }
-
             }
         }
     }
@@ -2481,11 +2502,6 @@ Settings::savePluginsSettings()
 
             QString mtKey = pluginID + QString::fromUtf8("_mt");
             settings.setValue(mtKey, plugin->isMultiThreadingEnabled());
-
-            for (GPUApi api : gpuApis()) {
-                settings.setValue( pluginID + QString::fromUtf8( pluginGPUApiKeySuffix(api) ), plugin->isGPUApiEnabled(api) );
-            }
-
         }
     }
 }
@@ -2761,6 +2777,23 @@ Settings::restoreSettings(bool useDefault)
 
     _restoringSettings = false;
 } // restoreSettings
+
+void
+Settings::onGPURenderingChanged()
+{
+    // the idle device memory of the finished renders; when an API no longer renders, its Devices too, so that those of
+    // the renders still running go, with the buffers they give back, when these renders end. (A plug-in or a node whose
+    // own order has the API, or that can't render on the CPU, creates them again.)
+    const GPUApiOrder order = GPUApiList::order(getGPUApiOrder(), true);
+    for (GPUApi api : gpuApis()) {
+        if ( GPUApiBackend* backend = appPTR->getGPUBackend(api) ) {
+            backend->trimBufferPools();
+            if ( !isGPURenderingEnabled(api) || !order.allows(api) ) {
+                backend->dropDevices();
+            }
+        }
+    }
+}
 
 void
 Settings::restoreAppearanceTheme(SystemColorScheme scheme)
@@ -3093,14 +3126,6 @@ Settings::onKnobValueChanged(KnobI* k,
 
     GPUApi deviceApi = GPUApi::OpenGL;
     const bool isDeviceKnob = isGPUDeviceKnob(k, &deviceApi);
-    GPUApi enableApi = GPUApi::OpenGL;
-    bool isEnableKnob = false;
-    for (GPUApi api : gpuApis()) {
-        if ( gpuKnobs(api).enable.get() == k ) {
-            enableApi = api;
-            isEnableKnob = true;
-        }
-    }
     if ( (reason == eValueChangedReasonUserEdited) && !isDeviceKnob ) {
         _sessionOnlyKnobs.erase(k); // the user chose this value: save it (the device checkboxes: <api>Devices is)
     }
@@ -3261,18 +3286,15 @@ Settings::onKnobValueChanged(KnobI* k,
             // keeps none)
             backend->trimBufferPools();
         }
-    } else if (isEnableKnob) {
+    } else if ( k == _gpuRendering.get() ) {
         appPTR->refreshOpenGLRenderingFlagOnAllInstances();
         if (!_restoringSettings) {
             appPTR->clearPluginsLoadedCache();
-            // the idle device memory of the finished renders; when the API no longer renders, its Devices too, so that
-            // those of the renders still running go, with the buffers they give back, when these renders end
-            if ( GPUApiBackend * backend = appPTR->getGPUBackend(enableApi) ) {
-                backend->trimBufferPools();
-                if ( !isGPURenderingEnabled(enableApi) ) {
-                    backend->dropDevices();
-                }
-            }
+            onGPURenderingChanged();
+        }
+    } else if ( k == _gpuApiOrder.get() ) {
+        if (!_restoringSettings) {
+            onGPURenderingChanged();
         }
     } else {
         ret = false;
@@ -3667,7 +3689,7 @@ Settings::restoreDefault()
     // refreshTexturesModeVisibility()) are not hidden by default, so that the documentation page describes no machine:
     // the reset below, which gives each preference its default hidden state, must not show them.
     std::vector<std::pair<KnobIPtr, bool> > availability;
-    const KnobIPtr availabilityKnobs[] = { _nOpenGLContexts, _texturesMode, _preferMetalTextures };
+    const KnobIPtr availabilityKnobs[] = { _gpuRendering, _nOpenGLContexts, _texturesMode, _preferMetalTextures };
     for (const KnobIPtr& k : availabilityKnobs) {
         if (k) {
             availability.push_back( std::make_pair( k, k->getIsSecret() ) );
@@ -3675,10 +3697,8 @@ Settings::restoreDefault()
     }
     for (GPUApi api : gpuApis()) {
         const GPUApiKnobs& apiKnobs = gpuKnobs(api);
-        for (const KnobIPtr& k : { KnobIPtr(apiKnobs.enable), KnobIPtr(apiKnobs.active) }) {
-            if (k) {
-                availability.push_back( std::make_pair( k, k->getIsSecret() ) );
-            }
+        if (apiKnobs.active) {
+            availability.push_back( std::make_pair( KnobIPtr(apiKnobs.active), apiKnobs.active->getIsSecret() ) );
         }
     }
 
