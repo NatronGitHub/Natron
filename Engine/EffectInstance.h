@@ -2314,6 +2314,8 @@ public:
         InputMatrixMapPtr transformRedirections;
         /// rendered with a GPU API, OpenGL or a buffer API (ImagePlanesToRender::useGPU)
         bool isDoingGPURender;
+        /// rendered with OpenGL: at the render scale asked, even by a plug-in without render scale support
+        bool isDoingOpenGLRender;
         // an input could not be given to the GPU API during its render action: an OpenGL texture (#1945), a buffer
         // API's image (GPURenderSession::failed())
         bool gpuInputFailed;

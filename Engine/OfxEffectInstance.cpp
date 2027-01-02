@@ -2702,7 +2702,7 @@ OfxEffectInstance::beginSequenceRender(double first,
                                        bool isOpenGLRender,
                                        void* glContextData)
 {
-    assert(isSupportedRenderScale(supportsRenderScaleMaybe(), scale));
+    assert( isOpenGLRender || isSupportedRenderScale(supportsRenderScaleMaybe(), scale) );
 
     OfxStatus stat;
     unsigned int mipmapLevel = scale.toMipmapLevel();
@@ -2751,7 +2751,7 @@ OfxEffectInstance::endSequenceRender(double first,
                                      bool isOpenGLRender,
                                      void* glContextData)
 {
-    assert(isSupportedRenderScale(supportsRenderScaleMaybe(), scale));
+    assert( isOpenGLRender || isSupportedRenderScale(supportsRenderScaleMaybe(), scale) );
 
     OfxStatus stat;
     unsigned int mipmapLevel = scale.toMipmapLevel();

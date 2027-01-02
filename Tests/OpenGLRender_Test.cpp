@@ -122,13 +122,14 @@ setMode(const NodePtr& node,
 
 // "Force caching" on node
 bool
-forceCaching(const NodePtr& node)
+forceCaching(const NodePtr& node,
+             bool on = true)
 {
     KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( node->getKnobByName("forceCaching") );
     if (!knob) {
         return false;
     }
-    knob->setValue(true);
+    knob->setValue(on);
 
     return true;
 }
@@ -231,6 +232,64 @@ TEST_F(OpenGLRender, ChainMatchesTheCPURender)
     const double d = maxDifference(gl, cpu, window);
     EXPECT_GE(d, 0.);
     EXPECT_LT(d, kTolerance) << "the OpenGL render differs from the CPU render";
+}
+
+// Generator -> gradient (GLDraw mode 2) -> 0.5 * input (GLDraw mode 0), at half scale, when the last plug-in doesn't
+// support render scale: an OpenGL render is at the scale asked, and its input must be too. (It was upscaled to full
+// scale, as for a CPU render, so the OpenGL render read the bottom-left quarter of its input.) A CPU render, also the one
+// after a failed OpenGL render, is at full scale, with an upscaled input, and its output is downscaled.
+TEST_F(OpenGLRender, InputAtProxyScaleWithoutRenderScaleSupport)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gradient = nodes.create(kGLDraw);
+    NodePtr half = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, gradient) );
+    ASSERT_TRUE( connect(gradient, half) );
+    ASSERT_TRUE( setMode(gradient, 2) );
+    ASSERT_TRUE( setMode(half, 0) );
+    half->getEffectInstance()->setSupportsRenderScaleMaybe(EffectInstance::eSupportsNo);
+    KnobBoolPtr highDefUpstream = std::dynamic_pointer_cast<KnobBool>( half->getKnobByName("highDefUpstream") );
+    ASSERT_TRUE(highDefUpstream);
+
+    const RectI window(38, 22, 138, 82); // at half scale
+    double time = 0.;
+    for (const bool openGLFails : { false, true }) {
+        for (const bool cached : { false, true }) { // the gradient: rendered on the CPU and cached, or with OpenGL
+            for (const bool highDef : { false, true }) {
+                if (openGLFails && highDef) {
+                    continue; // the gradient at full scale: other colours
+                }
+                SCOPED_TRACE( std::string(openGLFails ? "OpenGL fails" : "OpenGL render") + (cached ? ", cached input" : "") +
+                              (highDef ? ", high definition upstream" : "") );
+                ASSERT_TRUE( forceCaching(gradient, cached) );
+                highDefUpstream->setValue(highDef);
+                NatronTestPlugin::CounterScope fails("GLDraw.failGLMode", openGLFails ? 1 : 0);
+                time += 1.;
+                appPTR->clearAllCaches(); // (the gradient has the same cache entry at all times)
+                for (int i = 0; i < (cached ? 2 : 1); ++i) { // the second time, from the cache
+                    const int glRenders = counter("GLDraw.glRenders");
+                    const int cpuRenders = counter("GLDraw.cpuRenders");
+                    ImagePtr image = NatronTestPlugin::renderFrame(half, time, true, AbortableRenderInfoPtr(), &window, 0, true, false, 1);
+                    ASSERT_TRUE(image);
+                    ASSERT_EQ( 1u, image->getMipmapLevel() );
+                    EXPECT_LT( 0, counter("GLDraw.glRenders") - glRenders );
+                    EXPECT_EQ( (openGLFails ? 1 : 0) + ( (cached && (i == 0)) ? 1 : 0 ), counter("GLDraw.cpuRenders") - cpuRenders );
+                    for (const int x : { 38, 90, 137 }) {
+                        for (const int y : { 22, 81 }) {
+                            // half of the gradient, whose colours are the pixel coordinates at the scale it renders at
+                            EXPECT_NEAR( 0.5 * ( (x + 0.5) / 4096. ), value(image, x, y, 0), kTolerance ) << x << ", " << y;
+                            EXPECT_NEAR( 0.5 * ( (y + 0.5) / 4096. ), value(image, x, y, 1), kTolerance ) << x << ", " << y;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Generator -> TransformEdges, folded -> GLDraw: the texture that GLDraw loads in its OpenGL render has the folded

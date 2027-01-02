@@ -1076,7 +1076,9 @@ EffectInstance::getImage(int inputNb,
 
 
     ///Does this node supports images at a scale different than 1
-    bool renderFullScaleThenDownscale = (!supportsRenderScale() && mipmapLevel != 0 && returnStorage == eStorageModeRAM);
+    ///(an OpenGL render is always at the scale asked, see renderRoI(): its inputs too)
+    const bool isDoingOpenGLRender = tls && tls->currentRenderArgs.validArgs && tls->currentRenderArgs.isDoingOpenGLRender;
+    bool renderFullScaleThenDownscale = (!supportsRenderScale() && mipmapLevel != 0 && !isDoingOpenGLRender);
 
     ///Do we want to render the graph upstream at scale 1 or at the requested render scale ? (user setting)
     bool renderScaleOneUpstreamIfRenderScaleSupportDisabled = false;
@@ -1216,8 +1218,9 @@ EffectInstance::getImage(int inputNb,
 
     ///If the plug-in doesn't support the render scale, but the image is downscaled, up-scale it.
     ///Note that we do NOT cache it because it is really low def!
-    ///For OpenGL textures, we do not do it because GL_TEXTURE_2D uses normalized texture coordinates anyway, so any OpenGL plug-in should support render scale.
-    if (!dontUpscale  && renderFullScaleThenDownscale && (inputImgMipmapLevel != 0) && returnStorage == eStorageModeRAM) {
+    ///(Not for an OpenGL render, for which renderFullScaleThenDownscale is false: GL_TEXTURE_2D uses normalized texture
+    ///coordinates anyway, so any OpenGL plug-in should support render scale.)
+    if (!dontUpscale  && renderFullScaleThenDownscale && (inputImgMipmapLevel != 0)) {
         assert(inputImgMipmapLevel != 0);
         ///Resize the image according to the requested scale
         ImageBitDepthEnum bitdepth = inputImg->getBitDepth();
@@ -2376,17 +2379,19 @@ EffectInstance::renderInputImagesForRoI(const FrameViewRequest* request,
                                         RoIMap* inputsRoi)
 {
     if (!request) {
-        // without a request pass (an analysis render, such as the tracker's), the RoIs come from here
-        getRegionsOfInterest_public(time, renderMappedScale, rod, canonicalRenderWindow, view, inputsRoi);
-        clampOwnTransformInputRoI(getOwnTransformRepeatedEdgesInput(time, renderMappedScale, view),
-                                  useTransforms ? inputTransforms : InputMatrixMapPtr(), time, renderMappedScale, view, inputsRoi);
+        // without a request pass (an analysis render, such as the tracker's), the RoIs come from here. The actions get a
+        // render scale that the plug-in supports: an OpenGL render may be at another one
+        const RenderScale roiScale = isSupportedRenderScale(supportsRenderScaleMaybe(), renderMappedScale) ? renderMappedScale : RenderScale::identity;
+        getRegionsOfInterest_public(time, roiScale, rod, canonicalRenderWindow, view, inputsRoi);
+        clampOwnTransformInputRoI(getOwnTransformRepeatedEdgesInput(time, roiScale, view),
+                                  useTransforms ? inputTransforms : InputMatrixMapPtr(), time, roiScale, view, inputsRoi);
         // a folded input is read from the source of its chain: its RoI, mapped by the inverse of the folded matrix
         // (and clamped to the source's edges where the receiver repeats them), goes to that source, as in the request
         // pass (getInputsRoIsFunctor()). Otherwise the source would get the RoI of another input that reads it directly,
         // or none (its whole RoD)
         if (useTransforms && inputTransforms) {
             std::map<int, EffectInstancePtr> reroutes;
-            transformInputRois(this, inputTransforms, getAspectRatio(-1), renderMappedScale, time, view, inputsRoi, &reroutes);
+            transformInputRois(this, inputTransforms, getAspectRatio(-1), roiScale, time, view, inputsRoi, &reroutes);
         }
     }
 #ifdef DEBUG
@@ -2534,7 +2539,8 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
                                                 rectToRender.inputRois,
                                                 firstFrame,
                                                 lastFrame,
-                                                planes->useGPU);
+                                                planes->useGPU,
+                                                planes->useOpenGL);
     ImagePtr originalInputImage, maskImage;
     ImagePremultiplicationEnum originalImagePremultiplication;
     EffectInstance::InputImagesMap::const_iterator foundPrefInput = rectToRender.imgs.find(preferredInput);
@@ -2654,7 +2660,7 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
         } // end for
     } //end for
 
-    if (_publicInterface->supportsRenderScaleMaybe() == eSupportsNo) {
+    if ( (_publicInterface->supportsRenderScaleMaybe() == eSupportsNo) && !planes->useOpenGL ) {
         assert(firstPlaneToRender.renderMappedImage->getMipmapLevel() == 0);
         assert(renderMappedMipmapLevel == 0);
     }
@@ -2721,7 +2727,8 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
     actionArgs.byPassCache = byPassCache;
     actionArgs.processChannels = processChannels;
     actionArgs.mappedScale = RenderScale::fromMipmapLevel(firstPlane.renderMappedImage->getMipmapLevel());
-    assert(isSupportedRenderScale(_publicInterface->supportsRenderScaleMaybe(), actionArgs.mappedScale));
+    // (an OpenGL render is always at the scale asked, see renderRoI())
+    assert( planes.useOpenGL || isSupportedRenderScale(_publicInterface->supportsRenderScaleMaybe(), actionArgs.mappedScale) );
     actionArgs.originalScale = RenderScale::fromMipmapLevel(mipmapLevel);
     actionArgs.draftMode = frameArgs->draftMode;
     actionArgs.useOpenGL = planes.useOpenGL;

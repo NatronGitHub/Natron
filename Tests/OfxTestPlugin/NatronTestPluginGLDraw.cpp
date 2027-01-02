@@ -55,6 +55,8 @@
 // message suite, "<label>: a message in the OpenGL render" (or "... in Detached"), as a plug-in that reports a problem
 // to the user: 1, an error on the instance; 2, a question on the instance; 3, a message (kOfxMessageMessage) with a
 // NULL handle, on the host. It counts them (messages) and keeps the status of the last one (messageStatus).
+// While the counter "<label>.failGLMode" is set, to a mode + 1, the OpenGL renders of the instances in that mode return
+// kOfxStatGPURenderFailed after they drew.
 // A test can give a function that the next kOfxActionDestroyInstance of one of them calls, once
 // (NatronTestPluginSetGLDrawDestroyHook(), e.g. what a dialog opened there would do: run the host's event loop, #2133).
 
@@ -832,7 +834,9 @@ pluginMain(const char* action,
         if (openGLEnabled && gGLSuite) {
             natronTestIncrementCounter(label + ".glRenders");
 
-            return renderGL(effect, time, window, mode, label);
+            const OfxStatus stat = renderGL(effect, time, window, mode, label);
+
+            return (natronTestGetCounter(label + ".failGLMode") == mode + 1) ? kOfxStatGPURenderFailed : stat;
         }
         natronTestIncrementCounter(label + ".cpuRenders");
         if (std::strcmp(openGLRenderSupported, "needed") == 0) {

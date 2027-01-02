@@ -1737,6 +1737,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     if ( !renderScaleOneUpstreamIfRenderScaleSupportDisabled && !supportsMultiResolution() ) {
         renderScaleOneUpstreamIfRenderScaleSupportDisabled = true;
     }
+    if (useOpenGL) {
+        // an OpenGL render is at the scale asked, whatever the plug-in supports (above), and so are its inputs
+        renderScaleOneUpstreamIfRenderScaleSupportDisabled = false;
+    }
     // The image is rendered at full scale from downscaled (thus blurry) inputs only when the effect doesn't support
     // render scale and the inputs are not rendered at full scale: it must not be found in the cache by a render
     // at full scale (#1123). ImageKey has no mipmap level, so this flag is what distinguishes these images.
@@ -3180,7 +3184,7 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
     // least once on the instance" (End's \pre)
     bool beginSucceeded = false;
     if (callBegin) {
-        assert( self->isSupportedRenderScale(self->supportsRenderScaleMaybe(), renderMappedScale) );
+        assert( planesToRender->useOpenGL || self->isSupportedRenderScale(self->supportsRenderScaleMaybe(), renderMappedScale) );
         if (self->beginSequenceRender_public(time, time, 1, isInteractiveRender, renderMappedScale, isSequentialRender,
                                        isRenderMadeInResponseToUserInteraction, frameArgs->draftMode, view, planesToRender->useOpenGL, planesToRender->glContextData) == eStatusFailed) {
             renderStatus = eRenderingFunctorRetFailed;
@@ -3266,7 +3270,7 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
 
     ///never call endsequence render here if the render is sequential
     if (beginSucceeded) {
-        assert( self->isSupportedRenderScale(self->supportsRenderScaleMaybe(), renderMappedScale) );
+        assert( planesToRender->useOpenGL || self->isSupportedRenderScale(self->supportsRenderScaleMaybe(), renderMappedScale) );
         if (self->endSequenceRender_public(time, time, 1, isInteractiveRender, renderMappedScale,
                                      isSequentialRender,
                                      isRenderMadeInResponseToUserInteraction,

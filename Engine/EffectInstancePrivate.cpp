@@ -390,6 +390,7 @@ EffectInstance::RenderArgs::RenderArgs()
     , lastFrame(0)
     , transformRedirections()
     , isDoingGPURender(false)
+    , isDoingOpenGLRender(false)
     , gpuInputFailed(false)
 {
 }
@@ -411,6 +412,7 @@ EffectInstance::RenderArgs::RenderArgs(const RenderArgs & o)
     , lastFrame(o.lastFrame)
     , transformRedirections(o.transformRedirections)
     , isDoingGPURender(o.isDoingGPURender)
+    , isDoingOpenGLRender(o.isDoingOpenGLRender)
     , gpuInputFailed(o.gpuInputFailed)
 {
 }
@@ -435,6 +437,7 @@ EffectInstance::RenderArgs::operator=(const RenderArgs & o)
     lastFrame = o.lastFrame;
     transformRedirections = o.transformRedirections;
     isDoingGPURender = o.isDoingGPURender;
+    isDoingOpenGLRender = o.isDoingOpenGLRender;
     gpuInputFailed = o.gpuInputFailed;
     //}
     return *this;
@@ -815,7 +818,8 @@ EffectInstance::Implementation::ScopedRenderArgs::ScopedRenderArgs(const EffectT
                                                                    const RoIMap & roiMap,
                                                                    int firstFrame,
                                                                    int lastFrame,
-                                                                   bool isDoingGPURender)
+                                                                   bool isDoingGPURender,
+                                                                   bool isDoingOpenGLRender)
     : tlsData(tlsData)
 {
     tlsData->currentRenderArgs.rod = rod;
@@ -831,6 +835,7 @@ EffectInstance::Implementation::ScopedRenderArgs::ScopedRenderArgs(const EffectT
     tlsData->currentRenderArgs.firstFrame = firstFrame;
     tlsData->currentRenderArgs.lastFrame = lastFrame;
     tlsData->currentRenderArgs.isDoingGPURender = isDoingGPURender;
+    tlsData->currentRenderArgs.isDoingOpenGLRender = isDoingOpenGLRender;
     tlsData->currentRenderArgs.gpuInputFailed = false;
 
     tlsData->currentRenderArgs.validArgs = true;
