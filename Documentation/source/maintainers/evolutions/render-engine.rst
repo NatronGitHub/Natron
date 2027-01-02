@@ -608,7 +608,8 @@ previews, the tracker and the analysis actions).
 
 GPU rendering is where 2.6 has moved furthest from the split
 (:ref:`maint-gpu-contexts`). The contexts are openfx HostSupport's; four GPU
-APIs (Metal, CUDA, OpenCL, OpenGL) are chosen per action in a fixed order;
+APIs (Metal, CUDA, OpenCL, OpenGL) are chosen per action, in the GPU API order
+of the node;
 an ``OpenGLFrameLease`` reserves a device for a frame without holding a
 context; an OpenGL action takes a context only for its own duration, last in
 the lock order; and only the frame's own thread renders on a GPU, so the

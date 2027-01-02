@@ -226,8 +226,8 @@ what each host actually renders with.
      - Source
    * - Natron 2.6
      - Metal (macOS), CUDA (Linux, Windows), OpenCL, OpenGL, tried in that
-       order, then the CPU
-     - ``enum class GPUApi`` in ``Engine/GPURender.h``, and
+       order by default, then the CPU
+     - ``enum class GPUApi`` in ``Engine/GPUApiOrder.h``, and
        :ref:`maint-gpu-contexts`
    * - Natron 2.5 and earlier
      - OpenGL only
@@ -261,9 +261,13 @@ source in GLSL, whose handling of NaN is not guaranteed, is limited to
 OpenGL 4.1 (no compute shaders) on macOS, and Resolve never enables it.
 Shadertoy keeps its OpenGL render.
 
-Today, Shadertoy is the only openfx-misc plug-in with a GPU render (OpenGL,
-with an OSMesa fallback on the CPU), and TestOpenGL, in the Test bundle,
-exercises the OpenGL suite. No plug-in declares a buffer API yet. The plug-in
+In openfx-misc, the latest major versions of these plug-ins render with OpenCL
+on Linux and Windows, and with Metal on macOS: Blur, Laplacian, Sharpen,
+Soften, ErodeBlur, Erode, Dilate, Transform, TransformMasked, CornerPin,
+CornerPinMasked, Card3D, Reformat and GodRays. They declare these APIs through
+SupportExt's ``ofxsGPUDescribe()``, and they still render on the CPU.
+Shadertoy renders with OpenGL, with an OSMesa fallback on the CPU, and
+TestOpenGL, in the Test bundle, exercises the OpenGL suite. The plug-in
 documents of `CImgBlur
 <https://github.com/NatronGitHub/openfx-misc/blob/master/CImg/Blur/CImgBlur.md>`_,
 `ZDefocus
@@ -275,9 +279,10 @@ buffer APIs and before Resolve was weighed. `SupportExt
 <https://github.com/NatronGitHub/openfx-supportext>`_ has the CPU building
 blocks that the kernels mirror (the interpolation and downscale filters of
 ``ofxsFilter.h``, the Transform3x3 render of ``ofxsTransform3x3*``, and the
-mask, mix and premultiplication of ``ofxsMaskMix.h``) and the OpenGL helpers
-that Shadertoy uses (the glad loader, ``ofxsOGLFunctions.h`` and
-``ofxsOGLDebug.h``), but no GPU kernels and no code for the buffer APIs.
+mask, mix and premultiplication of ``ofxsMaskMix.h``), the device layer of the
+OpenCL and Metal renders (``ofxsGPU.h``) with the kernel code that the plug-ins
+share (the ``gpu`` directory), and the OpenGL helpers that Shadertoy uses (the
+glad loader, ``ofxsOGLFunctions.h`` and ``ofxsOGLDebug.h``).
 
 How the kernels are built
 -------------------------
@@ -488,7 +493,7 @@ estimates of the cost model.
 
 Every GPU path is declared by default. A switch turns them off for bug
 reports and comparisons: the host's own preference where it has one (Natron
-has one per API, per plug-in, per project and per node), and an environment
+has a GPU API order, for all the nodes, per plug-in and per node), and an environment
 variable read by the SupportExt layer, which also covers hosts without such a
 preference, such as Resolve.
 
@@ -636,10 +641,11 @@ How Natron renders a GPU node today
 
 ``Engine/GPURender.h`` gives the four APIs one mechanism, which
 :ref:`maint-gpu-contexts` describes in full. ``enum class GPUApi`` lists them
-in the order a node tries them, Metal, CUDA, OpenCL, OpenGL, and
-``chooseGPUApi()`` picks the first one that the plug-in supports and that
-every level allows (the Preferences, the plug-in's switch, the project, the
-node and a device for the frame), else the CPU. The buffer APIs (OpenCL,
+in their default order, Metal, CUDA, OpenCL, OpenGL, and
+``chooseGPUApi()`` picks the first one that the GPU API order of the node allows
+(above the CPU, or anywhere in the list if the plug-in can't render on the CPU),
+that the plug-in supports and that every level allows (the
+Preferences, the project, the node and a device for the frame), else the CPU. The buffer APIs (OpenCL,
 Metal, CUDA) share ``GPUBufferBackend``: a frame tree uses one device per API,
 and leases a queue only while a GPU render action runs
 (``GPUFrameResources``).
