@@ -653,6 +653,9 @@ public:
     QString getGPUApisNotInOrderMessage() const;
     /// what allows api for a render of this node, the device excepted (chooseGPUApi())
     GPUApiLevels getGPUApiLevels(GPUApi api) const;
+    /// This node renders on the GPU only between nodes that render there (GPUOnlyInChain.h): its plug-in asks for it, it
+    /// can render on the CPU, and the user gave no GPU API order to the node or to its plug-in, which is followed as it is
+    bool isGPUOnlyInChain() const;
     PluginOpenGLRenderSupport getCurrentOpenGLRenderSupport() const;
 
     /**

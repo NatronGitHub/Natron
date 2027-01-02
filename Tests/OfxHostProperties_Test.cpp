@@ -45,6 +45,7 @@
 #include <ofxGPURender.h>
 #include <ofxImageEffect.h>
 #include <ofxMemory.h>
+#include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxParametricParam.h>
 #include <ofxhImageEffect.h>
@@ -88,6 +89,16 @@ TEST(OfxHostProperties, APIVersion)
     ASSERT_EQ( 2, props.getDimension(kOfxPropAPIVersion) );
     EXPECT_EQ( 1, props.getIntProperty(kOfxPropAPIVersion, 0) );
     EXPECT_EQ( 5, props.getIntProperty(kOfxPropAPIVersion, 1) );
+}
+
+// Natron renders an effect that asks for it on the GPU only between GPU effects (GPUOnlyInChain_Test.cpp): a plug-in reads
+// that the host has the property as a promise of this
+TEST(OfxHostProperties, GPUOnlyInChain)
+{
+    ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
+    OFX::Host::Property::Set& props = hostProps();
+    ASSERT_EQ( 1, props.getDimension(kNatronOfxImageEffectPropGPUOnlyInChain) );
+    EXPECT_EQ( 1, props.getIntProperty(kNatronOfxImageEffectPropGPUOnlyInChain) );
 }
 
 TEST(OfxHostProperties, HostIdentity)

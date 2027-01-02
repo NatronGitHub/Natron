@@ -62,6 +62,7 @@
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPUOnlyInChain.h"
 #include "Engine/GPURender.h"
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/Plugin.h"
@@ -1439,9 +1440,17 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
         return renderRoI(*newArgs, outputPlanes);
     };
-    // OpenGL may render this node: not excluded by the caller, nor by a failed OpenGL render
+    // A node that renders on the GPU only between nodes that do (GPUOnlyInChain.h): with the APIs that the request pass found,
+    // which the GPU API order then chooses from. Without a request pass, or for a frame that it doesn't have, on the CPU
+    GPUOnlyInChain onlyInChain;
+    if (requestPassData) {
+        onlyInChain = requestPassData->gpuOnlyInChain;
+    } else {
+        onlyInChain.applies = getNode()->isGPUOnlyInChain();
+    }
+    // OpenGL may render this node: not excluded by the caller, nor by a failed OpenGL render, nor by the rule above
     const bool glFailed = (args.excludedGPUApis & gpuApiBit(GPUApi::OpenGL)) != 0;
-    const bool glAllowed = args.allowGPURendering && !glFailed;
+    const bool glAllowed = args.allowGPURendering && !glFailed && onlyInChain.allows(GPUApi::OpenGL);
     // the image is smaller than the maximum OpenGL texture size
     const auto roiFitsInTexture = [&]() {
         const int maxTextureSize = glLease->maxTextureSize();
@@ -1456,9 +1465,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // render on the CPU, not for a render that must be cached (GPU renders aren't).
     std::optional<GPUApi> bufferApi;
     GPUFrameResources* gpuResources = nullptr;
+    const bool mustCache = mustBeCached(*getNode(), *frameArgs) || (args.time != args.callerRenderTime);
     if ( !dynamic_cast<DiskCacheNode*>(this) && getNode()->getPlugin() && getNode()->getPlugin()->supportsAnyGPUApi() ) {
         const bool canCPU = canRenderOnCPU();
-        const bool mustCache = getNode()->isForceCachingEnabled() || (frameArgs->visitsCount > 1) || (args.time != args.callerRenderTime);
         bool anyBufferApi = false;
         for (GPUApi api : gpuApis()) {
             GPUApiLevels& l = levels[static_cast<int>(api)];
@@ -1485,7 +1494,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             if (!gpuResources && glLease && args.allowGPURendering) {
                 gpuResources = glLease->gpuResourcesForThisThread();
             }
-            l.device = gpuResources && (args.components.size() <= 1) && (!canCPU || !mustCache) && (gpuResources->device(api) >= 0);
+            l.device = gpuResources && onlyInChain.allows(api) && (args.components.size() <= 1) && (!canCPU || !mustCache) && (gpuResources->device(api) >= 0);
         }
         if (anyBufferApi) {
             const GPUApiChoice choice = chooseGPUApi(frameArgs->gpuApiOrder, levels, args.excludedGPUApis, canCPU);
@@ -1552,8 +1561,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             // with this render being executed multiple times. Also, if the render time is different from the caller
             // render time, don't render using OpenGL otherwise we could computed this render multiple times.
             // Ensure that the texture will be at least smaller than the maximum OpenGL texture size.
-            if ( getNode()->isForceCachingEnabled() ||
-                 (frameArgs->visitsCount > 1) || (args.time != args.callerRenderTime) || !roiFitsInTexture() ) {
+            if ( mustCache || !roiFitsInTexture() ) {
                 useOpenGL = false;
             }
         }
@@ -2744,6 +2752,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             std::optional<GPURenderAction> gpuRenderAction;
             if (useOpenGL) {
                 gpuRenderAction.emplace( renderInstance.get() );
+            }
+            if (onlyInChain.refused && args.allowGPURendering) {
+                logCPURenderOutOfChain(*onlyInChain.refused, getScriptName_mt_safe(), args.time);
             }
             renderRetCode = renderRoIInternal(renderInstance.get(),
                                               args.time,

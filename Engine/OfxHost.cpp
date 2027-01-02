@@ -500,6 +500,9 @@ OfxHost::setProperties()
     _properties.setStringProperty(kNatronOfxImageEffectPropChannelSelector, kOfxImageComponentRGBA);
     _properties.setIntProperty(kNatronOfxImageEffectPropHostMasking, 1);
     _properties.setIntProperty(kNatronOfxImageEffectPropHostMixing, 1);
+    // Natron applies the rule of this property (GPUOnlyInChain.h): a plug-in that can set it relies on that, and one
+    // that can't may declare no GPU render at all. Hence the version of the plug-in cache (getPluginCacheVersion())
+    _properties.setIntProperty(kNatronOfxImageEffectPropGPUOnlyInChain, 1);
 
     _properties.setIntProperty(kNatronOfxPropDescriptionIsMarkdown, 1);
 
@@ -1614,10 +1617,11 @@ OfxHost::getPluginCacheVersion(const std::string& hostName)
     // getCacheFilePath()). The host name, which the user can set in the preferences, goes in as a hash:
     // HostSupport writes the version unescaped in an XML attribute (<cache version="...">), so a '"',
     // '<' or '&' would make the cache unreadable, and the plug-ins would be scanned at every launch.
+    // v4: kNatronOfxImageEffectPropGPUOnlyInChain on the host: a plug-in described without it may have no GPU render.
     const QByteArray hash = QCryptographicHash::hash(QByteArray( hostName.data(), (int)hostName.size() ),
                                                      QCryptographicHash::Sha1).toHex();
 
-    return std::string(NATRON_APPLICATION_NAME "OFXCachev3-") + std::string( hash.constData(), hash.size() );
+    return std::string(NATRON_APPLICATION_NAME "OFXCachev4-") + std::string( hash.constData(), hash.size() );
 }
 
 std::string

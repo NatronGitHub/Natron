@@ -3824,6 +3824,13 @@ OfxEffectInstance::canRenderOnCPU() const
 }
 
 bool
+OfxEffectInstance::isGPUOnlyInChain() const
+{
+    // the instance's property, which kOfxActionInstanceChanged may change
+    return effectInstance() && effectInstance()->isGPUOnlyInChain();
+}
+
+bool
 OfxEffectInstance::supportsMultiResolution() const
 {
     // first, check the descriptor, then the instance

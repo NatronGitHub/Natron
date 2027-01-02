@@ -847,6 +847,7 @@ public:
                                                                ViewIdx view,
                                                                const NodePtr & treeRoot,
                                                                FrameRequestMap* requests,          // roi functor specific
+                                                               FrameViewRequest* fvRequest,          // roi functor specific: the render that asks
                                                                EffectInstance::InputImagesMap* inputImages,         // render functor specific
                                                                const EffectInstance::ComponentsNeededMap* neededComps,         // render functor specific
                                                                bool useScaleOneInputs,         // render functor specific
@@ -1580,6 +1581,13 @@ public:
     virtual bool canRenderOnCPU() const
     {
         return true;
+    }
+
+    /// The instance asks to render on the GPU only between nodes that render there
+    /// (kNatronOfxImageEffectPropGPUOnlyInChain, GPUOnlyInChain.h); Node::isGPUOnlyInChain() tells whether it does
+    virtual bool isGPUOnlyInChain() const
+    {
+        return false;
     }
 
     /**

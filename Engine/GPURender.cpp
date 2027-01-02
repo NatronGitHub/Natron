@@ -30,6 +30,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <sstream>
 
 #include <ofxGPURender.h>
 #ifdef NATRON_HAVE_METAL
@@ -290,6 +291,14 @@ GPUApiBackend::nextFrameDevice()
     }
 
     return -1;
+}
+
+bool
+GPUApiBackend::hasFrameDevice() const
+{
+    std::lock_guard<std::mutex> l(_mutex);
+
+    return std::any_of( _enabled.begin(), _enabled.end(), [this](int d) { return !_disabled[d]; } );
 }
 
 void
@@ -760,6 +769,20 @@ logGPURenderFailed(GPUApi api,
               << (!next ? "none (the plug-in failed)" :
                   next->api ? gpuApiName(*next->api) :
                   next->cpu ? "CPU" : "none (this plug-in cannot render on the CPU)") << std::endl;
+}
+
+void
+logCPURenderOutOfChain(GPUApi api,
+                       const std::string& node,
+                       double time)
+{
+    if ( !gpuRenderLogEnabled(api) ) {
+        return;
+    }
+    // (one write: the lines of the frames rendered at the same time don't mix)
+    std::ostringstream line;
+    line << "CPU render: " << node << " frame " << time << " (not between GPU nodes, else " << gpuApiName(api) << ")\n";
+    std::cerr << line.str() << std::flush;
 }
 
 NATRON_NAMESPACE_EXIT

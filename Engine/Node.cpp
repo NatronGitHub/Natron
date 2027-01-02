@@ -521,6 +521,19 @@ Node::getGPUApiLevels(GPUApi api) const
 }
 
 bool
+Node::isGPUOnlyInChain() const
+{
+    const EffectInstancePtr effect = getEffectInstance(); // (a render thread: see getEffectInstance())
+    if ( !effect || !effect->isGPUOnlyInChain() || !effect->canRenderOnCPU() ) {
+        return false;
+    }
+    GPUApiOrderLevel level;
+    getGPUApiOrderList(&level);
+
+    return level == GPUApiOrderLevel::Preferences;
+}
+
+bool
 Node::setOpenGLContextAttachFailed()
 {
     QMutexLocker k(&_imp->pluginsPropMutex);
@@ -3613,7 +3626,8 @@ Node::createNodePage(const KnobPagePtr& settingsPage)
                                           "Those below CPU are not used: to avoid a GPU API, move it below CPU. "
                                           "A plug-in that can't render on the CPU also uses those below CPU, after the others. "
                                           "In grey: what the plug-in can't render with on this computer. "
-                                          "By default, the order of the plug-in in Preferences > Plug-ins, else the one of Preferences > GPU Rendering.\n"
+                                          "By default, the order of the plug-in in Preferences > Plug-ins, else the one of Preferences > GPU Rendering. "
+                                          "Some plug-ins render on the GPU only between nodes that do: a list given here, or to the plug-in, is followed whatever the nodes around.\n"
                                           "In a script, a list such as \"OpenCL,OpenGL,CPU,CUDA,Metal\", or an empty string for the order of the Preferences.") );
             settingsPage->addKnob(orderKnob);
             _imp->gpuApiOrderKnob = orderKnob;

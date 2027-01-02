@@ -43,8 +43,10 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -980,4 +982,92 @@ TEST(GPURender, ProjectKeepsTheOrderOfANode)
         EXPECT_FALSE( loaded->getKnobByName("enableGPURendering")->getIsSecret() ) << "this build has an API of the plug-in";
     }
     project->resetProject();
+}
+
+// A node that renders on the GPU only between GPU nodes (GPUOnlyInChain_Test.cpp), with two APIs: the first API of the
+// order that renders on both sides of it, whatever the first of the order is, and the CPU if the APIs of both sides differ
+TEST(GPURender, OnlyInChainTakesTheAPIOfItsNeighbours)
+{
+    const char* const kGPUApis = "net.natron.test.GPUApis";
+    const char* const kInChain = "net.natron.test.GPUApisInChain";
+    if ( !NatronTest::requireOpenGLRendering() || !NatronTestPlugin::requireTestPlugins({ kGPUApis, kInChain }) ) {
+        return;
+    }
+    std::optional<GPUApi> other;
+    for (GPUApi api : { GPUApi::Metal, GPUApi::CUDA, GPUApi::OpenCL }) {
+        const GPUApiBackend* backend = appPTR->getGPUBackend(api);
+        if ( !other && backend && backend->hasUsableDevice() ) {
+            other = api;
+        }
+    }
+    if (!other) {
+        NatronTest::skip("no device of another API than OpenGL");
+
+        return;
+    }
+    NatronTest::ScopedGPURendering openGL;
+    NatronTest::ScopedGPURendering otherApi(Settings::eEnableOpenGLEnabled, *other);
+    KnobStringPtr order = std::dynamic_pointer_cast<KnobString>( appPTR->getCurrentSettings()->getKnobByName(kGPUApiOrderKnobName) );
+    ASSERT_TRUE(order); // (restored by the objects above)
+
+    // input -> node with the property -> root
+    NatronTest::NodeScope nodes;
+    NodePtr input = nodes.create(kGPUApis);
+    NodePtr inChain = nodes.create(kInChain);
+    NodePtr root = nodes.create(kGPUApis);
+    ASSERT_TRUE(input && inChain && root);
+    ASSERT_TRUE( inChain->connectInput(input, 0) && root->connectInput(inChain, 0) );
+    const std::string a = gpuApiName(*other), b = gpuApiName(GPUApi::OpenGL);
+    const auto setList = [](const NodePtr& node, const std::string& list) {
+        std::dynamic_pointer_cast<KnobString>( node->getKnobByName(kGPUApiOrderKnobName) )->setValue(list);
+    };
+    const auto rendersWith = [&](const std::string& inputApi, const std::string& rootApi) -> std::string {
+        setList(input, inputApi + ",CPU");
+        setList(root, rootApi + ",CPU");
+        appPTR->clearAllCaches();
+        const std::string label = "GPUApisInChain.";
+        // what rendered it, once per render
+        const std::vector<std::pair<std::string, std::string> > counters = { { "OpenGL", b }, { "CPU", "CPU" }, { a, a }, { a + "Textures", a } };
+        std::vector<int> before;
+        for (const auto& c : counters) {
+            before.push_back( NatronTestPlugin::counter(label + c.first) );
+        }
+        if ( !NatronTestPlugin::renderFrame(root, 0.) ) {
+            return "failed";
+        }
+        std::string ret;
+        for (std::size_t i = 0; i < counters.size(); ++i) {
+            for (int n = NatronTestPlugin::counter(label + counters[i].first) - before[i]; n > 0; --n) {
+                ret += (ret.empty() ? "" : "+") + counters[i].second;
+            }
+        }
+
+        return ret.empty() ? "no render" : ret;
+    };
+
+    for (const std::string& list : { a + "," + b + ",CPU", b + "," + a + ",CPU" }) {
+        SCOPED_TRACE(list);
+        order->setValue(list);
+        EXPECT_EQ( a, rendersWith(a, a) );
+        EXPECT_EQ( b, rendersWith(b, b) );
+        EXPECT_EQ( "CPU", rendersWith(a, b) );
+        EXPECT_EQ( "CPU", rendersWith(b, a) );
+    }
+    // the input renders with both: a second one, as another image input
+    NodePtr second = nodes.create(kGPUApis);
+    ASSERT_TRUE( second && inChain->connectInput(second, 1) );
+    setList(second, b + ",CPU");
+    EXPECT_EQ( a, rendersWith(a, a) );
+    EXPECT_EQ( b, rendersWith(a, b) );
+    // the API that satisfies the rule fails: the CPU, the other one doesn't satisfy it
+    setList(second, a + ",CPU");
+    KnobBoolPtr fail = std::dynamic_pointer_cast<KnobBool>( inChain->getKnobByName("failOpenGL") );
+    ASSERT_TRUE(fail);
+    fail->setValue(true);
+    appPTR->clearAllCaches();
+    setList(input, b + ",CPU");
+    setList(root, b + ",CPU");
+    const int cpuRenders = NatronTestPlugin::counter("GPUApisInChain.CPU");
+    EXPECT_TRUE( NatronTestPlugin::renderFrame(root, 0.) );
+    EXPECT_EQ( cpuRenders + 1, NatronTestPlugin::counter("GPUApisInChain.CPU") );
 }

@@ -48,6 +48,7 @@ set(Tests_SOURCES
     FailedRoDRender_Test.cpp
     FileSystemModel_Test.cpp
     GenericSchedulerThread_Test.cpp
+    GPUOnlyInChain_Test.cpp
     GPURender_Test.cpp
     Hash64_Test.cpp
     IdentityFramesNeeded_Test.cpp
@@ -322,7 +323,7 @@ set(NATRON_TESTS_SKIP_REGEX "\\[  SKIPPED \\];\\[  PARTIAL  \\]")
 # the same.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME TestsOpenGLSoftware COMMAND Tests
-        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodesNeedingOpenGL")
+        "--gtest_filter=OfxRenderLockGPU.*:GPUOnlyInChainRender.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*:OfxDrawSuite.*:DeepGraphRender.VeryDeepChainOfDisabledNodesNeedingOpenGL")
     # A skipped test fails it: it exists to run them. Its own caches: with a software renderer accepted, the plug-ins
     # are described with OpenGL, in another OFX plug-in cache file (OfxHost.cpp, getCacheFilePath()) than the one of
     # Tests, which TestsOfxCacheCorrupt expects alone (it scans the plug-ins itself). It still runs after Tests

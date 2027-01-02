@@ -81,6 +81,7 @@
 NATRON_NAMESPACE_USING
 
 #define kGPUApis "net.natron.test.GPUApis"
+#define kGPUApisInChain "net.natron.test.GPUApisInChain"
 #define kGPUApisNoCPU "net.natron.test.GPUApisNoCPU"
 #define kGPUApisNoCPUTiles "net.natron.test.GPUApisNoCPUTiles"
 #define kNatronTestPluginRamp "net.natron.test.Ramp"
@@ -469,6 +470,34 @@ TEST_F(CUDARender, LevelsAllowCUDA)
     // and CUDA again
     image = NatronTestPlugin::renderFrame(node, 7.);
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 0), kTolerance );
+}
+
+// A node that renders on the GPU only between GPU nodes (GPUOnlyInChain_Test.cpp), with CUDA: between two CUDA nodes, not
+// after one only, and on the CPU when the project has no other
+TEST_F(CUDARender, OnlyBetweenCUDANodes)
+{
+    CUDAScope cuda;
+    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kGPUApisInChain }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr input = nodes.create(kGPUApis);
+    NodePtr first = nodes.create(kGPUApisInChain);
+    NodePtr second = nodes.create(kGPUApisInChain);
+    NodePtr root = nodes.create(kGPUApis);
+    ASSERT_TRUE( connect(input, first) && connect(first, second) && connect(second, root) );
+    const auto expectRenders = [](const NodePtr& node, int onCUDA, int onCPU) {
+        appPTR->clearAllCaches();
+        const int cudaRenders = counter("GPUApisInChain.CUDA");
+        const int cpuRenders = counter("GPUApisInChain.CPU");
+        EXPECT_TRUE( NatronTestPlugin::renderFrame(node, 1.) );
+        EXPECT_EQ( onCUDA, counter("GPUApisInChain.CUDA") - cudaRenders );
+        EXPECT_EQ( onCPU, counter("GPUApisInChain.CPU") - cpuRenders );
+    };
+    expectRenders(root, 2, 0);
+    expectRenders(second, 0, 2);
+    ASSERT_TRUE( NatronTest::allowGPUApi(input, GPUApi::CUDA, false) );
+    expectRenders(root, 0, 2);
 }
 
 // CUDA comes before OpenCL and OpenGL (the order Metal, CUDA, OpenCL, OpenGL): a plug-in that supports all three

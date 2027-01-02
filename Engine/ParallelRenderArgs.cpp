@@ -46,6 +46,7 @@
 #include "Engine/NodeGroup.h"
 #include "Engine/Project.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPUOnlyInChain.h"
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"
@@ -66,6 +67,7 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
                                    ViewIdx view,
                                    const NodePtr& treeRoot,
                                    FrameRequestMap* requests,  // roi functor specific
+                                   FrameViewRequest* fvRequest, // roi functor specific
                                    EffectInstance::InputImagesMap* inputImages, // render functor specific
                                    const EffectInstance::ComponentsNeededMap* neededComps, // render functor specific
                                    bool useScaleOneInputs, // render functor specific
@@ -85,6 +87,8 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
     typedef std::map<EffectInstancePtr, std::pair</*inputNb*/ int, FrameRangesMap> > PreRenderFrames;
 
     PreRenderFrames framesToRender;
+    std::set<EffectInstancePtr> imageInputs; // the inputs that aren't only masks (roi functor specific)
+    std::set<EffectInstancePtr> severalInputs; // those connected to several inputs (roi functor specific)
     //Add frames needed to the frames to render
     for (FramesNeededMap::const_iterator it = framesNeeded.begin(); it != framesNeeded.end(); ++it) {
         int inputNb = it->first;
@@ -127,7 +131,13 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
         }
 
         if (inputEffect) {
+            if ( !isRenderFunctor && framesToRender.count(inputEffect) ) {
+                severalInputs.insert(inputEffect);
+            }
             framesToRender[inputEffect] = std::make_pair(inputNb, it->second);
+            if (!isRenderFunctor && !inputIsMask) {
+                imageInputs.insert(inputEffect);
+            }
         }
     }
 
@@ -144,6 +154,7 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
             vec.push_back(r);
             frames[view] = vec;
             framesToRender[btmMergeEffect] = std::make_pair(-1, frames);
+            imageInputs.insert(btmMergeEffect);
         }
     }
 
@@ -250,6 +261,7 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
                              f <= viewIt->second[range].max  && nbFramesPreFetched < NATRON_MAX_FRAMES_NEEDED_PRE_FETCHING;
                              f += 1.) {
                             if (!isRenderFunctor) {
+                                fvRequest->addInput( FrameViewInput{inputNode, f, viewIt->first, imageInputs.count(inputEffect) != 0, severalInputs.count(inputEffect) != 0} );
                                 StatusEnum stat = EffectInstance::getInputsRoIsFunctor(useTransforms,
                                                                                        f,
                                                                                        viewIt->first,
@@ -473,6 +485,7 @@ EffectInstance::getInputsRoIsFunctor(bool useTransforms,
             //fvRequest->requests.push_back( std::make_pair( canonicalRenderWindow, FrameViewPerRequestData() ) );
 
             ViewIdx inputView = (view != 0 && viewInvariance == eViewInvarianceAllViewsInvariant) ? ViewIdx(0) : view;
+            fvRequest->addInput( FrameViewInput{node, fvRequest->globalData.inputIdentityTime, inputView, true, false} );
             StatusEnum stat = getInputsRoIsFunctor(useTransforms,
                                                    fvRequest->globalData.inputIdentityTime,
                                                    inputView,
@@ -494,6 +507,7 @@ EffectInstance::getInputsRoIsFunctor(bool useTransforms,
             //fvRequest->requests.push_back( std::make_pair( canonicalRenderWindow, FrameViewPerRequestData() ) );
 
             NodePtr inputIdentityNode = inputEffectIdentity->getNode();
+            fvRequest->addInput( FrameViewInput{inputIdentityNode, fvRequest->globalData.inputIdentityTime, fvRequest->globalData.identityView, true, false} );
             StatusEnum stat = getInputsRoIsFunctor(useTransforms,
                                                    fvRequest->globalData.inputIdentityTime,
                                                    fvRequest->globalData.identityView,
@@ -566,6 +580,7 @@ EffectInstance::getInputsRoIsFunctor(bool useTransforms,
                                                               view,
                                                               treeRoot,
                                                               &requests,
+                                                              fvRequest,
                                                               0,
                                                               0,
                                                               false,
@@ -621,6 +636,21 @@ EffectInstance::computeRequestPass(double time,
     }*/
 
     return eStatusOK;
+}
+
+void
+FrameViewRequest::addInput(const FrameViewInput& input)
+{
+    // (a region asked again, by another reader or larger, asks for the same images)
+    for (FrameViewInput& i : inputs) {
+        if ( (i.node == input.node) && (i.time == input.time) && (i.view == input.view) ) {
+            i.isImage = i.isImage || input.isImage;
+            i.severalInputs = i.severalInputs || input.severalInputs;
+
+            return;
+        }
+    }
+    inputs.push_back(input);
 }
 
 const FrameViewRequest*
@@ -1095,6 +1125,7 @@ ParallelRenderArgsSetter::updateNodesRequest(const FrameRequestMap& request)
     if (tPendingTree == this) {
         setUpTree();
     }
+    applyGPUOnlyInChain(request);
     for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
         {
             FrameRequestMap::const_iterator foundRequest = request.find(*it);

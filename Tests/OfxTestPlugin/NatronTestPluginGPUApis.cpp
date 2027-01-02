@@ -34,7 +34,13 @@
 //   offered, its nodes from a project fail to render (Tests/OfxCPURenderSupport_Test.cpp);
 // - net.natron.test.GPUApisDescribeRefused: refuses to be described (kOfxStatErrMissingHostFeature), as a plug-in that
 //   can't work without a GPU API that the host lacks may do: the scan leaves it out, and the placeholder of its nodes
-//   says why (Tests/OfxCPURenderSupport_Test.cpp).
+//   says why (Tests/OfxCPURenderSupport_Test.cpp);
+// - net.natron.test.GPUApisInChain: as GPUApis, and renders on the GPU only between GPU effects
+//   (kNatronOfxImageEffectPropGPUOnlyInChain 1, Tests/GPUOnlyInChain_Test.cpp), unless its parameter inChain is off,
+//   which changes the property of the instance. Two more optional clips, whose images it doesn't fetch: Other and Mask,
+//   a mask. Its parameter noGPU takes the GPU render support away from the instance. Counter
+//   "<label>.hostHasInChain": 1 if the host took the property when it described the plug-in, else 0;
+// - net.natron.test.GPUApisInChainNoCPU: GPUApisInChain with CPU "false".
 // Each but GPUApisNoCPUNoGL, GPUApisNoCPUTiles, GPUApisCUDAOnly and GPUApisOtherOSOnly also declares the buffer API
 // that Natron doesn't build on this OS (CUDA on macOS, Metal on the others), which it never renders with;
 // GPUApisNoCPUNoGL and GPUApisNoCPUTiles declare only the APIs of this OS, as plug-ins built per OS often do.
@@ -51,7 +57,7 @@
 // plug-in that treats a missing input as black may do), failAttach (kOfxActionOpenGLContextAttached returns
 // kOfxStatFailed: counter "<label>.attach"), wide (without Source, an image wider than any OpenGL texture).
 // Counters ("<label>.<api>", the label GPUApis, GPUApisNoCPU, GPUApisNoCUDAStream, GPUApisNoCPUNoGL,
-// GPUApisNoCPUTiles, GPUApisCUDAOnly or GPUApisOtherOSOnly, the API CPU, OpenGL, OpenCL, Metal, MetalTextures or
+// GPUApisNoCPUTiles, GPUApisCUDAOnly, GPUApisOtherOSOnly, GPUApisInChain or GPUApisInChainNoCPU, the API CPU, OpenGL, OpenCL, Metal, MetalTextures or
 // CUDA): the render actions with that API; "<label>.failed.<api>": those that failed as asked; "<label>.fetchFailed".
 // The OpenCL kernel is built with the host's OfxOpenCLProgramSuiteV1 when it has one, else with clBuildProgram; the
 // OpenCL library is loaded at run time (no SDK).
@@ -80,6 +86,7 @@
 #include <ofxGPURender.h>
 #include <ofxImageEffect.h>
 #include <ofxMultiThread.h>
+#include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
 
@@ -482,12 +489,13 @@ render(const std::string& label,
 
 void
 defineBool(OfxParamSetHandle params,
-           const char* name)
+           const char* name,
+           bool defaultValue = false)
 {
     OfxPropertySetHandle props = 0;
 
     if (gParamSuite->paramDefine(params, kOfxParamTypeBoolean, name, &props) == kOfxStatOK) {
-        gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
+        gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, defaultValue ? 1 : 0);
         gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     }
 }
@@ -503,7 +511,38 @@ struct Variant
     bool cuda = true;       ///< kOfxImageEffectPropCudaRenderSupported "true" (with CUDA)
     bool otherOsApi = true; ///< the buffer API that Natron doesn't build on this OS, declared "true"
     bool tiles = false;     ///< kOfxImageEffectPropSupportsTiles 1
+    bool inChain = false;   ///< kNatronOfxImageEffectPropGPUOnlyInChain 1, with the clips and parameters of GPUApisInChain
 };
+
+// the parameters inChain and noGPU, on the properties of the instance. A new instance with inChain on (the default) keeps
+// the value that it has from its descriptor
+OfxStatus
+setInChainProperties(OfxImageEffectHandle effect,
+                     bool newInstance)
+{
+    OfxPropertySetHandle props;
+    const OfxStatus stat = gEffectSuite->getPropertySet(effect, &props);
+
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    const bool inChain = boolParam(effect, "inChain");
+    if (!newInstance || !inChain) {
+        gPropSuite->propSetInt(props, kNatronOfxImageEffectPropGPUOnlyInChain, 0, inChain ? 1 : 0);
+    }
+    const char* const support = boolParam(effect, "noGPU") ? "false" : "true";
+    gPropSuite->propSetString(props, kOfxImageEffectPropOpenGLRenderSupported, 0, support);
+    gPropSuite->propSetString(props, kOfxImageEffectPropOpenCLRenderSupported, 0, support);
+    if (natronTestGPUApisMetal) {
+        gPropSuite->propSetString(props, kOfxImageEffectPropMetalRenderSupported, 0, support);
+        gPropSuite->propSetString(props, kOfxImageEffectPropMetalTextureSupported, 0, support);
+    }
+    if (natronTestGPUApisCUDA) {
+        gPropSuite->propSetString(props, kOfxImageEffectPropCudaRenderSupported, 0, support);
+    }
+
+    return kOfxStatOK;
+}
 
 OfxStatus
 pluginMain(const char* label,
@@ -557,6 +596,10 @@ pluginMain(const char* label,
             gPropSuite->propSetString(props, kOfxImageEffectPropMetalRenderSupported, 0, "true");
 #endif
         }
+        if (variant.inChain) {
+            const OfxStatus taken = gPropSuite->propSetInt(props, kNatronOfxImageEffectPropGPUOnlyInChain, 0, 1);
+            natronTestSetCounter(std::string(label) + ".hostHasInChain", taken == kOfxStatOK ? 1 : 0);
+        }
 
         return kOfxStatOK;
     }
@@ -573,6 +616,18 @@ pluginMain(const char* label,
         }
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
         gPropSuite->propSetInt(props, kOfxImageClipPropOptional, 0, 1);
+        if (variant.inChain) {
+            for (const char* name : { "Other", "Mask" }) {
+                stat = gEffectSuite->clipDefine(effect, name, &props);
+                if (stat != kOfxStatOK) {
+                    return stat;
+                }
+                const bool mask = std::strcmp(name, "Mask") == 0;
+                gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, mask ? kOfxImageComponentAlpha : kOfxImageComponentRGBA);
+                gPropSuite->propSetInt(props, kOfxImageClipPropOptional, 0, 1);
+                gPropSuite->propSetInt(props, kOfxImageClipPropIsMask, 0, mask ? 1 : 0);
+            }
+        }
         OfxParamSetHandle params = 0;
         if (gEffectSuite->getParamSet(effect, &params) == kOfxStatOK) {
             defineBool(params, "failOpenGL");
@@ -587,9 +642,16 @@ pluginMain(const char* label,
             defineBool(params, "ignoreFetchFailure");
             defineBool(params, "failAttach");
             defineBool(params, "wide");
+            if (variant.inChain) {
+                defineBool(params, "inChain", true);
+                defineBool(params, "noGPU");
+            }
         }
 
         return kOfxStatOK;
+    }
+    if ( variant.inChain && ( (std::strcmp(action, kOfxActionInstanceChanged) == 0) || (std::strcmp(action, kOfxActionCreateInstance) == 0) ) ) {
+        return setInChainProperties( effect, std::strcmp(action, kOfxActionCreateInstance) == 0 );
     }
     if ( (std::strcmp(action, kOfxImageEffectActionGetRegionOfDefinition) == 0) && outArgs ) {
         // Source's, else 64x64
@@ -735,6 +797,31 @@ gpuApisDescribeRefusedMain(const char* action,
     return kOfxStatReplyDefault;
 }
 
+OfxStatus
+gpuApisInChainMain(const char* action,
+                   const void* handle,
+                   OfxPropertySetHandle inArgs,
+                   OfxPropertySetHandle outArgs)
+{
+    Variant v;
+    v.inChain = true;
+
+    return pluginMain("GPUApisInChain", v, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
+}
+
+OfxStatus
+gpuApisInChainNoCPUMain(const char* action,
+                        const void* handle,
+                        OfxPropertySetHandle inArgs,
+                        OfxPropertySetHandle outArgs)
+{
+    Variant v;
+    v.inChain = true;
+    v.cpu = false;
+
+    return pluginMain("GPUApisInChainNoCPU", v, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
+}
+
 void
 setHost(OfxHost* host)
 {
@@ -750,11 +837,14 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisOtherOSOnly", 1, 0, setHost, gpuApisOtherOSOnlyMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisDescribeRefused", 1, 0, setHost, gpuApisDescribeRefusedMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisNoCPUTiles", 1, 0, setHost, gpuApisNoCPUTilesMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisInChain", 1, 0, setHost, gpuApisInChainMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisInChainNoCPU", 1, 0, setHost, gpuApisInChainNoCPUMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
     NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
     NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]),
+    NatronTestPluginRegistrar(&gPlugins[8]), NatronTestPluginRegistrar(&gPlugins[9]),
 };
 } // anonymous namespace
 

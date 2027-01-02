@@ -34,6 +34,7 @@
 #include <list>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <thread>
 
 #include <QMutex>
@@ -294,6 +295,26 @@ struct FrameViewPerRequestData
     RoIMap inputsRoi;
 };
 
+/// An image that a frame and view of a node reads (FrameViewRequest::inputs)
+struct FrameViewInput
+{
+    NodePtr node;
+    double time;
+    ViewIdx view;
+    bool isImage;       ///< false if it is only read as a mask
+    bool severalInputs; ///< several inputs of the node read it, e.g. as an image and as a mask
+};
+
+/// The rule of GPUOnlyInChain.h for a render
+struct GPUOnlyInChain
+{
+    bool applies = false; ///< (Node::isGPUOnlyInChain())
+    GPUApiSet apis = 0;   ///< the APIs that it may render with if it applies: none, on the CPU
+    std::optional<GPUApi> refused; ///< if it is on the CPU only because it isn't between GPU nodes: its first API (for the log)
+
+    bool allows(GPUApi api) const { return !applies || ( (apis & gpuApiBit(api)) != 0 ); }
+};
+
 struct FrameViewRequest
 {
     ///All different requests led by different branches in the tree
@@ -304,6 +325,14 @@ struct FrameViewRequest
 
     ///Global datas for this frame/view set upon first request
     FrameViewRequestGlobalData globalData;
+
+    ///The images that it reads, each once; for an identity, the one that it gives
+    std::vector<FrameViewInput> inputs;
+
+    ///Set by ParallelRenderArgsSetter::updateNodesRequest()
+    GPUOnlyInChain gpuOnlyInChain;
+
+    void addInput(const FrameViewInput& input);
 };
 
 // Orders by time, then by view: a strict weak ordering, as std::map needs.

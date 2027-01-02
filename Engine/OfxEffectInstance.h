@@ -222,6 +222,7 @@ public:
     virtual PluginOpenGLRenderSupport supportsOpenGLRender() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual GPUSupport supportsGPURender(GPUApi api) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool canRenderOnCPU() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool isGPUOnlyInChain() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool doesTemporalClipAccess() const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
     /**

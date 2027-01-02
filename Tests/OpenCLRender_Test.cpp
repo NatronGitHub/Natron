@@ -79,6 +79,7 @@ NATRON_NAMESPACE_USING
 
 #define kGPUApis "net.natron.test.GPUApis"
 #define kGPUApisNoCPU "net.natron.test.GPUApisNoCPU"
+#define kGPUApisInChain "net.natron.test.GPUApisInChain"
 #define kGPUApisNoCPUTiles "net.natron.test.GPUApisNoCPUTiles"
 #define kNatronTestPluginRamp "net.natron.test.Ramp"
 #define kGPUApisNoCPUNoGL "net.natron.test.GPUApisNoCPUNoGL"
@@ -191,6 +192,35 @@ public:
 private:
     typedef GPUDeviceQueueLease<OFX::Host::OpenCL::Device, OFX::Host::OpenCL::Queue> Lease;
     std::vector<std::unique_ptr<GPUQueueLease> > _leases;
+};
+
+// Disables the devices of an API, as after an error that broke them; enabled again at the end
+class DisabledDevicesScope
+{
+public:
+    DisabledDevicesScope() = default;
+    ~DisabledDevicesScope()
+    {
+        for (GPUApi api : _apis) {
+            appPTR->reprobeGPUApi(api);
+        }
+    }
+
+    DisabledDevicesScope(const DisabledDevicesScope&) = delete;
+    DisabledDevicesScope& operator=(const DisabledDevicesScope&) = delete;
+
+    void disable(GPUApi api)
+    {
+        if ( GPUApiBackend* backend = appPTR->getGPUBackend(api) ) {
+            _apis.push_back(api);
+            for (int device : backend->enabledDevices()) {
+                backend->disableDevice(device, "test");
+            }
+        }
+    }
+
+private:
+    std::vector<GPUApi> _apis;
 };
 
 // OpenCL on, Metal, CUDA and OpenGL off in the Preferences (so that the next API is the CPU), for the lifetime of the
@@ -1207,6 +1237,35 @@ TEST_F(OpenCLRender, StoredDeviceGone)
     stored->setValue(saved);
     settings->restoreGPUDevices(GPUApi::OpenCL);
     EXPECT_EQ( savedEnabled, backend->enabledDevices() );
+}
+
+// A device disabled after an error doesn't count in the choice of the nodes that render on the GPU only between GPU nodes
+// (GPUOnlyInChain.h): their neighbours render with the next API from the next frame on, and so do they. They used to
+// render on the CPU until Natron restarted, between two OpenGL nodes
+TEST_F(OpenCLRender, OnlyBetweenNodesOfTheNextAPIOnceTheDeviceIsDisabled)
+{
+    if ( !canRunTest() || !NatronTest::requireOpenGLRendering() || !NatronTestPlugin::requireTestPlugins({ kGPUApisInChain }) ) {
+        return;
+    }
+    NoMetalNorCUDA before;
+    NatronTest::ScopedGPURendering openCL(Settings::eEnableOpenGLEnabled, GPUApi::OpenCL);
+    NatronTest::ScopedGPURendering openGL(Settings::eEnableOpenGLEnabled, GPUApi::OpenGL);
+    NatronTest::NodeScope nodes;
+    NodePtr input = nodes.create(kGPUApis);
+    NodePtr light = nodes.create(kGPUApisInChain);
+    NodePtr root = nodes.create(kGPUApis);
+    ASSERT_TRUE( input && light && root && light->connectInput(input, 0) && root->connectInput(light, 0) );
+    DisabledDevicesScope devices;
+    for (const char* api : { "OpenCL", "OpenGL" }) {
+        SCOPED_TRACE(api);
+        appPTR->clearAllCaches();
+        const std::string name = std::string("GPUApisInChain.") + api;
+        const int onGPU = counter(name), onCPU = counter("GPUApisInChain.CPU");
+        EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(root, 1.) ) );
+        EXPECT_EQ( 1, counter(name) - onGPU );
+        EXPECT_EQ( 0, counter("GPUApisInChain.CPU") - onCPU );
+        devices.disable(GPUApi::OpenCL);
+    }
 }
 
 // The plug-in lock of an Unsafe plug-in is released while its OpenCL action waits for a render upstream, as on the CPU

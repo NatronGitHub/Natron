@@ -188,6 +188,8 @@ public:
     std::vector<int> enabledDevices() const;
     /// The device of a new frame tree: the next enabled device that is not disabled, round-robin; -1 if none
     int nextFrameDevice();
+    /// a new frame tree gets a device: an enabled one is not disabled
+    bool hasFrameDevice() const;
     /// A device failed (lost, a sticky error): it renders no more frames in this session (a warning)
     void disableDevice(int device, const std::string& why);
     bool isDisabled(int device) const;
@@ -743,6 +745,8 @@ bool probeGPUApi(GPUApiBackend& backend, std::string* why);
 bool gpuRenderLogEnabled(GPUApi api);
 void logGPURender(GPUApi api, const std::string& node, double time, const std::string& device);
 void logGPURenderFailed(GPUApi api, const std::string& node, double time, const GPUApiChoice* next);
+/// a node that could render with api, and renders on the CPU because it isn't between GPU nodes (GPUOnlyInChain.h)
+void logCPURenderOutOfChain(GPUApi api, const std::string& node, double time);
 /// for the tests: as if NATRON_GPU_RENDER_LOG=1 was set when Natron started
 void setGPURenderLogForTests(bool enabled);
 
